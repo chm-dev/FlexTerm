@@ -1264,6 +1264,20 @@ select option:checked {
     }
   }
 
+  // #56: checkable menu item (Save scrollback history) — keep the
+  // label aligned whether or not the check glyph is shown.
+  .terminal-context-menu-item--checkable {
+    display     : flex;
+    align-items : center;
+    gap         : 6px;
+  }
+
+  .terminal-context-menu-check {
+    flex       : 0 0 auto;
+    width      : 1em;
+    text-align : center;
+  }
+
   .terminal-context-menu-separator {
     height     : 1px;
     margin     : 4px 0;

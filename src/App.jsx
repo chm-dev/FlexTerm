@@ -1128,6 +1128,9 @@ const App = () => {
               onProcessExit={handleTerminalExitEvent}
               onSplitTerminal={() => addSplitTerminal(undefined, id)}
               onCloseTerminal={() => handleTerminalProcessExit(id)}
+              // #56: terminal context-menu toggle — same handler as the
+              // status-bar HST module (no duplicated persistence logic).
+              onToggleSaveHistory={handleToggleTerminalHistory}
               registerFocusable={registerFocusable}
               unregisterFocusable={unregisterFocusable}
             />

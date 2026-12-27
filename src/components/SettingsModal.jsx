@@ -694,22 +694,18 @@ export default function SettingsModal({ open, onClose, onSavePreset, onApplyPres
               <label className="settings-label" htmlFor="settings-save-history-auto">
                 Terminal saves history automatically
               </label>
-              <select
+              <input
                 id="settings-save-history-auto"
-                className="settings-select"
-                value={settings.saveHistoryAuto ? 'enabled' : 'disabled'}
-                onChange={(e) =>
-                  setField({ saveHistoryAuto: e.target.value === 'enabled' })
-                }
-              >
-                <option value="disabled">Disabled</option>
-                <option value="enabled">Enabled</option>
-              </select>
+                type="checkbox"
+                checked={settings.saveHistoryAuto}
+                onChange={(e) => setField({ saveHistoryAuto: e.target.checked })}
+              />
             </div>
             <div className="settings-note">
               Default for newly created terminals only. Existing terminals
-              keep their own history state, toggled per terminal with the
-              HST module in the status bar.
+              keep their own history state, toggled per terminal with
+              the HST module in the status bar or the terminal
+              right-click context menu.
             </div>
           </section>
 

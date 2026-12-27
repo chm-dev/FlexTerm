@@ -207,7 +207,7 @@ const restorePlainLines = (terminal, lines, terminalId) => {
 const ENABLE_WEBGL = !import.meta.env.DEV
   || (typeof window !== 'undefined' && window.__FLEXTERM_WEBGL__ === true);
 
-const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory, splitDisabled, onResize, onProcessExit, onSplitTerminal, onCloseTerminal, registerFocusable, unregisterFocusable }) => {
+const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory, splitDisabled, onResize, onProcessExit, onSplitTerminal, onCloseTerminal, onToggleSaveHistory, registerFocusable, unregisterFocusable }) => {
   // #56: per-terminal history opt-in, read from the tab config by the
   // factory. Reactive (prop -> ref below) so a status-bar toggle
   // starts/stops saving without remounting this component or its PTY.
@@ -301,7 +301,7 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
     // Flip near the screen edges: clamp so the menu stays fully visible.
     // Sizes approximate the rendered menu (7 items + separators).
     const menuWidth = 210;
-    const menuHeight = 280;
+    const menuHeight = 310;
     const x = Math.max(4, Math.min(event.clientX, window.innerWidth - menuWidth - 4));
     const y = Math.max(4, Math.min(event.clientY, window.innerHeight - menuHeight - 4));
     setContextMenu({
@@ -1199,6 +1199,16 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
           <button type="button" role="menuitem" className="terminal-context-menu-item"
             onClick={() => { closeContextMenu(); xtermRef.current?.clear(); }}>
             Clear terminal
+          </button>
+          {/* #56: per-terminal history toggle — same state/persistence as
+              the status-bar HST module (App's handleToggleTerminalHistory).
+              Checked state comes from the reactive `saveHistory` prop, so
+              the menu, HST, and flushes stay in sync without remounting. */}
+          <button type="button" role="menuitemcheckbox" aria-checked={saveHistory}
+            className="terminal-context-menu-item terminal-context-menu-item--checkable"
+            onClick={() => { closeContextMenu(); onToggleSaveHistory?.(terminalId); }}>
+            <span className="terminal-context-menu-check" aria-hidden="true">{saveHistory ? '✓' : ''}</span>
+            Save scrollback history
           </button>
           <div className="terminal-context-menu-separator" />
           <button type="button" role="menuitem" className="terminal-context-menu-item"
