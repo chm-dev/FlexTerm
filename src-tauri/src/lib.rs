@@ -499,6 +499,7 @@ pub fn run() {
             commands::terminal::write_terminal,
             commands::terminal::resize_terminal,
             commands::terminal::close_terminal,
+            commands::terminal::pty_data_ack,
             commands::terminal::get_terminal_cwd,
             commands::history::save_terminal_history,
             commands::history::load_terminal_history,

@@ -5,6 +5,60 @@ done, key decisions, and outcomes. Consult on demand when you need the why or
 the proof — do **not** read this at session start; read `HANDOFF.md` first.
 
 ---
+## 2026-12-27 — #58 PTY output flood: Channel fetch queue hang (fix on branch, handed over)
+
+Adhoc single-issue session on branch `fix/58-pty-output-flood` (from
+`main` `4c48a6c`), board Backlog → In progress → In review. **Accepted
+by the user 2026-12-27** (live exit-under-flood test: tab closed, exit
+toast shown) and merged into `main` via `--no-ff` with `fixes #58`;
+branch deleted, issue closed, board Done. Delegated one subagent at a
+time:
+read-only investigator → implementation → adversarial reviewer
+(approve-with-fixes) → fix-up; lead verified independently.
+
+**Root cause (verified in Tauri 2.13.1 source).** PTY coalescer sent
+64 KiB base64 batches in `Channel<String>`; any payload whose JSON form
+is ≥ 8192 bytes (`MAX_JSON_DIRECT_EXECUTE_THRESHOLD`,
+`tauri-2.13.1/src/ipc/channel.rs:36`) goes through the unbounded
+`__TAURI_CHANNEL__|fetch` queue, and `Channel::send` is fire-and-forget,
+so a sustained flood (2M lines) piled up pending fetches and hung the
+UI. Exact raw cap with a seq prefix: 6000 B → 8000 b64 chars + 20-digit
+seq + `:` + 2 quotes = 8023 < 8192.
+
+**Fix.** (a) `MAX_BATCH` 64 KiB → 6000; `flush()` slices per chunk
+(replay recorded per slice, so reattach replay is below threshold by
+construction). (b) Bounded ack credit window: new `DataGate`
+(Mutex+Condvar, `HashSet` pending, `CREDIT_WINDOW = 16` ≈ 96 KiB);
+wire payload `"<seq>:<base64>"` with a process-global `AtomicU64` seq
+(unique across sessions, so stale acks after id reuse are no-ops by
+construction); renderer acks via new `pty_data_ack(terminal_id, seq)`
+command after `terminal.write`'s parse callback. Exit flush and
+reattach replay bypass the window; `close()` wakes a blocked coalescer;
+reader sets a draining flag before dropping `chunk_tx` so a blocked
+coalescer finishes the batch as Bypass and `emit_exit` cannot stall on
+acks. Reviewer findings fixed: exit-wake on reader disconnect,
+acquire-before-replay-record (reattach duplicate), global seqs.
+
+**Verification (lead-run).** `cargo test` **159 passed** (baseline
+150 + 9); `cargo check --all-targets` clean; `npm test` **425 passed /
+27 files** (baseline 421/27); `npm run build:react` ✓; full
+`npm run build` ✓ (deb 9.46 MiB, AppImage 91.67 MiB). **Live flood
+(release binary, isolated `/tmp/flexterm-prof-58-fix` config, WebKit
+inspector probes, `yes flexterm-study-line | head -n 2000000`):**
+`channelFetch` **0** throughout (10,140 `pty_data_ack` calls); rAF over
+23.3 s of flood: 61.7 fps, p95 20 ms, max 26 ms, zero frames >33 ms;
+post-flood marker write succeeded; clean quit via `windowControl`,
+live config untouched. Exit-under-flood verified at gate/flush unit
+level only (shell input queue prevents a live `exit` mid-pipeline);
+Windows/ConPTY paths compile-audited only (gate code has no `#[cfg]`
+gates; `llvm-rc` absent on this host).
+
+**Residual (accepted, reviewer nits).** `ackTerminalData` swallows
+invoke rejections (a lost ack shrinks the window by one; 16 losses =
+deadlock until close/reattach — by the documented no-timeout design);
+`cargo fmt --check` dirty repo-wide pre-existing.
+
+---
 ## 2026-12-27 — S01 / #55 push-based cwd + file-mtime tracking (accepted and merged)
 
 Session S01 on branch `session/s01-push-cwd-mtime` (cut from `main`

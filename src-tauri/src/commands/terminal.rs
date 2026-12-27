@@ -1,5 +1,6 @@
 //! `create_terminal` / `write_terminal` / `resize_terminal` / `close_terminal`
-//! — the four commands M1 needs (plan §3.1).
+//! — the four commands M1 needs (plan §3.1) — plus `pty_data_ack`
+//! (issue #58, the ack-credit release for live PTY slices).
 //!
 //! The commands are **synchronous**, unlike the plan's §2.3 suggestion of
 //! `#[tauri::command(async)]`. Reason: Electron's `create-terminal` handler
@@ -164,6 +165,23 @@ pub fn create_terminal(
             err(format!("Failed to spawn terminal: {e}"))
         }
     }
+}
+
+/// Issue #58: the renderer acked one PTY slice (`"<seq>:<base64>"`) after
+/// `terminal.write`'s parse callback fired, releasing one ack-credit in
+/// the coalescer's window. Unknown ids and duplicate or bypass
+/// (replay/exit) seqs are harmless no-ops, so this always resolves
+/// `{success:true}` — the renderer never branches on it. Seqs come from
+/// a process-global counter, so a late ack from a previous component for
+/// a reused terminal id can never match a seq pending in the new
+/// session's gate: stale acks are no-ops by construction, not by
+/// id/generation matching (this lookup is by id only).
+#[tauri::command]
+pub fn pty_data_ack(state: State<'_, AppState>, terminal_id: String, seq: u64) -> Value {
+    if let Some(terminal) = state.terminals.ready(&terminal_id) {
+        terminal.ack_data(seq);
+    }
+    ok(&[])
 }
 
 #[tauri::command]

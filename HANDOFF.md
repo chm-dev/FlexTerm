@@ -6,29 +6,23 @@ see `AGENTS.md` § Board workflow for how to pick up work.
 
 ## Current state
 
-- **S01 / #55 accepted and merged.** Push-based cwd + file-mtime
-  tracking (backend watchers replacing 500 ms / 3 s polling IPC;
-  `terminal-cwd-changed` / `file-mtime-changed` subscriptions) was
-  accepted by the user 2026-12-27, merged into `main` via `--no-ff`
-  with `fixes #55`, and the session branch
-  `session/s01-push-cwd-mtime` was deleted. Issue #55 is closed and
-  Done on the board. History/detail: top `PROGRESS.md` entry.
-  Windows watcher path is code-reviewed only — no Windows runtime.
-- **New issue #58 (Backlog)** — separate, NOT part of #55: pre-existing
-  PTY output transport issue under a 2M-line flood (Tauri Channel
-  fetch backlog), found during #55 acceptance testing. This is the new
-  measured issue under the #52 stop rule; perf work beyond #55 now
-  needs #58 (or another measured issue).
-- **Verification (lead-run, 2026-12-27):** `cargo test` 150 passed,
-  0 failed; `cargo check --all-targets` clean; `npm test` 421 passed /
-  27 files (main baseline 384/26); `npm run build:react` ✓; full
-  `npm run build` ✓ (deb 9.44 MiB, AppImage 91.65 MiB). Live #52
-  profile (isolated `/tmp` configs, release binary before/after):
-  idle 179.98 → **0.00 req/min** (settle 182.99 → 0.00); active has no
-  cwd/mtime IPC (`write_terminal` 1384 both runs); CPU ≈ same
-  (idle 2.76% → 2.52%; active 34.70% → 35.40%); rAF idle/settle
-  identical (62.2 fps, p95 17 ms). Raw logs:
-  `/tmp/flexterm-s01-profile/logs/s01-before|after`.
+- **#58 PTY flood fix — accepted and merged.** Merged into `main`
+  via `--no-ff` with `fixes #58`; branch deleted; issue closed;
+  board Done. User acceptance 2026-12-27 included the live
+  exit-under-flood test (tab closed, exit toast shown). `MAX_BATCH` 64 KiB → 6000 with
+  `flush()` slicing (all payloads stay under Tauri's 8192-byte
+  direct-`eval` threshold, so the unbounded `__TAURI_CHANNEL__|fetch`
+  queue is never used) + a bounded ack credit window (`DataGate`,
+  16 slices ≈ 96 KiB; renderer acks `"<seq>:<base64>"` slices after
+  `terminal.write` parses them; global seqs, exit/reattach bypass,
+  draining wake on reader disconnect). Lead-verified: `cargo test`
+  159, `npm test` 425/27, full `npm run build` ✓; live 2M-line flood
+  on the release binary: `channelFetch` 0 throughout, rAF 61.7 fps /
+  p95 20 ms, post-flood marker write OK, clean quit. History/detail:
+  top `PROGRESS.md` entry. Windows/ConPTY compile-audited only.
+- **S01 / #55 accepted and merged** (push-based cwd + file-mtime;
+  `main` via `--no-ff` with `fixes #55`). Windows watcher path is
+  code-reviewed only — no Windows runtime.
 
 ## Next steps
 
@@ -36,8 +30,6 @@ see `AGENTS.md` § Board workflow for how to pick up work.
   #57).** Do not start unprompted. S02 has USER WORK gates that need
   the user's decisions first: fresh-install defaults (#53), scrollback
   scope/behaviour (#56), and confirm script name (#57).
-- #58 (PTY flood / fetch transport) is Backlog; pick it up separately
-  only when scheduled — not part of S01/S02 config work.
 
 ## Environment / cleanup state
 
@@ -49,9 +41,10 @@ see `AGENTS.md` § Board workflow for how to pick up work.
   libwebkit2gtk-4.1-dev libxkbcommon-dev libsoup-3.0-dev
   libayatana-appindicator3-dev libxdo-dev libssl-dev librsvg2-dev
   patchelf.
-- Cleanup: live config untouched by #55 verification; no `flexterm`
-  process left running; extracted `experiments/` removed. Other open
-  items: #44 stay-on-Tauri decision context in
-  `docs/research/electron-return/`; Wayland refused; updater/signing
-  parked. Deferred: flexlayout-react 0.7.15 → 0.11.2 and @xterm/xterm
-  5.5 → 6.0 (reasons in `PROGRESS.md`).
+- Cleanup: #58 live verification used isolated
+  `/tmp/flexterm-prof-58-fix` config; live config untouched; no
+  `flexterm` process left running. Other open items: #44 stay-on-Tauri
+  decision context in `docs/research/electron-return/`; Wayland
+  refused; updater/signing parked. Deferred: flexlayout-react
+  0.7.15 → 0.11.2 and @xterm/xterm 5.5 → 6.0 (reasons in
+  `PROGRESS.md`).

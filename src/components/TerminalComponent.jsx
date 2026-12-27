@@ -748,6 +748,15 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, splitDisabled, onR
     // R12 `sinceMs` spawn handshake (attemptSpawn).
     const historyPromise = loadScrollbackHistory(terminalId);
 
+    // Issue #58: release one PTY ack credit after xterm has parsed the
+    // slice — the write callback, not the enqueue. The backend ignores
+    // acks for unknown/stale seqs, so acking after unmount is harmless.
+    const ackData = (seq) => {
+      if (seq != null && window.electronAPI?.ackTerminalData) {
+        window.electronAPI.ackTerminalData(terminalId, seq);
+      }
+    };
+
     let restoreWritten = false;
     let restoreStarted = false;
     let pendingOutput = [];
@@ -762,7 +771,9 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, splitDisabled, onR
           restorePlainLines(terminal, history.lines, terminalId);
         }
         restoreWritten = true;
-        for (const out of pendingOutput) terminal.write(out);
+        for (const { out, seq } of pendingOutput) {
+          terminal.write(out, () => ackData(seq));
+        }
         pendingOutput = [];
       };
       // The gate must open even if the load misbehaves — a stuck gate would
@@ -826,7 +837,7 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, splitDisabled, onR
 
     if (window.electronAPI) {
       // Create handlers with proper closure
-      dataHandler = (id, data) => {
+      dataHandler = (id, data, seq) => {
         if (id !== terminalId || !terminal) return;
         const out = data;
         if (!out || out.length === 0) return;
@@ -834,10 +845,11 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, splitDisabled, onR
           // Gate: hold live output until the restore has been written, so it can
           // never be ordered above the restored history. Flushed by
           // writeRestoreOnce once open + fit + restore have completed.
-          pendingOutput.push(out);
+          // Keep the seq so the flush still acks after parsing.
+          pendingOutput.push({ out, seq });
           return;
         }
-        terminal.write(out);
+        terminal.write(out, () => ackData(seq));
       };
 
       exitHandler = (id, exitCode) => {

@@ -12,10 +12,13 @@ const terminalDataListeners = new Map(); // terminalId -> Set<cb>
 const listeners = { 'terminal-exit': new Set() };
 const live = new Map(); // terminalId -> { data, exit } to keep refs alive
 
-// Terminal output arrives base64-encoded (see session.rs): Tauri's channel
-// would deliver raw bytes as a JSON array of byte literals — parsed by V8
-// one number at a time — which made output visibly laggy. `fromBase64` is
-// native; the loop is a fallback for older runtimes.
+// Terminal output arrives as `"<seq>:<base64>"` (see session.rs, issue #58):
+// Tauri's channel would deliver raw bytes as a JSON array of byte literals —
+// parsed by V8 one number at a time — which made output visibly laggy.
+// `fromBase64` is native; the loop is a fallback for older runtimes. The
+// base64 alphabet contains no `:`, so splitting on the first colon is
+// unambiguous. The seq is the ack-credit key: listeners ack it (via
+// `ackTerminalData`) once `terminal.write` has parsed the bytes.
 const decodeBase64 =
   typeof Uint8Array.fromBase64 === 'function'
     ? (b64) => Uint8Array.fromBase64(b64)
@@ -25,6 +28,13 @@ const decodeBase64 =
         for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
         return bytes;
       };
+
+const splitDataPayload = (payload) => {
+  const colon = typeof payload === 'string' ? payload.indexOf(':') : -1;
+  if (colon < 0) return { seq: null, bytes: decodeBase64(payload) };
+  const seq = Number(payload.slice(0, colon));
+  return { seq: Number.isFinite(seq) ? seq : null, bytes: decodeBase64(payload.slice(colon + 1)) };
+};
 
 window.electronAPI = {
   // `sinceMs`: unix ms of this terminal's last persisted scrollback capture
@@ -36,10 +46,10 @@ window.electronAPI = {
   // backend ignores it (spawns in home) when null or not a directory.
   createTerminal(terminalId, shellId, sinceMs = null, cwd = null) {
     const data = new Channel();
-    data.onmessage = (b64) => {
-      const bytes = decodeBase64(b64); // base64 string -> Uint8Array
+    data.onmessage = (payload) => {
+      const { seq, bytes } = splitDataPayload(payload); // "<seq>:<base64>" -> Uint8Array
       const cbs = terminalDataListeners.get(terminalId);
-      if (cbs) for (const cb of cbs) cb(terminalId, bytes);
+      if (cbs) for (const cb of cbs) cb(terminalId, bytes, seq);
     };
     const exit = new Channel();
     // F5: the event fires only for unexpected exits — explicit closes set the
@@ -71,6 +81,14 @@ window.electronAPI = {
     // Channel refs have to be dropped here or they leak one per closed tab.
     live.delete(terminalId);
     return invoke('close_terminal', { terminalId });
+  },
+  // Issue #58: ack one PTY slice after `terminal.write`'s parse callback
+  // fired. Fire-and-forget (the backend resolves `{success:true}` even
+  // for unknown/stale seqs, and the result is never branched on); the
+  // catch only guards against a transport failure, never the ack itself.
+  ackTerminalData(terminalId, seq) {
+    if (seq == null) return;
+    invoke('pty_data_ack', { terminalId, seq }).catch(() => {});
   },
   getAvailableShells: () => invoke('get_available_shells'),
 
