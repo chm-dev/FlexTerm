@@ -11,10 +11,14 @@ Session S02 on branch `session/s02-config-shell-options` (cut from
 `main` `8ca8cc5`, which already has S01/#55 and #58 merged): `8c7839f`
 feat(#34) disable built-in/detected shells, `6eb712a` chore(#57)
 `build:unpackaged`, `05db0b6` feat(#53/#56) fresh-install defaults +
-opt-in scrollback history, `eae5d53` fix(#56) HST focus follow-up, plus
-this docs commit. **Not merged — awaiting user acceptance.** Board: all
-four issues In review at handover (moved from In progress by setup
-worker). #53/#56 decisions recorded as exact comments on the issues.
+opt-in scrollback history, `eae5d53` fix(#56) HST focus follow-up,
+`2454437` feat(#56) checkbox setting + context-menu toggle (rework
+after the first handover, on the user's #56 feedback), plus this docs
+commit. **Not merged — awaiting user acceptance.** Board: all four
+issues In review at handover (setup worker moved them from In
+progress; #56 back to In review after the rework). #53/#56 decisions
+recorded as exact comments on the issues, including the rework
+decisions on #56.
 
 **#34 — disable shells.** New setting `disabledShells` (missing =
 all enabled). One centralized, order-preserving backend filter feeds
@@ -36,22 +40,27 @@ help buffer; generic new editor tabs open empty (JS welcome snippet
 removed). Existing saved layouts untouched.
 
 **#56 — opt-in terminal history.** Global `saveHistoryAuto` (default
-false/Disabled in Rust + renderer + Settings, label "Terminal saves
-history automatically", Enabled/Disabled); per-terminal tab config
+false in Rust + renderer; Settings shows it as a checkbox, label
+"Terminal saves history automatically"); per-terminal tab config
 `saveHistory`, inherited from the global at creation; legacy/restored
 tabs without the flag normalize to OFF. HST status-bar module for
 focused terminals only, before the current path: green filled light
 ON / hollow bordered light OFF, clickable button with a subtle
-vertical separator. Toggling OFF deletes the terminal's history file;
-ON captures the current buffer; no load/save when OFF. Follow-up
-`eae5d53`: `onMouseDown` prevention keeps terminal focus on HST
-mouse click.
+vertical separator. The per-terminal toggle is also in the terminal
+right-click context menu as the checkable item "Save scrollback
+history" — same App handler as HST, so HST/menu/settings stay in
+sync. Toggling OFF deletes the terminal's history file; ON captures
+the current buffer; no load/save when OFF. Follow-up `eae5d53`:
+`onMouseDown` prevention keeps terminal focus on HST mouse click.
+Rework `2454437` (user feedback after the first handover): global
+setting changed from an Enabled/Disabled select to a checkbox, and
+the context-menu toggle was added (JS/JSX/SCSS only).
 
-**Verification (lead-run).** `npm test` **450 passed / 29 files**
-(after the final follow-up); `cargo test` **166 passed** (Rust
-unchanged by the follow-up); `cargo check --all-targets` clean; full
-`npm run build` ✓ after the final follow-up (deb 9.46 MiB, AppImage
-91.69 MiB); `build:unpackaged` verified earlier. **No live app was
+**Verification (lead-run, final after the rework).** `npm test`
+**450 passed / 29 files**; full `npm run build` ✓ (deb 9.46 MiB,
+AppImage 91.69 MiB); `cargo test` **166 passed** and `cargo check
+--all-targets` clean (unchanged — the rework touched only
+JS/JSX/SCSS); `build:unpackaged` verified earlier. **No live app was
 launched; live config untouched. No Windows runtime** (Windows
 compile-audited only).
 
@@ -59,9 +68,11 @@ compile-audited only).
 guard vs backend's usable-custom allowance — UI will not let the user
 reach the state the backend would allow. (2) #56 history toggle/state
 machine is unit-tested only, not live-verified — user will test at
-acceptance. (3) A save already in flight when toggling OFF could
-theoretically land after the delete, though future flushes are gated
-OFF. HST focus behaviour fixed by `onMouseDown` prevention.
+acceptance, including the checkbox/context-menu wiring from the
+rework, which was not live-app tested. (3) A save already in flight
+when toggling OFF could theoretically land after the delete, though
+future flushes are gated OFF. HST focus behaviour fixed by
+`onMouseDown` prevention.
 
 **Worker performance report.** `s02-w1-setup` (task-1): stopped by
 the user before it acted, in the earlier model-route mismatch (the
@@ -75,11 +86,15 @@ setup task with verbatim comment text made branch/board state cheap
 to verify. `s02-w2-shell-build` (task-2): implemented #34 + #57;
 claimed/completed; tests passed; clear report; no rework; grade
 **A**. Lesson: put the shell-filter at one backend choke point so
-pickers/actions all follow. `s02-w3-defaults-history` (tasks 3 + 4):
-implemented #53 + #56 and the HST focus follow-up; both
-claimed/completed; one lead-found HST mouse-click focus gap required
-a follow-up commit; grade **B**. Lesson: check focus side effects of
-new status-bar controls before handover.
+pickers/actions all follow. `s02-w3-defaults-history` (tasks 3, 4, 8): implemented #53 + #56,
+the HST focus follow-up, and the user-requested #56 rework
+(task-8, checkbox setting + context-menu toggle, implemented
+cleanly); all claimed/completed; one lead-found HST mouse-click
+focus gap required a follow-up commit; grade **B** (for the earlier
+HST focus follow-up). Lesson: check focus side effects of new
+status-bar controls before handover. `s02-w4-docs` (tasks 5, 7, 9):
+handover docs, In-review accuracy fix, and this rework handover;
+all claimed/completed; grade **A**.
 
 ---
 ## 2026-12-27 — #58 PTY output flood: Channel fetch queue hang (fix on branch, handed over)
