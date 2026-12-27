@@ -1,179 +1,345 @@
 @use "./colors.module.scss" as *;
 
-$font-size: medium !default;
-$font-family: "Segoe UI",
-Arial,
-sans-serif !default;
+// POV redesign: FlexLayout owns the pane geometry (34px strip, 6px splitter),
+// so its theme is the source of truth for the tab pills and splitters. The
+// rules below intentionally come after the library base sheet.
+$font-size: 12.5px !default;
+$font-family: 'Geist Variable', 'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif !default;
 
 .flexlayout {
   &__layout {
-    --color-text            : #{$color_text};
-    --color-background      : #{$color_background};
-    --color-base            : #{$color_base};
-    --color-1               : #{$color_1};
-    --color-2               : #{$color_2};
-    --color-3               : #{$color_3};
-    --color-4               : #{$color_4};
-    --color-5               : #{$color_5};
-    --color-6               : #{$color_6};
-    --color-drag1           : #{$color_drag1};
-    --color-drag2           : #{$color_drag2};
-    --color-drag1-background: #{$color_drag1_background};
-    --color-drag2-background: #{$color_drag2_background};
+    --color-text            : #ededf0;
+    --color-background      : #0b0b0c;
+    --color-base            : #080809;
+    --color-1               : #0d0d0e;
+    --color-2               : #101012;
+    --color-3               : #141416;
+    --color-4               : #18181b;
+    --color-5               : #1f1f22;
+    --color-6               : #28282c;
+    --color-drag1           : #ededf0;
+    --color-drag2           : #c9f45a;
+    --color-drag1-background: rgba(255, 255, 255, 0.05);
+    --color-drag2-background: rgba(201, 244, 90, 0.05);
 
-    --font-size  : #{$font_size};
-    --font-family: #{$font_family};
+    --font-size  : #{$font-size};
+    --font-family: #{$font-family};
 
-    --color-overflow: gray;
-    --color-icon    : gray;
+    --color-overflow: #6d6d76;
+    --color-icon    : #8b8b93;
 
-    --color-tabset-background          : var(--color-1);
-    --color-tabset-background-selected : var(--color-1);
-    --color-tabset-background-maximized: var(--color-6);
-    --color-tabset-divider-line        : var(--color-4);
+    --color-tabset-background          : #0b0b0c;
+    --color-tabset-background-selected : #0b0b0c;
+    --color-tabset-background-maximized: #0b0b0c;
+    --color-tabset-divider-line        : transparent;
 
-    --color-tabset-header-background: var(--color-1);
-    --color-tabset-header           : var(--color-text);
+    --color-tabset-header-background: transparent;
+    --color-tabset-header           : #9b9ba3;
 
-    --color-border-background  : var(--color-1);
-    --color-border-divider-line: var(--color-4);
+    --color-border-background  : #0b0b0c;
+    --color-border-divider-line: transparent;
 
-    --color-tab-selected             : var(--color-text);
-    --color-tab-selected-background  : var(--color-4);
-    --color-tab-unselected           : gray;
+    --color-tab-selected             : #ededf0;
+    --color-tab-selected-background  : #151517;
+    --color-tab-unselected           : #8b8b93;
     --color-tab-unselected-background: transparent;
-    --color-tab-textbox              : var(--color-text);
-    --color-tab-textbox-background   : var(--color-3);
+    --color-tab-textbox              : #ededf0;
+    --color-tab-textbox-background   : #151517;
 
-    --color-border-tab-selected             : var(--color-text);
-    --color-border-tab-selected-background  : var(--color-4);
-    --color-border-tab-unselected           : gray;
-    --color-border-tab-unselected-background: var(--color-2);
+    --color-border-tab-selected             : #ededf0;
+    --color-border-tab-selected-background  : #151517;
+    --color-border-tab-unselected           : #8b8b93;
+    --color-border-tab-unselected-background: transparent;
 
-    --color-splitter      : var(--color-2);
-    --color-splitter-hover: var(--color-4);
-    --color-splitter-drag : var(--color-5);
+    --color-splitter      : transparent;
+    --color-splitter-hover: rgba(255, 255, 255, 0.055);
+    --color-splitter-drag : rgba(255, 255, 255, 0.1);
 
-    --color-drag-rect-border    : var(--color-4);
-    --color-drag-rect-background: var(--color-1);
-    --color-drag-rect           : var(--color-text);
+    --color-drag-rect-border    : rgba(255, 255, 255, 0.16);
+    --color-drag-rect-background: #101012;
+    --color-drag-rect           : #ededf0;
 
-    --color-popup-border               : var(--color-6);
-    --color-popup-unselected           : var(--color-text);
-    --color-popup-unselected-background: #{$color_background};
-    --color-popup-selected             : var(--color-text);
-    --color-popup-selected-background  : var(--color-4);
+    --color-popup-border               : rgba(255, 255, 255, 0.11);
+    --color-popup-unselected           : #ededf0;
+    --color-popup-unselected-background: #111113;
+    --color-popup-selected             : #ededf0;
+    --color-popup-selected-background  : #1b1b1e;
 
-    --color-edge-marker: gray;
-    --color-edge-icon  : #eee;
+    --color-edge-marker: rgba(201, 244, 90, 0.35);
+    --color-edge-icon  : #c9f45a;
   }
 }
 
 @mixin tabset_mixin {}
-
 @mixin tabset_tabbar_mixin {}
-
-@mixin tabset_header_mixin {}
-
 @mixin tabset_selected_mixin {}
-
-@mixin tabset_header_mixin {
-  box-shadow: inset 0 0 3px 0 rgba(136, 136, 136, 0.54);
-}
-@mixin tab_textbox_mixin {
-  border         : none;
-  background    : var(--color-tab-textbox-background);
-  color         : var(--color-tab-textbox);
-  padding       : 4px 8px;
-  font-size     : 12px;
-  border-radius : 3px;
-  outline       : none;
-  width         : 100%;
-  box-sizing    : border-box;
-  transition    : all 0.2s ease;
-  font-family   : inherit;
-  font-weight   : 500;
-  -webkit-app-region: no-drag;
-
-  &:focus {
-    box-shadow: 0 0 5px rgba(81, 203, 238, 1);
-    border    : 1px solid rgba(81, 203, 238, 1);
-    background: var(--color-3);
-  }
-}
-@mixin tabset_selected_mixin {}
-
 @mixin tabset_maximized_mixin {}
+@mixin tab_bottom_mixin {}
+@mixin tab_button_mixin {}
+@mixin tab_button_selected_mixin {}
+@mixin tab_button_unselected_mixin {}
+@mixin tab_button_hovered_mixin {}
+@mixin tab_button_stretch_mixin {}
+@mixin tab_button_stretch_hovered_mixin {}
+@mixin border_mixin {}
+@mixin close_button_hovered_mixin {}
+@mixin toolbar_button_hovered_mixin {}
+@mixin border_button_mixin {}
+@mixin border_button_selected_mixin {}
+@mixin border_button_unselected_mixin {}
+@mixin border_button_hovered_mixin {}
+@mixin splitter_mixin {}
+@mixin splitter_hover_mixin {}
+@mixin splitter_drag_mixin {}
+@mixin splitter_border_mixin {}
+@mixin tabset_tab_divider_mixin {}
+@mixin border_tab_divider_mixin {}
+@mixin tab_button_leading_mixin {}
 
 @mixin tab_top_mixin {
-  border-radius: 5px;
-  margin-top   : 4px;
-  margin-bottom: 4px;
-  font-size    : 14px;
-  font-weight: 400;
-  padding      : 4px 8px;
-
+  height: 26px;
+  margin: 0 2px;
+  padding: 0 6px 0 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
 }
 
-@mixin tab_bottom_mixin {}
-
-@mixin tab_button_mixin {}
-
-@mixin tab_button_selected_mixin {}
-
-@mixin tab_button_unselected_mixin {}
-
-@mixin tab_button_hovered_mixin {}
-
-@mixin tab_button_stretch_mixin {}
-
-@mixin tab_button_stretch_hovered_mixin {}
-
-@mixin border_mixin {}
-
-@mixin close_button_hovered_mixin {
-  background-color: var(--color-6);
+@mixin tabset_header_mixin {
+  box-shadow: none;
 }
 
-@mixin toolbar_button_hovered_mixin {
-  background-color: var(--color-4);
+@mixin tab_textbox_mixin {
+  width: 11em;
+  padding: 4px 8px;
+  background: #151517;
+  border: 1px solid rgba(201, 244, 90, 0.3);
+  border-radius: 6px;
+  color: #ededf0;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  outline: none;
+  -webkit-app-region: no-drag;
 }
-
-@mixin border_button_mixin {
-  box-shadow   : inset 0 0 5px rgba(0, 0, 0, .15);
-  border-radius: 3px;
-}
-
-@mixin border_button_selected_mixin {}
-
-@mixin border_button_unselected_mixin {}
-
-@mixin border_button_hovered_mixin {
-  background-color: var(--color-4);
-}
-
-@mixin splitter_mixin {}
-
-@mixin splitter_hover_mixin {}
-
-@mixin splitter_drag_mixin {
-  border-radius: 5px;
-}
-
-@mixin splitter_border_mixin {}
-
-@mixin tabset_tab_divider_mixin {}
-
-@mixin border_tab_divider_mixin {}
 
 // Stays @import on purpose: flexlayout 0.7's theming contract inlines the
 // base stylesheet into the theme's scope so the mixins above apply to it.
-// @use would compile _base.scss in its own scope and every `@include
-// <theme>_mixin` inside it would fail with "Undefined mixin". The resulting
-// [import] deprecation warning is silenced in vite.config.js (P10); the file
-// itself (node_modules) emits no warnings.
 @import "flexlayout-react/style/_base";
 
-.flexlayout__tab_button_textbox {
-  @include tab_textbox_mixin;
+// ------------------------------------------------------------------
+// Custom layer — everything here wins over the library base.
+// ------------------------------------------------------------------
+
+.flexlayout__layout {
+  background: var(--ink-1);
+}
+
+.flexlayout__tabset {
+  background: var(--ink-1);
+}
+
+.flexlayout__tabset_tabbar_outer {
+  background: transparent !important;
+  padding: 0 2px;
+  box-shadow: inset 0 -1px 0 var(--line);
+  border-bottom: 0 !important;
+}
+
+.flexlayout__tabset_tabbar_inner_tab_container {
+  padding: 0 2px;
+  align-items: center;
+}
+
+.flexlayout__tabset_tabbar_inner_tab_container_top {
+  border-top: 0;
+}
+
+.flexlayout__tabset_tab_divider {
+  width: 0 !important;
+}
+
+.flexlayout__tab_button {
+  background: transparent !important;
+  border: 1px solid transparent !important;
+  border-radius: 8px !important;
+  color: var(--text-tertiary) !important;
+  font-family: var(--font-ui) !important;
+  font-size: 12.5px !important;
+  font-weight: 500 !important;
+  line-height: 1 !important;
+  letter-spacing: -0.005em;
+  gap: 6px !important;
+  padding: 0 6px 0 8px !important;
+  height: 26px;
+  margin: 0 2px !important;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+
+  @media (hover: hover) {
+    &:hover {
+      background: var(--ink-2) !important;
+      border-color: transparent !important;
+      color: var(--text-secondary) !important;
+    }
+  }
+
+  &--selected,
+  &--selected:hover {
+    background:
+      linear-gradient(135deg, rgba(201, 244, 90, 0.085), rgba(122, 162, 255, 0.105)),
+      var(--ink-3) !important;
+    border-color: rgba(255, 255, 255, 0.10) !important;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+    color: var(--text-primary) !important;
+  }
+
+  &_content {
+    max-width: 188px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    line-height: 1;
+  }
+
+  &_leading {
+    display: flex;
+    align-items: center;
+    flex: 0 0 auto;
+  }
+
+  &_trailing {
+    width: 17px;
+    height: 17px;
+    margin-left: 1px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 5px;
+    color: var(--text-tertiary);
+    opacity: 0.7;
+    transition: background-color 100ms ease, color 100ms ease, opacity 100ms ease;
+
+    &:hover {
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--text-primary);
+      opacity: 1;
+    }
+  }
+
+  &_textbox {
+    @include tab_textbox_mixin;
+  }
+}
+
+// Selected tab icons take the secondary signal; the gradient in the tab pill
+// adds a little life without painting the whole chrome.
+.flexlayout__tab_button--selected .tab-kind-icon {
+  color: var(--accent-2) !important;
+}
+
+.flexlayout__tab_button:hover .tab-kind-icon {
+  color: var(--text-secondary);
+}
+
+// Strip toolbar (maximize / close tabset / overflow). Quiet until hovered.
+.flexlayout__tab_toolbar {
+  align-items: center;
+  gap: 1px !important;
+  padding: 0 2px 0 4px;
+
+  &_button {
+    width: 23px;
+    height: 23px;
+    padding: 0 !important;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: transparent;
+    border: none;
+    border-radius: 6px;
+    color: var(--text-tertiary);
+    cursor: pointer;
+    transition: background-color 100ms ease, color 100ms ease;
+
+    svg {
+      display: block;
+    }
+
+    &:hover {
+      background: var(--ink-3);
+      color: var(--text-primary);
+    }
+  }
+}
+
+// A 6px ink gutter between panes is the divider; hover brightens it a touch.
+.flexlayout__splitter {
+  // The gutter is a whisper, not a frame. Override the shared hairline only
+  // inside the splitter so the rest of the chrome keeps its edge contrast.
+  --line: rgba(255, 255, 255, 0.02);
+  background: var(--line);
+  transition: background-color 140ms ease;
+
+  @media (hover: hover) {
+    &:hover {
+      background: rgba(255, 255, 255, 0.06);
+    }
+  }
+}
+
+.flexlayout__splitter_drag {
+  background: rgba(122, 162, 255, 0.22);
+  border-radius: 3px;
+}
+
+.flexlayout__tabset_content {
+  background: var(--ink-1);
+}
+
+.flexlayout__outline_rect {
+  border-color: rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.035);
+  border-radius: 10px;
+}
+
+.flexlayout__outline_rect_edge {
+  border-color: rgba(201, 244, 90, 0.45);
+  background: rgba(201, 244, 90, 0.045);
+  border-radius: 10px;
+}
+
+.flexlayout__drag_rect {
+  border-color: rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
+  background: rgba(16, 16, 18, 0.94);
+  color: var(--text-primary);
+  box-shadow: 0 22px 60px rgba(0, 0, 0, 0.55);
+  font-family: var(--font-ui);
+  font-size: 12px;
+}
+
+.flexlayout__popup_menu {
+  padding: 5px;
+  background: #111113 !important;
+  border: 1px solid rgba(255, 255, 255, 0.11) !important;
+  border-radius: 10px;
+  box-shadow: 0 22px 60px rgba(0, 0, 0, 0.55);
+}
+
+.flexlayout__popup_menu_item {
+  padding: 6px 8px;
+  border: none !important;
+  border-radius: 6px;
+  color: var(--text-secondary) !important;
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+
+  &:hover {
+    background: var(--ink-3) !important;
+    color: var(--text-primary) !important;
+  }
 }

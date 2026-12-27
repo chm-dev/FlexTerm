@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { FolderOpen } from 'lucide-react';
 import '../scss/status-bar.scss';
 import { isExplorerOpenablePath, openCurrentPathLabel, parentDirectoryPath } from '../platform/explorerPath';
 import { formatDisplayPath } from '../platform/displayPath';
@@ -257,12 +258,7 @@ const StatusBar = ({ model, dirtyTick, isEditorDirty, layoutRevision, focusRevis
           aria-label={openCurrentPathLabel()}
           onClick={handleOpenInExplorer}
         >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <path
-              d="M1.5 3.5a1 1 0 0 1 1-1h3.4l1.6 2h5a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-10a1 1 0 0 1-1-1v-8Z"
-              fill="currentColor"
-            />
-          </svg>
+          <FolderOpen size={13} strokeWidth={1.8} aria-hidden="true" />
         </button>
       )}
       {isDirty && (
@@ -274,6 +270,12 @@ const StatusBar = ({ model, dirtyTick, isEditorDirty, layoutRevision, focusRevis
           POSIX/WSL paths keep forward slashes (platform/displayPath.js).
           The raw `path` above still drives the Explorer gate and click. */}
       <span className="status-bar__pwd">{formatDisplayPath(path)}</span>
+      <span className="status-bar__spacer" />
+      <span className="status-bar__meta">
+        <span>{kind === 'terminal' ? 'Terminal' : kind === 'editor' ? 'Editor' : 'Workspace'}</span>
+        <span className="status-bar__meta-dot" aria-hidden="true" />
+        <span>UTF-8</span>
+      </span>
     </footer>
   );
 };

@@ -17,6 +17,14 @@ import {
 } from '../platform/editorContextMenu.js';
 import { editor_bg, editor_fg, editor_line_highlight } from '../scss/colors.module.scss';
 import { useSettings } from '../hooks/useSettings.jsx';
+import {
+  Copy,
+  FolderOpen,
+  Globe,
+  Map,
+  MoreHorizontal,
+  Save,
+} from 'lucide-react';
 // F14 / #55: external-change detection — pure mtime comparison + the
 // push-event parsing/baseline helpers (the backend watcher emits
 // change-only; this component subscribes instead of polling).
@@ -49,6 +57,24 @@ import { editorLanguageOptions, languageForFileName } from '../platform/editorLa
 // #53: generic new-editor-tab content (empty; fresh-install help is
 // seeded separately via `initialContent`).
 import { GENERIC_EDITOR_INITIAL_CONTENT } from '../platform/editorDefaults';
+
+// Display names for the language dropdown; the stored ids stay lowercase.
+const LANGUAGE_LABELS = {
+  javascript: 'JavaScript',
+  typescript: 'TypeScript',
+  json: 'JSON',
+  html: 'HTML',
+  css: 'CSS',
+  scss: 'SCSS',
+  xml: 'XML',
+  sql: 'SQL',
+  php: 'PHP',
+  yaml: 'YAML',
+  markdown: 'Markdown',
+  plaintext: 'Plain text',
+};
+const languageLabel = (id) =>
+  LANGUAGE_LABELS[id] ?? id.charAt(0).toUpperCase() + id.slice(1);
 
 // Provide a no-op blob worker so Monaco can "create" workers without erroring.
 // In Electron + Vite dev mode, the real worker bundles are served as HTML (404),
@@ -571,14 +597,60 @@ const EditorComponent = ({
     monaco.editor.defineTheme('vs-dark-custom', {
       base: 'vs-dark',
       inherit: true,
-      rules: [],
+      // POV: components are allowed to be colourful. This is a Tokyo Night–
+      // style syntax palette that lands close to the UI accents (lime-green
+      // strings, the same electric-blue functions, violet keywords, amber
+      // types, coral variables, cyan operators). The chrome stays ink-dark;
+      // the code gets the full VSCode-like range it expects.
+      rules: [
+        { token: 'comment', foreground: '606a93', fontStyle: 'italic' },
+        { token: 'keyword', foreground: 'bb9af7' },
+        { token: 'keyword.control', foreground: 'bb9af7' },
+        { token: 'keyword.operator', foreground: '89ddff' },
+        { token: 'string', foreground: '9ece6a' },
+        { token: 'string.escape', foreground: '89ddff' },
+        { token: 'number', foreground: 'ff9e64' },
+        { token: 'regexp', foreground: '89ddff' },
+        { token: 'type', foreground: 'e0af68' },
+        { token: 'type.identifier', foreground: 'e0af68' },
+        { token: 'class', foreground: 'e0af68' },
+        { token: 'class.identifier', foreground: 'e0af68' },
+        { token: 'namespace', foreground: 'e0af68' },
+        { token: 'enum', foreground: 'e0af68' },
+        { token: 'function', foreground: '7aa2f7' },
+        { token: 'identifier', foreground: 'c0caf5' },
+        { token: 'variable', foreground: 'f7768e' },
+        { token: 'variable.parameter', foreground: 'f7768e' },
+        { token: 'constant', foreground: 'ff9e64' },
+        { token: 'delimiter', foreground: '9aa5ce' },
+        { token: 'operator', foreground: '89ddff' },
+        { token: 'annotation', foreground: 'bb9af7' },
+        { token: 'tag', foreground: 'f7768e' },
+        { token: 'attribute.name', foreground: 'e0af68' },
+        { token: 'attribute.value', foreground: '9ece6a' },
+        { token: 'metatag', foreground: '606a93' },
+      ],
       colors: {
         'editor.background': editor_bg,
         'editor.foreground': editor_fg,
-        'editorCursor.foreground': '#ffffff',
+        'editorCursor.foreground': '#c9f45a',
         'editor.lineHighlightBackground': editor_line_highlight,
-        'editor.selectionBackground': editor_line_highlight,
-        'editor.inactiveSelectionBackground': '#3a3d41'
+        'editor.lineHighlightBorder': '#00000000',
+        'editor.selectionBackground': '#2f3b58',
+        'editor.inactiveSelectionBackground': '#252c3e',
+        'editorLineNumber.foreground': '#4a4a52',
+        'editorLineNumber.activeForeground': '#7aa2ff',
+        'editorIndentGuide.background': '#1a1a1d',
+        'editorIndentGuide.activeBackground': '#2c2c31',
+        'editorWhitespace.foreground': '#26262a',
+        'editorWidget.background': '#101012',
+        'editorWidget.border': '#ffffff12',
+        'editorSuggestWidget.background': '#101012',
+        'editorSuggestWidget.border': '#ffffff12',
+        'editorSuggestWidget.selectedBackground': '#1c1c1f',
+        'scrollbarSlider.background': '#ffffff14',
+        'scrollbarSlider.hoverBackground': '#ffffff22',
+        'scrollbarSlider.activeBackground': '#ffffff2e',
       }
     });
     
@@ -698,7 +770,8 @@ const EditorComponent = ({
             theme="vs-dark-custom"
             options={{
               fontSize: 14,
-              fontFamily: 'Consolas, "Courier New", monospace',
+              lineHeight: 22,
+              fontFamily: '"Geist Mono Variable", "Geist Mono", ui-monospace, monospace',
               minimap: { enabled: minimapEnabled },
               scrollBeyondLastLine: false,
               automaticLayout: true,
@@ -709,7 +782,14 @@ const EditorComponent = ({
               selectOnLineNumbers: true,
               roundedSelection: false,
               readOnly: false,
-              cursorStyle: 'line'
+              cursorStyle: 'line',
+              cursorBlinking: 'smooth',
+              cursorSmoothCaretAnimation: 'on',
+              smoothScrolling: true,
+              lineNumbersMinChars: 3,
+              padding: { top: 14, bottom: 18 },
+              guides: { indentation: false, bracketPairs: false },
+              scrollbar: { verticalScrollbarSize: 8, horizontalScrollbarSize: 8, useShadows: false }
             }}
           />
         ) : (
@@ -750,6 +830,7 @@ const EditorComponent = ({
                 }}
                 title="Open file in a new editor tab (Ctrl+O)"
               >
+                <FolderOpen size={13} strokeWidth={1.8} aria-hidden="true" />
                 Open
               </button>
               <button
@@ -762,6 +843,7 @@ const EditorComponent = ({
                 }}
                 title={filePath ? `Save ${filePath} (Ctrl+S)` : 'Save file… (Ctrl+S)'}
               >
+                <Save size={13} strokeWidth={1.8} aria-hidden="true" />
                 Save
               </button>
               <button
@@ -774,6 +856,7 @@ const EditorComponent = ({
                 }}
                 title="Save a copy to a file…"
               >
+                <Copy size={13} strokeWidth={1.8} aria-hidden="true" />
                 Save As
               </button>
               {/* F15: file-backed tabs only — plain in-memory tabs have no
@@ -789,6 +872,7 @@ const EditorComponent = ({
                   }}
                   title={revealFileLabel(filePath)}
                 >
+                  <FolderOpen size={13} strokeWidth={1.8} aria-hidden="true" />
                   Open File location
                 </button>
               )}
@@ -803,6 +887,7 @@ const EditorComponent = ({
                 }}
                 title={minimapEnabled ? 'Hide minimap' : 'Show minimap'}
               >
+                <Map size={13} strokeWidth={1.8} aria-hidden="true" />
                 Minimap
               </button>
             </div>
@@ -816,13 +901,14 @@ const EditorComponent = ({
             aria-label="File actions"
             title="File actions"
           >
-            ⋮
+            <MoreHorizontal size={15} strokeWidth={2} aria-hidden="true" />
           </button>
         </div>
       </div>
       {/* Language dropdown pinned bottom-right (moved out of the bottom-left
           cluster so the file-actions menu has the whole corner to itself). */}
       <div className="editor-lang-controls">
+        <Globe size={12} strokeWidth={1.8} aria-hidden="true" />
         <select
           value={language}
           onChange={(e) => handleLanguageChange(e.target.value)}
@@ -832,7 +918,7 @@ const EditorComponent = ({
         >
           {EDITOR_LANGUAGES.map(lang => (
             <option key={lang} value={lang}>
-              {lang.charAt(0).toUpperCase() + lang.slice(1)}
+              {languageLabel(lang)}
             </option>
           ))}
         </select>

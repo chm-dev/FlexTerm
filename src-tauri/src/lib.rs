@@ -430,7 +430,7 @@ pub fn run() {
             // `File.path`). The top-bar drag is mouse-based (phase 1), so the
             // HTML5 DnD this replaces no longer matters; only Monaco's
             // drop-into-editor (HTML5) is lost, which is acceptable.
-            .background_color(Color(0x1a, 0x18, 0x1a, 0xff));
+            .background_color(Color(0x08, 0x08, 0x09, 0xff));
             if webgl_flag {
                 window_builder =
                     window_builder.initialization_script("window.__FLEXTERM_WEBGL__ = true;");

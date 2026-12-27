@@ -10,7 +10,7 @@ import { DEFAULT_SHORTCUTS } from './shortcuts';
 export const DEFAULT_SETTINGS = {
   schemaVersion: 1,
   theme: 'default',
-  fontFamily: '"FiraCode Nerd Font",Consolas, "Courier New", monospace',
+  fontFamily: '"Geist Mono Variable", "Geist Mono", ui-monospace, monospace',
   fontSize: 14,
   cursorBlink: true,
   defaultShell: null,

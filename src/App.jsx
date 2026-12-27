@@ -1,7 +1,16 @@
-import React, { useState, useRef, useEffect, useCallback, lazy, Suspense } from 'react';
+import React, { useState, useRef, useEffect, useCallback, useMemo, lazy, Suspense } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { open as openNativeDialog, save as saveNativeDialog, confirm as confirmNativeDialog } from '@tauri-apps/plugin-dialog';
 import { Layout, Model, TabNode, Actions, DockLocation, DragDrop } from 'flexlayout-react';
+import {
+  FileCode2,
+  Maximize2,
+  Minimize2,
+  MoreHorizontal,
+  SquareTerminal,
+  Table2,
+  X,
+} from 'lucide-react';
 import { useFocusManager } from './hooks/useFocusManager.js';
 import { useSettings } from './hooks/useSettings.jsx';
 import { matchesBinding, matchesChord, cycleTabIndex } from './platform/shortcuts';
@@ -77,6 +86,7 @@ import { setEditorContextMenuGlobalActions } from './platform/editorContextMenu'
 // F5: tiny, always-mountable; imported directly (not lazy) so a toast can
 // appear the instant a PTY exits.
 import ToastStack, { MAX_TOASTS } from './components/ToastStack.jsx';
+import CommandLauncher from './components/CommandLauncher.jsx';
 import './scss/style.scss';
 
 const TerminalComponent = lazy(() => import('./components/TerminalComponent.jsx'));
@@ -102,12 +112,62 @@ const DEFAULT_GLOBAL_OPTIONS = {
   tabSetEnableDrag: true,
   tabSetEnableRename: false,
   borderEnableDrop: true,
+  // POV redesign: a compact 34px tab strip keeps the pills tight to the pane,
+  // and a 6px splitter becomes a quiet ruled gutter between panes. Both are
+  // FlexLayout metrics, so they must live here (not CSS).
+  tabSetTabStripHeight: 34,
+  splitterSize: 6,
 };
 
 const withGlobalOptions = (json) => ({
   ...json,
   global: { ...DEFAULT_GLOBAL_OPTIONS, ...(json?.global ?? {}) },
 });
+
+// POV redesign: FlexLayout's default icon set is heavy/triangulated. Give it
+// the same thin-stroke Lucide vocabulary as the rest of the chrome.
+const LAYOUT_ICONS = {
+  close: <X size={12} strokeWidth={2} />,
+  closeTabset: <X size={12} strokeWidth={2} />,
+  more: <MoreHorizontal size={14} strokeWidth={2} />,
+  maximize: <Maximize2 size={13} strokeWidth={1.8} />,
+  restore: <Minimize2 size={13} strokeWidth={1.8} />,
+};
+
+const TAB_KIND_ICONS = {
+  terminal: <SquareTerminal size={13} strokeWidth={1.75} />,
+  editor: <FileCode2 size={13} strokeWidth={1.75} />,
+  spreadsheet: <Table2 size={13} strokeWidth={1.75} />,
+};
+
+// POV: the floating command bar reflects the live workspace: the active tab,
+// the full tab list for its switcher, and lightweight counts. Pure read-only
+// traversal; the model itself stays the single source of truth.
+const summarizeLayout = (model) => {
+  const openTabs = [];
+  let paneCount = 0;
+  model?.visitNodes?.((node) => {
+    const type = node.getType?.();
+    if (type === 'tab') {
+      openTabs.push({
+        id: node.getId?.(),
+        name: node.getName?.() || node.getId?.(),
+        component: node.getComponent?.(),
+      });
+    } else if (type === 'tabset') {
+      paneCount += 1;
+    }
+  });
+  const activeNode = model?.getActiveTabset?.()?.getSelectedNode?.();
+  const activeTab = activeNode
+    ? {
+        id: activeNode.getId?.(),
+        name: activeNode.getName?.() || activeNode.getId?.(),
+        component: activeNode.getComponent?.(),
+      }
+    : null;
+  return { openTabs, activeTab, tabCount: openTabs.length, paneCount };
+};
 
 const normalizeSpreadsheetData = (rawData) => {
   if (!Array.isArray(rawData) || rawData.length === 0) {
@@ -119,20 +179,6 @@ const normalizeSpreadsheetData = (rawData) => {
     name: sheet?.name || `Sheet${index + 1}`,
     data: Array.isArray(sheet?.data) ? sheet.data : [],
   }));
-};
-
-// F20: true when `el` is a text-entry element (input / textarea / select, or a
-// contenteditable region). Top-bar chords must not fire while the user is
-// typing into one, so the chord handler stands down for these.
-const isTextEntryTarget = (el) => {
-  if (!el) return false;
-  const tag = el.tagName;
-  return (
-    tag === 'INPUT' ||
-    tag === 'TEXTAREA' ||
-    tag === 'SELECT' ||
-    el.isContentEditable === true
-  );
 };
 
 // Native OS file drag (Tauri drag-drop) delivers cursor positions but no DOM
@@ -156,9 +202,8 @@ const App = () => {
   // Latest `model`, for handlers that must not re-subscribe when the model
   // swaps (the native file-drag controller, created once below).
   const modelRef = useRef(null);
-  // F20: the top bar's root element. Ctrl+T shows *and* focuses it (TopBar
-  // focuses itself on mount via this ref); the chord handler below checks
-  // `topBarRef.current.contains(document.activeElement)` to know whether the
+  // F20: the top bar's root element. Ctrl+T hides/shows it; on re-show App
+  // focuses this node, so the chord handler below can detect whether the
   // top-bar chord context is active. Null while the bar is hidden.
   const topBarRef = useRef(null);
   // F20: chord action handlers, kept in a ref so the keydown effect (defined
@@ -184,11 +229,6 @@ const App = () => {
     return `editor-${editorCounterRef.current}`;
   }, []);
   const [spreadsheetCounter, setSpreadsheetCounter] = useState(1);
-  // Native-DnD rewrite (phase 1): the top bar's component/shell buttons start a
-  // FlexLayout *mouse*-based drag (see startDeferredDrag) instead of an HTML5
-  // drag, so the native Tauri drag-drop handler can be enabled later without
-  // killing the layout UX. Holds the pending drag's start position + listeners.
-  const deferredDragRef = useRef(null);
   // Native file drag (positional drop): the mirrored-drag controller for
   // the tauri://drag-* events (created once, just above the handlers).
   // Latest `showToast`, for the controller's failure toast — `showToast`
@@ -204,6 +244,7 @@ const App = () => {
   // profile ("Git Bash" → `git bash`). Filled on mount, refreshed on the
   // Settings "Shells" editor's `shells-changed` event (see effect below).
   const shellsNamesRef = useRef({});
+  const [availableShells, setAvailableShells] = useState([]);
   const editorStatesRef = useRef({}); // Mirror of `editorStates` — read at layout-save flush time
   // F9: file-backed editor tabs register their save function here (keyed by
   // editor id); the Ctrl+S branch below calls it for the active editor tab.
@@ -286,7 +327,14 @@ const App = () => {
   const [focusRevision, setFocusRevision] = useState(0);
   const [editorStates, setEditorStates] = useState({}); // To store { editorId: { content: '', language: '' } }
   const [spreadsheetStates, setSpreadsheetStates] = useState({}); // To store { spreadsheetId: { data: [] } }
-  const [isTopBarVisible, setIsTopBarVisible] = useState(false); // Top bar hidden by default
+  // POV: the command capsule floats over the workspace on demand. At rest it
+  // collapses to a small centred launcher, so the workspace runs full-bleed to
+  // the top edge and the centre tab strip is never permanently covered.
+  const [isTopBarVisible, setIsTopBarVisible] = useState(false);
+  // 'launcher' opens with the keyboard hints (Ctrl+T); 'search' opens with the
+  // command trigger focused (the mouse launcher). TopBar consumes this on
+  // mount, so lazy loading can never swallow the focus.
+  const topBarStartModeRef = useRef('launcher');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false); // F8: command palette
   // F5: exit toasts — { id, name, exitCode }, oldest first.
@@ -332,6 +380,46 @@ const App = () => {
     onFocusChange: handleFocusChange,
   });
 
+  // POV: the capsule is a transient floating deck. Ctrl+T from the workspace
+  // shows + focuses it in launcher mode; again while its root owns focus hides
+  // it. Escape also dismisses. The resting launcher pill opens it in search
+  // mode (command trigger focused) instead.
+  const toggleCommandBar = useCallback(() => {
+    if (!isTopBarVisible) {
+      topBarStartModeRef.current = 'launcher';
+      setIsTopBarVisible(true);
+      return;
+    }
+    if (document.activeElement !== topBarRef.current) {
+      topBarRef.current?.focus();
+      return;
+    }
+    setIsTopBarVisible(false);
+    restoreLastFocus();
+  }, [isTopBarVisible, restoreLastFocus]);
+
+  // POV: selecting a tab from the command bar's tab switcher uses the same
+  // SELECT_TAB funnel as a tab click, so focus lands in the selected tab.
+  const selectTabFromTopBar = useCallback((tabId) => {
+    if (!model || !tabId) return;
+    model.doAction(Actions.selectTab(tabId));
+    setIsTopBarVisible(false);
+  }, [model]);
+
+  const openCommandBar = useCallback(() => {
+    if (isTopBarVisible) {
+      topBarStartModeRef.current = 'search';
+      topBarRef.current?.querySelector('.command-trigger')?.focus();
+      return;
+    }
+    topBarStartModeRef.current = 'search';
+    setIsTopBarVisible(true);
+  }, [isTopBarVisible]);
+
+  const dismissCommandBar = useCallback(() => {
+    setIsTopBarVisible(false);
+  }, []);
+
   // Launch-focus fix: on app launch, focus the first visible component once.
   // Fires when `model` first becomes non-null (the startup load path sets it —
   // saved layout or default fallback); `initialFocusDoneRef` ensures it never
@@ -351,6 +439,9 @@ const App = () => {
   // apply. Terminals in the previous model unmount with it — their PTYs
   // close (expected behaviour for a layout swap).
   const applyLayoutJson = useCallback((loadedModelJson) => {
+    // POV: older saved layouts do not carry the new strip/splitter metrics;
+    // merge the app defaults on restore instead of silently dropping them.
+    loadedModelJson = withGlobalOptions(loadedModelJson);
     const newEditorStates = {};
     const newSpreadsheetStates = {};
     let maxTerm = 0;
@@ -508,11 +599,15 @@ const App = () => {
         const result = await window.electronAPI.getAvailableShells();
         if (cancelled) return;
         if (result?.success && Array.isArray(result.shells)) {
+          const shells = result.shells.filter((shell) => shell?.id);
           const map = {};
-          for (const shell of result.shells) {
-            if (shell?.id) map[shell.id] = shell.name;
+          for (const shell of shells) {
+            map[shell.id] = shell.name;
           }
           shellsNamesRef.current = map;
+          // The command palette offers one "New terminal · <shell>" command
+          // per available shell, replacing the old top-bar shell chips.
+          setAvailableShells(shells);
         }
       } catch (error) {
         console.error('Failed to load shell names for tab naming:', error);
@@ -858,21 +953,18 @@ const App = () => {
   useEffect(() => {
     const handleKeyDown = (event) => {
       if (settingsOpen || paletteOpen) return;
-      // F20: top-bar chords — single unmodified keys while the top bar has
-      // focus (Ctrl+T shows *and* focuses it). Checked before the modifier
-      // bindings: a chord is a bare key, so it can never collide with them,
-      // and the early return keeps the top bar's own keys (arrows, Enter on
-      // a focused button) untouched — they are not chords. Stands down
-      // while a text entry inside/around the bar is being typed into.
+      // F20 / POV: top-bar launcher chords are active only while the bar
+      // *root* holds focus (the Ctrl+T show path). Tabbing or clicking to a
+      // child button keeps normal keyboard behaviour instead of treating bare
+      // keys as chords.
       if (
         topBarRef.current &&
-        topBarRef.current.contains(document.activeElement) &&
-        !isTextEntryTarget(document.activeElement)
+        topBarRef.current.contains(document.activeElement)
       ) {
-        // Escape while the top bar is focused hides it, exactly like a
-        // subsequent Ctrl+T close: hide + restore focus to the component
-        // that was in use before the bar opened (the chord path below
-        // deliberately does NOT restore — its actions place focus).
+        // Escape while any part of the command bar owns focus dismisses it,
+        // restoring the component that was in use before the bar opened.
+        // (When a popover is open, TopBar's window-capture Escape handler has
+        // already consumed the key and closed that popover.)
         if (
           event.key === 'Escape' &&
           !event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey
@@ -883,34 +975,28 @@ const App = () => {
           if (isTopBarVisible) restoreLastFocus();
           return;
         }
-        const chordAction = matchesChord(event);
-        if (chordAction) {
-          event.preventDefault();
-          event.stopPropagation();
-          chordActionsRef.current[chordAction]?.();
-          // Bug B: the top bar is a transient launcher, not a persistent
-          // toolbar — close it after the chord action runs (menu-like
-          // behaviour). Done for EVERY chord, not just the ones that add a
-          // tab, so the bar never lingers after a keyboard action. Focus ends
-          // up somewhere sensible: the add paths requestFocus the new
-          // component, and the settings/palette chords focus their own modal /
-          // input (which mount in the same re-render that unmounts the bar).
-          setIsTopBarVisible(false);
-          return;
+        // Bare-key launcher chords only while the bar *root* owns focus.
+        if (document.activeElement === topBarRef.current) {
+          const chordAction = matchesChord(event);
+          if (chordAction) {
+            event.preventDefault();
+            event.stopPropagation();
+            chordActionsRef.current[chordAction]?.();
+            // The action itself moves focus (new tab, palette, settings); the
+            // transient deck closes behind it so it never lingers over tabs.
+            setIsTopBarVisible(false);
+            return;
+          }
         }
       }
       if (matchesBinding(event, settings.shortcuts.toggleTopBar)) {
         event.preventDefault();
         event.stopPropagation();
-        setIsTopBarVisible((prev) => !prev);
-        // Top-bar focus restore: closing the bar returns focus to the
-        // component that was in use when the toggle was invoked — the bar's
-        // root unmounts and the browser would otherwise drop focus to the
-        // body. Opening needs nothing (TopBar focuses itself on mount). The
-        // chord path above deliberately does NOT restore: its own actions
-        // place focus (the add paths requestFocus the new component; the
-        // settings/palette chords focus their modal/input).
-        if (isTopBarVisible) restoreLastFocus();
+        // Visible + unfocused → focus it; visible + focused → hide it;
+        // hidden → show + focus (via the visibility effect). The chord path
+        // above still closes after an action and deliberately does not
+        // restore focus: its own action places focus.
+        toggleCommandBar();
       } else if (matchesBinding(event, settings.shortcuts.openSettings)) {
         event.preventDefault();
         event.stopPropagation();
@@ -977,7 +1063,7 @@ const App = () => {
     return () => {
       document.removeEventListener('keydown', handleKeyDown, true);
     };
-  }, [settings.shortcuts, settingsOpen, paletteOpen, addSplitTerminal, closeActiveTab, openFileInEditor, model, adjustQuakeHeight, cycleTab, isTopBarVisible, restoreLastFocus]);
+  }, [settings.shortcuts, settingsOpen, paletteOpen, addSplitTerminal, closeActiveTab, openFileInEditor, model, adjustQuakeHeight, cycleTab, isTopBarVisible, restoreLastFocus, toggleCommandBar]);
 
   // Tray menu "Settings" (roadmap F6): the tray is the always-reachable
   // entry point while the TopBar — and its gear — is hidden by default.
@@ -1334,26 +1420,37 @@ const App = () => {
   const iconFactory = useCallback((node) => {
     const dirty = isDirtyTab(node);
     const ext = isExternallyModifiedTab(node);
-    if (!dirty && !ext) return null;
+    const kind = node.getComponent?.();
+    const kindIcon = TAB_KIND_ICONS[kind] ?? null;
+    if (!kindIcon && !dirty && !ext) return null;
     return (
-      <span className="editor-tab-indicators">
-        {dirty && (
-          <span
-            className="editor-tab-dirty-dot"
-            title="Unsaved changes — closing will discard them"
-          >
-            ●
+      <>
+        {kindIcon && (
+          <span className="tab-kind-icon" aria-hidden="true">
+            {kindIcon}
           </span>
         )}
-        {ext && (
-          <span
-            className="editor-tab-ext-star"
-            title="Changed on disk — the buffer may be stale"
-          >
-            ★
+        {(dirty || ext) && (
+          <span className="editor-tab-indicators">
+            {dirty && (
+              <span
+                className="editor-tab-dirty-dot"
+                title="Unsaved changes — closing will discard them"
+              >
+                ●
+              </span>
+            )}
+            {ext && (
+              <span
+                className="editor-tab-ext-star"
+                title="Changed on disk — the buffer may be stale"
+              >
+                ★
+              </span>
+            )}
           </span>
         )}
-      </span>
+      </>
     );
     // `isDirtyTab`/`isExternallyModifiedTab` read only the refs, so the stable
     // closure sees fresh state; the tick re-render refreshes the star.
@@ -1394,7 +1491,7 @@ const App = () => {
     setExitToasts((prev) => [...prev.slice(-(MAX_TOASTS - 1)), toast]);
   };
 
-  const addNewTerminal = async () => {
+  const addNewTerminal = async (shellId = null) => {
     // F1: inherit the active terminal's cwd when it reports one (see
     // addSplitTerminal); null → home, the pre-F1 behaviour.
     const cwd = await getActiveTerminalCwd();
@@ -1403,17 +1500,18 @@ const App = () => {
     // F21: focus the new terminal once it is ready.
     requestFocus(`terminal-${newCounter}`);
 
+    const chosenShell = shellId || settings.defaultShell;
     const tab = {
       type: 'tab',
-      name: nextTerminalTabName(settings.defaultShell),
+      name: nextTerminalTabName(chosenShell),
       component: 'terminal',
       id: `terminal-${newCounter}`
     };
-    // Honour the configured default shell (D23); no shellId means the
-    // backend picks the first available shell, as before. #56:
+    // Honour an explicit shell command (POV) or the configured default (D23);
+    // no shellId means the backend picks the first available shell. #56:
     // saveHistory is always stamped explicitly from the global default.
     const config = { saveHistory: saveHistoryForNewTerminal(settings) };
-    if (settings.defaultShell) config.shellId = settings.defaultShell;
+    if (chosenShell) config.shellId = chosenShell;
     if (cwd) config.cwd = cwd;
     tab.config = config;
 
@@ -1450,149 +1548,6 @@ const App = () => {
       component: 'spreadsheet',
       id: `spreadsheet-${newCounter}`
     });
-  };
-
-  // ---------------------------------------------------------------------------
-  // Native-DnD rewrite (phase 1): top-bar → layout drag on mouse events.
-  //
-  // The top bar's component/shell buttons used to be HTML5 `draggable` and
-  // leaned on FlexLayout's `onExternalDrag`/`onDragEnter` path. Enabling the
-  // native Tauri drag-drop handler (phase 2) replaces WebView2's internal
-  // IDropTarget, which kills HTML5 drag events — so the top-bar drag is being
-  // moved onto plain mouse events here, driving FlexLayout's own mouse-based
-  // drag engine (`addTabWithDragAndDrop`) instead.
-  //
-  // A plain click (no movement) must still add the component, but FlexLayout's
-  // `addTabWithDragAndDrop` starts its drag immediately with no start position
-  // (DragDrop._startX/_startY = 0) and no click callback, so it cannot be
-  // handed the mousedown event. We therefore gate the drag ourselves: record
-  // the mousedown, and only hand off to FlexLayout once the pointer has moved
-  // past the same 5px threshold FlexLayout uses. A mouseup before that is a
-  // click. This also keeps `newTabJson` unset on the click path, so a stale
-  // drag JSON can never hijack a later FlexLayout tab reorder.
-  // ---------------------------------------------------------------------------
-  const cancelDeferredDrag = () => {
-    const pending = deferredDragRef.current;
-    if (!pending) return;
-    deferredDragRef.current = null;
-    document.removeEventListener('mousemove', pending.onMouseMove);
-    document.removeEventListener('mouseup', pending.onMouseUp);
-  };
-
-  const startDeferredDrag = (e, buildDrag, onClickAction) => {
-    if (e.button !== 0) return; // left button only; let right/middle behave normally
-    // The buttons are user-select:none, but suppress the default mousedown
-    // behaviour too (matches FlexLayout's own tab drag, which preventDefaults
-    // the mousedown) so no text selection / native drag can start.
-    e.preventDefault();
-    cancelDeferredDrag(); // a new mousedown supersedes any pending drag
-    const startX = e.clientX;
-    const startY = e.clientY;
-
-    const onMouseMove = (moveEvent) => {
-      if (!deferredDragRef.current) return;
-      if (Math.abs(startX - moveEvent.clientX) > 5 || Math.abs(startY - moveEvent.clientY) > 5) {
-        cancelDeferredDrag();
-        const { json, onDrop } = buildDrag();
-        layoutRef.current?.addTabWithDragAndDrop(undefined, json, onDrop);
-      }
-    };
-
-    const onMouseUp = () => {
-      if (!deferredDragRef.current) return; // drag already started; FlexLayout owns it
-      cancelDeferredDrag();
-      onClickAction?.();
-    };
-
-    deferredDragRef.current = { startX, startY, onMouseMove, onMouseUp };
-    document.addEventListener('mousemove', onMouseMove);
-    document.addEventListener('mouseup', onMouseUp);
-  };
-
-  // Tab JSON for a dragged top-bar component button. Mirrors the click paths
-  // (addNewTerminal/addNewEditor/addNewSpreadsheet): counter-based id,
-  // layout-derived name, default shell honoured for terminals. The name is
-  // computed here (drag start) rather than at drop time — a single-pointer
-  // drag cannot change the layout between the two.
-  const buildComponentDragJson = (componentType) => {
-    let json;
-    if (componentType === 'terminal') {
-      const newCounter = terminalCounter + 1;
-      setTerminalCounter(newCounter);
-      json = {
-        type: 'tab',
-        name: nextTerminalTabName(settings.defaultShell),
-        component: 'terminal',
-        id: `terminal-${newCounter}`,
-      };
-      // #56: always stamp saveHistory from the global default.
-      json.config = { saveHistory: saveHistoryForNewTerminal(settings) };
-      if (settings.defaultShell) {
-        json.config.shellId = settings.defaultShell;
-      }
-    } else if (componentType === 'editor') {
-      const newCounter = editorCounter + 1;
-      setEditorCounter(newCounter);
-      json = {
-        type: 'tab',
-        name: nextGenericTabName('editor', getComponentTabNames('editor')),
-        component: 'editor',
-        id: `editor-${newCounter}`,
-      };
-    } else {
-      const newCounter = spreadsheetCounter + 1;
-      setSpreadsheetCounter(newCounter);
-      json = {
-        type: 'tab',
-        name: nextGenericTabName('spreadsheet', getComponentTabNames('spreadsheet')),
-        component: 'spreadsheet',
-        id: `spreadsheet-${newCounter}`,
-      };
-    }
-    return {
-      json,
-      onDrop: (node) => {
-        // F21: focus the dropped component once it is ready. `node` is
-        // undefined when the drag was cancelled.
-        if (node?.getId?.()) requestFocus(node.getId());
-      },
-    };
-  };
-
-  // Shell button drag: a terminal tab bound to the dragged shell.
-  const buildShellDragJson = (shell) => {
-    const newCounter = terminalCounter + 1;
-    setTerminalCounter(newCounter);
-    return {
-      json: {
-        type: 'tab',
-        name: nextTerminalTabName(shell.id),
-        component: 'terminal',
-        id: `terminal-${newCounter}`,
-        // #56: shell drags are new terminals too — global default.
-        config: terminalConfigWithSaveHistory({ shellId: shell.id }, saveHistoryForNewTerminal(settings)),
-      },
-      onDrop: (node) => {
-        if (node?.getId?.()) requestFocus(node.getId());
-      },
-    };
-  };
-
-  const handleComponentMouseDown = (componentType, e) => {
-    startDeferredDrag(
-      e,
-      () => buildComponentDragJson(componentType),
-      () => {
-        if (componentType === 'terminal') addNewTerminal();
-        else if (componentType === 'editor') addNewEditor();
-        else if (componentType === 'spreadsheet') addNewSpreadsheet();
-      }
-    );
-  };
-
-  const handleShellMouseDown = (shell, e) => {
-    // Drag-only (matches the previous HTML5 behaviour): a click does nothing.
-    startDeferredDrag(e, () => buildShellDragJson(shell), undefined);
   };
 
   // F20: wire the top-bar chord actions. Assigned every render (after the
@@ -1649,17 +1604,18 @@ const App = () => {
     ...collectTabJumps(),
     {
       id: 'toggle-top-bar',
-      label: 'Toggle top bar',
-      run: () => {
-        setIsTopBarVisible((prev) => !prev);
-        // Top-bar focus restore: same as the Ctrl+T toggle — closing the bar
-        // returns focus to the component that was in use (the palette's input
-        // unmounts with it, so focus would otherwise drop to the body).
-        if (isTopBarVisible) restoreLastFocus();
-      },
+      label: 'Toggle command bar',
+      run: () => toggleCommandBar(),
     },
     { id: 'open-settings', label: 'Open settings', run: () => setSettingsOpen(true) },
     { id: 'new-terminal', label: 'New terminal', run: () => addNewTerminal() },
+    // The old top-bar shell chips moved here: every available shell gets a
+    // first-class creation command, alongside the default-terminal action.
+    ...availableShells.map((shell) => ({
+      id: `new-terminal-${shell.id}`,
+      label: `New terminal · ${shell.name}`,
+      run: () => addNewTerminal(shell.id),
+    })),
     // Bug 7: omitted while the active tabset is maximized (the split would be
     // a no-op); reappears on restore.
     ...(splitBlocked ? [] : [
@@ -1971,50 +1927,73 @@ const App = () => {
     scheduleSave();
   }, [scheduleSave]);
 
+  // POV: the floating command bar reads this to show the active tab, fill its
+  // tab switcher, and display live tab/pane counts. layoutRevision/focusRevision
+  // cover both structural changes and focus-only active-tabset moves.
+  const { openTabs, activeTab, tabCount, paneCount } = useMemo(
+    () => summarizeLayout(model),
+    [model, layoutRevision, focusRevision]
+  );
+
   return (
     <div className="app">
+      {!isTopBarVisible && <CommandLauncher onOpen={openCommandBar} />}
       {isTopBarVisible && (
         <Suspense fallback={null}>
           <TopBar
-            onComponentMouseDown={handleComponentMouseDown}
-            onShellMouseDown={handleShellMouseDown}
-            onAddSplitTerminal={addSplitTerminal}
-            onOpenSettings={() => setSettingsOpen(true)}
+            activeTab={activeTab}
+            openTabs={openTabs}
+            tabCount={tabCount}
+            paneCount={paneCount}
+            onSelectTab={selectTabFromTopBar}
+            onOpenSettings={() => {
+              setIsTopBarVisible(false);
+              setSettingsOpen(true);
+            }}
+            onOpenPalette={() => {
+              setIsTopBarVisible(false);
+              setPaletteOpen(true);
+            }}
+            onDismiss={dismissCommandBar}
+            startMode={topBarStartModeRef.current}
             containerRef={topBarRef}
           />
         </Suspense>
       )}
-      <div className="layout-container">
-        {model && (
-          <Layout
-            ref={layoutRef}
+      <div className="workspace-frame">
+        <div className="layout-container">
+          {model && (
+            <Layout
+              ref={layoutRef}
+              model={model}
+              factory={factory}
+              onModelChange={handleModelChange}
+              iconFactory={iconFactory}
+              icons={LAYOUT_ICONS}
+              onAction={handleLayoutAction}
+            />
+          )}
+        </div>
+        {/* F17: one-line status bar — focused terminal's pwd, or a
+            file-backed editor tab's file path (+ dirty dot). Empty for
+            other focus. Lazy like the top bar so the main chunk stays
+            lean; renders the same empty bar while unloaded. `layoutRevision`
+            (bug 12) re-runs its refresh on structural model changes — tab
+            click/select, tab close, move, maximize — so the dirty dot clears
+            immediately when focus leaves a dirty editor. `focusRevision`
+            (#55 follow-up) re-runs it on SET_ACTIVE_TABSET focus moves
+            (alt+arrow, click into a component) without a layout save. */}
+        <Suspense fallback={<footer className="status-bar" aria-label="Status bar" />}>
+          <StatusBar
             model={model}
-            factory={factory}
-            onModelChange={handleModelChange}
-            iconFactory={iconFactory}
-            onAction={handleLayoutAction}
+            dirtyTick={dirtyTick}
+            isEditorDirty={isEditorDirty}
+            layoutRevision={layoutRevision}
+            focusRevision={focusRevision}
+            onToggleSaveHistory={handleToggleTerminalHistory}
           />
-        )}
+        </Suspense>
       </div>
-      {/* F17: one-line status bar — focused terminal's pwd, or a
-          file-backed editor tab's file path (+ dirty dot). Empty for
-          other focus. Lazy like the top bar so the main chunk stays
-          lean; renders the same empty bar while unloaded. `layoutRevision`
-          (bug 12) re-runs its refresh on structural model changes — tab
-          click/select, tab close, move, maximize — so the dirty dot clears
-          immediately when focus leaves a dirty editor. `focusRevision`
-          (#55 follow-up) re-runs it on SET_ACTIVE_TABSET focus moves
-          (alt+arrow, click into a component) without a layout save. */}
-      <Suspense fallback={<footer className="status-bar" aria-label="Status bar" />}>
-        <StatusBar
-          model={model}
-          dirtyTick={dirtyTick}
-          isEditorDirty={isEditorDirty}
-          layoutRevision={layoutRevision}
-          focusRevision={focusRevision}
-          onToggleSaveHistory={handleToggleTerminalHistory}
-        />
-      </Suspense>
       {settingsOpen && (
         <Suspense fallback={null}>
           <SettingsModal

@@ -18,10 +18,12 @@ const presets = [
     id: 'default',
     name: 'Default (dark)',
     theme: {
-      background: '#1e1e1e',
-      foreground: '#cccccc',
-      cursor: '#ffffff',
-      selection: '#ffffff20',
+      // POV redesign: a neutral ink terminal surface that sits seamlessly
+      // inside the new #0b0b0c panes.
+      background: '#0b0b0c',
+      foreground: '#d6d6da',
+      cursor: '#f5f5f6',
+      selection: '#ffffff26',
     },
   },
   {

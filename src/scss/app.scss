@@ -1,740 +1,2400 @@
-@use "./colors.module.scss" as *;
-// FlexTerm - Main Styles
-// ===================================
-
-// CSS Variables for theming
-
+// FlexTerm — POV redesign
+// ============================================================
+// One ink palette, hairline borders, Geist + Geist Mono, and a two-tone
+// signal system: acid-lime for live/active state, electric blue for
+// interaction. The UI stays ink-dark; colour is deliberate and small.
+// The layout is a dark studio: a floating command capsule, one framed
+// workspace, and a quiet status line. Chrome earns its pixels.
 
 :root {
-  // The chrome is always dark (there is no light UI theme), so declare it:
-  // without this WebKitGTK renders native form controls — closed <select>s
-  // and their popups — in the light GTK theme while author `color` still
-  // applies, giving white-on-white text (#33; WebKit bugs 185856/197947).
   color-scheme: dark;
 
-  --bg-primary    : #{$color_background};
-  --bg-secondary  : #{$color_2};
-  --text-primary  : #cccccc;
-  --text-secondary: #969696;
-  --accent-color  : #007acc;
-  --border-color  : #3e3e42;
-  --hover-bg      : #383838;
-  --selection-bg  : #264f78;
-  // Shared panel chrome background (tab bar outer, selected/maximized tab,
-  // terminal container) — 2026-12-14, user request; was the literal #282528.
-  --panel-bg      : #282528;
-  // Terminal chrome inset: the padded .terminal-wrapper ring. The inner
-  // .terminal-xterm-host stays unpadded so FitAddon measures the content box.
-  // 4px (BACKLOG bug 2, was 3px) — the padding ring around the terminal.
-  --terminal-inset: 4px;
+  // Neutral ink scale — no hue tints in any surface.
+  --ink-0: #080809;
+  --ink-1: #0b0b0c;
+  --ink-2: #101012;
+  --ink-3: #151517;
+  --ink-4: #1c1c1f;
+  --ink-5: #252529;
 
-  // Focus and terminal-scrollbar geometry. Negative viewport offsets extend
-  // into the wrapper inset; top/right/bottom reserve the active-focus outline
-  // (the outline is drawn inside the container, so the viewport must stop
-  // one outline-width short of the wrapper edge on those sides).
-  --focus-outline-width: 2px;
-  --focus-outline-offset: calc(0px - var(--focus-outline-width));
-  --focus-outline-color: var(--accent-color);
+  // Hairlines, not borders.
+  --line: rgba(255, 255, 255, 0.065);
+  --line-strong: rgba(255, 255, 255, 0.11);
+  --line-bright: rgba(255, 255, 255, 0.16);
+
+  --text-primary: #ededf0;
+  --text-secondary: #9b9ba3;
+  --text-tertiary: #6d6d76;
+
+  // Primary signal (lime): live, selected, ready.
+  --accent: #c9f45a;
+  --accent-strong: #dcff77;
+  --accent-soft: rgba(201, 244, 90, 0.10);
+  --accent-border: rgba(201, 244, 90, 0.30);
+  --accent-ink: #111603;
+
+  // Secondary signal (blue): interactive, focused, chosen.
+  --accent-2: #7aa2ff;
+  --accent-2-strong: #9db9ff;
+  --accent-2-soft: rgba(122, 162, 255, 0.10);
+  --accent-2-border: rgba(122, 162, 255, 0.36);
+
+  --danger: #ff8179;
+  --warning: #e6b36a;
+
+  --font-ui: 'Geist Variable', 'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'Geist Mono Variable', 'Geist Mono', 'Cascadia Code', ui-monospace, monospace;
+
+  // Legacy aliases kept for the few component styles that still read them.
+  --bg-primary: var(--ink-1);
+  --bg-secondary: var(--ink-2);
+  --accent-color: var(--accent);
+  --border-color: var(--line);
+  --hover-bg: var(--ink-3);
+  --selection-bg: #2b2b30;
+  --panel-bg: var(--ink-1);
+
+  --focus-outline-width: 1px;
+  --focus-outline-offset: -1px;
+  --focus-outline-color: rgba(255, 255, 255, 0.15);
+
+  // The padded inset ring around xterm content. 12px reads as breathing
+  // room without throwing away terminal real estate.
+  --terminal-inset: 12px;
   --terminal-scrollbar-top-offset: calc(0px - var(--terminal-inset) + var(--focus-outline-width));
   --terminal-scrollbar-right-offset: calc(0px - var(--terminal-inset) + var(--focus-outline-width));
   --terminal-scrollbar-bottom-offset: calc(0px - var(--terminal-inset) + var(--focus-outline-width));
   --terminal-scrollbar-left-offset: 0px;
 
-  // Scrollbar appearance (shared by app and terminal viewports).
-  --scrollbar-width: 8px;
-  --scrollbar-height: 8px;
-  --scrollbar-track-bg: var(--bg-secondary);
-  --scrollbar-thumb-bg: var(--border-color);
-  --scrollbar-thumb-hover-bg: var(--text-secondary);
-  --scrollbar-thumb-radius: 4px;
-
-
-  // Layout colors
-  --flexlayout-border    : #{$color_2};
-  --flexlayout-tab-bg    : #{$color_background};
-  --flexlayout-tab-active: #{$color_3};
+  --scrollbar-width: 7px;
+  --scrollbar-height: 7px;
+  --scrollbar-track-bg: transparent;
+  --scrollbar-thumb-bg: rgba(255, 255, 255, 0.11);
+  --scrollbar-thumb-hover-bg: rgba(255, 255, 255, 0.2);
+  --scrollbar-thumb-radius: 999px;
 }
 
-// Native <select> popups (#33): one rule for every select in the app
-// (.settings-select x3, .language-selector, and any future/unclassed one).
-// WebKitGTK draws both the closed select and the open list from the GTK
-// theme and ignores CSS background/color on the control itself, so the
-// per-class dark background below never reached Linux; `color-scheme: dark`
-// (above, and reaffirmed here) is what makes it draw dark. The popup is
-// still native on Windows too, but WebView2/Chromium honours `option`
-// colours, so pin options/optgroups to an opaque dark surface — a native
-// popup cannot be see-through, and the .language-selector's 0.8 opacity
-// must not let a light surface show through behind light text.
-// Native appearance is deliberately kept (no `appearance: none`): that
-// would only remove the arrow, not change the popup, and would alter the
-// current Windows look.
+// Native <select> popups (#33): WebKitGTK draws the closed control and its
+// list from the GTK theme, so `color-scheme: dark` plus opaque option colours
+// are what keep native selects legible on Linux and Windows.
 select {
   color-scheme: dark;
-  // Fallback only: the class rules set background/color with higher
-  // specificity, so the closed look is unchanged on every platform.
-  background-color: var(--bg-primary);
-  color           : var(--text-primary);
+  background-color: var(--ink-1);
+  color: var(--text-primary);
 }
 
 select option,
 select optgroup {
-  background-color: var(--bg-primary);
-  color           : var(--text-primary);
+  background-color: var(--ink-2);
+  color: var(--text-primary);
 }
 
 select option:checked {
-  background-color: var(--selection-bg);
+  background-color: #242428;
 }
 
-// Base app styling
+// ------------------------------------------------------------
+// Base
+// ------------------------------------------------------------
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--ink-0);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-feature-settings: 'cv01' 1, 'cv11' 1, 'ss01' 1;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+::selection {
+  background: rgba(122, 162, 255, 0.28);
+  color: #fff;
+}
+
+button,
+input,
+select {
+  font-family: inherit;
+}
+
+button:focus-visible,
+[tabindex]:focus-visible {
+  outline: 1px solid var(--accent-2-border);
+  outline-offset: 2px;
+}
+
+// Inputs own their focus treatment (search, palette, settings) so the
+// keyboard ring does not draw a box around a field that already has one.
+input:focus-visible,
+select:focus-visible {
+  outline: none;
+}
+
+::-webkit-scrollbar {
+  width: var(--scrollbar-width);
+  height: var(--scrollbar-height);
+}
+
+::-webkit-scrollbar-track {
+  background: var(--scrollbar-track-bg);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb-bg);
+  border-radius: var(--scrollbar-thumb-radius);
+
+  &:hover {
+    background: var(--scrollbar-thumb-hover-bg);
+  }
+}
+
 .app {
-  width         : 100vw;
-  height        : 100vh;
-  background    : var(--bg-primary);
-  color         : var(--text-primary);
-  font-family   : 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-  overflow      : hidden;
-  display       : flex;
+  width: 100vw;
+  height: 100vh;
+  background: var(--ink-0);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  overflow: hidden;
+  display: flex;
   flex-direction: column;
-  position      : relative;
-
-  // The top bar floats as an overlay (see `.top-bar` below), so the layout
-  // always takes the full window height, whether the bar is shown or not.
-  .layout-container {
-    flex     : 1;
-    overflow : hidden;
-    position : relative;
-    z-index  : 1;
-
-    // Ensure FlexLayout takes full space
-    .flexlayout__layout {
-      background: var(--bg-primary);
-      height    : 100%;
-      position  : relative;
-      z-index   : 1;
-    }
-  }
-
-  // Custom scrollbar styling
-  ::-webkit-scrollbar {
-    width : var(--scrollbar-width);
-    height: var(--scrollbar-height);
-  }
-
-  ::-webkit-scrollbar-track {
-    background: var(--scrollbar-track-bg);
-  }
-
-  ::-webkit-scrollbar-thumb {
-    background   : var(--scrollbar-thumb-bg);
-    border-radius: var(--scrollbar-thumb-radius);
-
-    &:hover {
-      background: var(--scrollbar-thumb-hover-bg);
-    }
-  }
+  position: relative;
 }
 
-// Terminal component specific styles
-.terminal-container {
-  width     : 100%;
-  height    : 100%;
-  background: var(--panel-bg);
-  position  : relative; // positioning context for the floating search widget
-
-  .terminal-wrapper {
-    width     : 100%;
-    height    : 100%;
-    // 4px inset (BACKLOG bug 2, was 3px) — the theme-coloured ring.
-    padding   : var(--terminal-inset);
-    box-sizing: border-box;
-    // BACKLOG bug 2: the padding ring must show the *terminal theme's*
-    // background, not the window chrome (--panel-bg). --terminal-bg is set
-    // per-instance from the active theme by TerminalComponent (inline style
-    // on .terminal-container); it also feeds .terminal-spawn-error below,
-    // which previously referenced an undefined variable.
-    background: var(--terminal-bg);
-    overflow: hidden;
-  }
-
-  // xterm's parent must be unpadded: FitAddon 0.10 subtracts padding from
-  // terminal.element, not from terminal.element.parentElement. The inner host
-  // therefore receives the wrapper's content box and FitAddon fits that box.
-  .terminal-xterm-host {
-    width : 100%;
-    height: 100%;
-  }
-
-  .xterm {
-    width : 100%;
-    height: 100%;
-  }
-
-  // Extend the native viewport into the wrapper insets so its scrollbar spans
-  // the available height. Top/right/bottom stop short for the active-focus
-  // outline; the xterm screen and its DOM/WebGL canvas keep their original
-  // geometry.
-  .xterm .xterm-viewport {
-    top   : var(--terminal-scrollbar-top-offset);
-    right : var(--terminal-scrollbar-right-offset);
-    bottom: var(--terminal-scrollbar-bottom-offset);
-    left  : var(--terminal-scrollbar-left-offset);
-  }
-
-  // Show the native scrollbar only while this terminal is focused/active
-  // (:focus-within, the same state that draws the focus outline). Scrolling
-  // itself is unchanged — only the scrollbar gutter is hidden.
-  &:not(:focus-within) .xterm .xterm-viewport {
-    scrollbar-width: none;
-
-    &::-webkit-scrollbar {
-      display: none;
-    }
-  }
+// The workspace is a single framed object rather than a full-bleed grid.
+// Corners + a hairline give the app a composed silhouette on large displays.
+.workspace-frame {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 10px;
+  display: flex;
+  flex-direction: column;
+  background: var(--ink-1);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  overflow: hidden;
+  box-shadow: 0 22px 60px rgba(0, 0, 0, 0.28);
 }
 
-// P4: spawn-failure overlay — replaces the blank tab with the error and a
-// Retry button (create_terminal resolves {success:false, error}).
-.terminal-spawn-error {
-  position      : absolute;
-  inset         : 0;
-  z-index       : 15; // above the xterm canvas, below the search widget (20)
-  display       : flex;
-  flex-direction: column;
-  align-items   : center;
+.layout-container {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  position: relative;
+  z-index: 1;
+}
+
+// ------------------------------------------------------------
+// Top bar — floating command capsule
+// ------------------------------------------------------------
+//
+// The bar is a single centered capsule *over* the workspace, not a header band.
+// It reserves no layout height at all: the frame underneath runs to the top
+// edge, and only the capsule itself catches pointer events. The empty space
+// around it is click-through. Panel creation stays in the command palette +
+// launcher chords, so the top edge is expressive rather than a toolbar.
+
+.top-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 48px;
+  padding: 4px 12px;
+  display: flex;
+  align-items: center;
   justify-content: center;
-  gap           : 12px;
-  padding       : 16px;
-  background    : var(--terminal-bg);
-  font-family   : 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+  background: transparent;
+  color: var(--text-primary);
+  user-select: none;
+  pointer-events: none;
+  z-index: 40;
+
+  &:focus {
+    outline: none;
+  }
+
+  // The halo is the only coloured haze in the app. It sits behind the capsule
+  // and disappears with the bar so the workspace stays ink-clean.
+  &::before {
+    content: '';
+    position: absolute;
+    top: -10px;
+    left: 50%;
+    width: min(720px, 82vw);
+    height: 62px;
+    transform: translateX(-50%);
+    background:
+      radial-gradient(ellipse at 28% 50%, rgba(201, 244, 90, 0.25), transparent 58%),
+      radial-gradient(ellipse at 72% 50%, rgba(122, 162, 255, 0.28), transparent 58%);
+    filter: blur(24px);
+    opacity: 0.95;
+    pointer-events: none;
+    z-index: 0;
+  }
+}
+
+.top-bar__capsule {
+  position: relative;
+  z-index: 1;
+  width: clamp(480px, 52vw, 720px);
+  max-width: calc(100vw - 24px);
+  height: 40px;
+  pointer-events: auto;
+  padding: 0 5px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  // A low-alpha duotone rim is always present, so the floating capsule stays
+  // the visual centrepiece even at rest. Focus mode turns the same rim up to
+  // full signal strength.
+  background:
+    linear-gradient(#101013, #101013) padding-box,
+    linear-gradient(115deg, rgba(201, 244, 90, 0.44), rgba(122, 162, 255, 0.58) 55%, rgba(255, 255, 255, 0.14)) border-box;
+  border: 1px solid transparent;
+  border-radius: 13px;
+  box-shadow:
+    0 14px 36px rgba(0, 0, 0, 0.48),
+    inset 0 1px 0 rgba(255, 255, 255, 0.045);
+  transition: box-shadow 150ms ease, background 150ms ease;
+  animation: command-bar-in 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@keyframes command-bar-in {
+  from {
+    opacity: 0;
+    transform: translateY(-5px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+// Ctrl+T focus mode: the capsule picks up both signal colours as a bright
+// gradient border and the command field swaps to launcher hints.
+.top-bar.is-launcher .top-bar__capsule {
+  background:
+    linear-gradient(#111114, #111114) padding-box,
+    linear-gradient(110deg, var(--accent), var(--accent-2)) border-box;
+  box-shadow:
+    0 16px 42px rgba(0, 0, 0, 0.54),
+    0 0 32px rgba(122, 162, 255, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.top-bar__brand {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 2px 0 3px;
+  min-width: 0;
+}
+
+.brand-glyph {
+  display: block;
+  flex: 0 0 auto;
+  border-radius: 7px;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.04), 0 4px 12px rgba(0, 0, 0, 0.3);
+}
+
+.brand-mark-wrap {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+
+// The only always-on lime touch in the bar: a tiny local-workspace lamp on
+// the brand tile. It keeps the primary accent present without a status pill.
+.brand-live-dot {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 7px;
+  height: 7px;
+  border: 1.5px solid #101013;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px rgba(201, 244, 90, 0.10);
+}
+
+.brand-name {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.015em;
+  color: #f4f4f6;
+  white-space: nowrap;
+}
+
+.capsule-rule {
+  flex: 0 0 auto;
+  width: 1px;
+  height: 16px;
+  margin: 0 2px;
+  background: var(--line);
+}
+
+.top-bar__tabs-anchor,
+.top-bar__layout-anchor {
+  position: relative;
+  display: flex;
+  flex: 0 0 auto;
+}
+
+.active-tab-picker {
+  height: 26px;
+  max-width: 160px;
+  padding: 0 5px 0 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+
+  &:hover {
+    background: rgba(255, 255, 255, 0.045);
+    color: var(--text-primary);
+  }
+
+  &.is-active {
+    background: var(--ink-3);
+    border-color: var(--line);
+    color: var(--text-primary);
+  }
+}
+
+.active-tab-picker__icon {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--accent-2-soft);
+  box-shadow: inset 0 0 0 1px rgba(122, 162, 255, 0.14);
+  border-radius: 6px;
+  color: var(--accent-2);
+}
+
+.active-tab-picker__name {
+  min-width: 0;
+  max-width: 92px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.active-tab-picker__chevron {
+  flex: 0 0 auto;
+  color: var(--text-tertiary);
+  transition: transform 140ms ease, color 140ms ease;
+}
+
+.active-tab-picker.is-active .active-tab-picker__chevron {
+  color: var(--text-secondary);
+  transform: rotate(180deg);
+}
+
+// The command trigger is both the visual anchor of the bar and its only real
+// input. Normal state = search prompt; launcher state = key hints.
+.command-trigger {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 28px;
+  padding: 0 7px 0 9px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 450;
+  line-height: 1;
+  letter-spacing: -0.005em;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+
+  > svg {
+    flex: 0 0 auto;
+    color: var(--accent-2);
+  }
+
+  &:hover {
+    background: rgba(255, 255, 255, 0.055);
+    border-color: var(--line-strong);
+    color: var(--text-secondary);
+  }
+
+  &:focus-visible {
+    outline: none;
+    border-color: var(--accent-2-border);
+    box-shadow: 0 0 0 2px var(--accent-2-soft);
+  }
+}
+
+.top-bar.is-launcher .command-trigger {
+  background: rgba(122, 162, 255, 0.065);
+  border-color: var(--accent-2-border);
+  color: var(--text-secondary);
+}
+
+.command-trigger__mode-icon {
+  color: var(--accent) !important;
+}
+
+.command-trigger__label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+}
+
+.command-trigger__keys {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+
+  kbd {
+    min-width: 17px;
+    height: 17px;
+    padding: 0 4px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--ink-1);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    color: var(--text-tertiary);
+    font-family: var(--font-mono);
+    font-size: 8px;
+    font-weight: 500;
+    line-height: 1;
+    box-shadow: 0 1px 0 rgba(0, 0, 0, 0.35);
+  }
+}
+
+.launcher-hints {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.005em;
+}
+
+.launcher-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+
+  kbd {
+    min-width: 17px;
+    height: 17px;
+    padding: 0 4px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid var(--line-strong);
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.035);
+    color: var(--text-primary);
+    font-family: var(--font-mono);
+    font-size: 8px;
+    font-weight: 500;
+    line-height: 1;
+  }
+
+  &:nth-child(1) kbd {
+    color: var(--accent);
+    border-color: var(--accent-border);
+    background: var(--accent-soft);
+  }
+
+  &:nth-child(2) kbd {
+    color: var(--accent-2);
+    border-color: var(--accent-2-border);
+    background: var(--accent-2-soft);
+  }
+}
+
+.workspace-pill {
+  flex: 0 0 auto;
+  height: 24px;
+  padding: 0 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: rgba(255, 255, 255, 0.015);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0.015em;
+  white-space: nowrap;
+}
+
+.workspace-pill__dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.workspace-pill__sep {
+  color: var(--text-tertiary);
+}
+
+.workspace-pill__count {
+  color: var(--accent-2);
+}
+
+.top-bar__capsule .icon-button {
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+
+  &:hover {
+    background: rgba(255, 255, 255, 0.055);
+    color: var(--text-primary);
+  }
+
+  &.is-active {
+    background: var(--ink-3);
+    border-color: var(--line);
+    color: var(--accent-2);
+  }
+}
+
+// Popovers share one grammar: ink panel, hairline edge, soft depth.
+.top-bar-popover {
+  position: absolute;
+  top: calc(100% + 12px);
+  right: 0;
+  width: 384px;
+  max-width: calc(100vw - 24px);
+  padding: 14px;
+  background: #111114;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  box-shadow: 0 26px 70px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.03);
+  z-index: 80;
+  animation: popover-in 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.tabs-popover {
+  left: 0;
+  right: auto;
+  width: 292px;
+}
+
+.popover-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+
+  h3 {
+    margin: 3px 0 0;
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: -0.015em;
+    color: var(--text-primary);
+  }
+}
+
+.popover-eyebrow {
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  font-weight: 500;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--accent-2);
+  opacity: 0.85;
+}
+
+.preview-badge {
+  flex: 0 0 auto;
+  height: 20px;
+  padding: 0 7px;
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--accent-border);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: 8px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.count-badge {
+  flex: 0 0 auto;
+  min-width: 22px;
+  height: 20px;
+  padding: 0 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  line-height: 1;
+}
+
+.tabs-popover__list {
+  max-height: 264px;
+  margin: 0 -3px;
+  padding: 1px 3px 2px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  overflow-y: auto;
+}
+
+.tabs-popover__item {
+  width: 100%;
+  min-height: 32px;
+  padding: 0 7px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: transparent;
+  border: none;
+  border-radius: 7px;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 450;
+  line-height: 1;
+  text-align: left;
+  cursor: pointer;
+
+  &:hover {
+    background: rgba(255, 255, 255, 0.045);
+    color: var(--text-primary);
+  }
+
+  &.is-active {
+    background: var(--ink-3);
+    color: var(--text-primary);
+
+    > svg {
+      color: var(--accent);
+    }
+  }
+}
+
+.tabs-popover__icon {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.02);
+  color: var(--text-tertiary);
+}
+
+.tabs-popover__item.is-active .tabs-popover__icon {
+  border-color: var(--accent-2-border);
+  background: var(--accent-2-soft);
+  color: var(--accent-2);
+}
+
+.tabs-popover__name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tabs-popover__empty {
+  padding: 18px 8px;
+  color: var(--text-tertiary);
+  font-size: 11px;
+  text-align: center;
+}
+
+.layout-template-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.layout-template {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 7px;
+  text-align: left;
+  background: var(--ink-1);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+
+  &:hover {
+    background: var(--ink-3);
+    border-color: var(--line-bright);
+  }
+
+  &.is-selected {
+    background: var(--ink-3);
+    border-color: var(--accent-2-border);
+    box-shadow: inset 0 0 0 1px rgba(122, 162, 255, 0.08);
+  }
+}
+
+.layout-thumb {
+  height: 58px;
+  padding: 5px;
+  display: grid;
+  gap: 3px;
+  background: var(--ink-0);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+
+  span {
+    min-height: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.035);
+    border-radius: 3px;
+    background: #1b1b1e;
+  }
+
+  &--focus {
+    grid-template-columns: 1fr;
+  }
+
+  &--split {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  &--quad {
+    grid-template-columns: 1fr 1fr;
+    grid-template-rows: 1fr 1fr;
+  }
+}
+
+.layout-template.is-selected .layout-thumb span:first-child {
+  background: linear-gradient(135deg, rgba(201, 244, 90, 0.22), rgba(122, 162, 255, 0.22)), #28282d;
+  border-color: rgba(255, 255, 255, 0.09);
+}
+
+.layout-template__body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 1px 1px;
+}
+
+.layout-template__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+
+  svg {
+    flex: 0 0 auto;
+    color: var(--accent);
+  }
+}
+
+.layout-template__name {
+  font-size: 11.5px;
+  font-weight: 550;
+  line-height: 1.3;
+  color: var(--text-primary);
+}
+
+.layout-template__detail {
+  font-size: 10px;
+  line-height: 1.35;
+  color: var(--text-tertiary);
+}
+
+.popover-foot {
+  margin-top: 11px;
+  padding-top: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-top: 1px solid var(--line);
+  color: var(--text-tertiary);
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+.popover-link {
+  flex: 0 0 auto;
+  padding: 0;
+  background: transparent;
+  border: none;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 500;
+  cursor: pointer;
+
+  &:hover {
+    color: var(--text-primary);
+  }
+}
+
+// ------------------------------------------------------------
+// Terminal
+// ------------------------------------------------------------
+
+.terminal-container {
+  width: 100%;
+  height: 100%;
+  position: relative;
+  background: var(--terminal-bg, var(--ink-1));
+}
+
+.terminal-wrapper {
+  width: 100%;
+  height: 100%;
+  padding: var(--terminal-inset);
+  background: var(--terminal-bg, var(--ink-1));
+  overflow: hidden;
+}
+
+.terminal-xterm-host {
+  width: 100%;
+  height: 100%;
+}
+
+.xterm {
+  width: 100%;
+  height: 100%;
+
+  .xterm-viewport {
+    top: var(--terminal-scrollbar-top-offset);
+    right: var(--terminal-scrollbar-right-offset);
+    bottom: var(--terminal-scrollbar-bottom-offset);
+    left: var(--terminal-scrollbar-left-offset);
+
+    &::-webkit-scrollbar-thumb {
+      background: rgba(255, 255, 255, 0.12);
+    }
+  }
+}
+
+.terminal-spawn-error {
+  position: absolute;
+  inset: 0;
+  z-index: 15;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 24px;
+  background: var(--terminal-bg, var(--ink-1));
+  font-family: var(--font-ui);
 
   .terminal-spawn-error-text {
+    max-width: 460px;
     text-align: center;
-    max-width : 80%;
   }
 
   .terminal-spawn-error-title {
-    color      : #f14c4c;
-    font-size  : 14px;
-    font-weight: 600;
     margin-bottom: 6px;
+    color: var(--danger);
+    font-size: 13px;
+    font-weight: 550;
   }
 
   .terminal-spawn-error-detail {
-    color        : var(--text-secondary);
-    font-family  : Consolas, 'Courier New', monospace;
-    font-size    : 12px;
-    word-break   : break-word;
-    white-space  : pre-wrap;
+    color: var(--text-tertiary);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    line-height: 1.6;
+    word-break: break-word;
+    white-space: pre-wrap;
   }
 
   .terminal-spawn-error-retry {
-    padding      : 4px 16px;
-    color        : #cccccc;
-    background   : #3c3c3c;
-    border       : 1px solid #454546;
-    border-radius: 4px;
-    font-size    : 13px;
-    cursor       : pointer;
+    height: 30px;
+    padding: 0 14px;
+    background: var(--ink-3);
+    color: var(--text-primary);
+    border: 1px solid var(--line-strong);
+    border-radius: 8px;
+    font-size: 11.5px;
+    cursor: pointer;
 
     &:hover {
-      background: #454546;
+      background: var(--ink-4);
     }
   }
 }
 
-// Monaco-style find widget floating over the terminal (upper-right corner).
+// Terminal find widget — a floating dark capsule, still in the top-right
+// corner so it never covers the prompt.
 .terminal-search {
-  position      : absolute;
-  top           : 8px;
-  right         : 8px;
-  z-index       : 20; // above the xterm canvas / decorations
-  display       : flex;
-  align-items   : center;
-  gap           : 2px;
-  padding       : 4px;
-  border-radius : 4px;
-  background    : #252526;
-  border        : 1px solid #454546;
-  box-shadow    : 0 2px 8px rgba(0, 0, 0, 0.36);
-  font-family   : 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-  user-select   : none;
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  z-index: 20;
+  padding: 4px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  background: rgba(16, 16, 18, 0.94);
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.48);
+  backdrop-filter: blur(12px);
+  font-family: var(--font-ui);
+  user-select: none;
 
   .ts-input {
-    width         : 180px;
-    height        : 24px;
-    padding       : 2px 6px;
-    box-sizing    : border-box;
-    background    : #3c3c3c;
-    color         : #cccccc;
-    border        : 1px solid transparent;
-    border-radius : 2px;
-    font-family   : Consolas, 'Courier New', monospace;
-    font-size     : 13px;
-    outline       : none;
+    width: 176px;
+    height: 26px;
+    margin-right: 2px;
+    padding: 0 8px;
+    background: var(--ink-1);
+    border: 1px solid transparent;
+    border-radius: 6px;
+    color: var(--text-primary);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    outline: none;
 
     &::placeholder {
-      color: #8a8a8a;
+      color: var(--text-tertiary);
     }
 
-    &:focus {
-      border-color: #007acc;
+    &:focus,
+    &:focus-visible {
+      outline: none;
+      border-color: var(--accent-2-border);
     }
   }
 
   .ts-toggle,
   .ts-button {
-    display         : flex;
-    align-items     : center;
-    justify-content : center;
-    width           : 22px;
-    height          : 22px;
-    padding         : 0;
-    background      : transparent;
-    color           : #cccccc;
-    border          : none;
-    border-radius   : 3px;
-    font-size       : 11px;
-    line-height     : 1;
-    cursor          : pointer;
-    flex-shrink     : 0;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    background: transparent;
+    border: none;
+    border-radius: 6px;
+    color: var(--text-secondary);
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    line-height: 1;
+    cursor: pointer;
 
     &:hover {
-      background: #505051;
-    }
-
-    &:active {
-      background: #5a5a5b;
+      background: var(--ink-3);
+      color: var(--text-primary);
     }
   }
 
   .ts-toggle {
-    font-weight   : 600;
-    letter-spacing: -0.5px;
+    font-weight: 500;
+    letter-spacing: -0.02em;
 
     &.ts-toggle--on {
-      background   : #094771;
-      color        : #ffffff;
-      box-shadow   : inset 0 0 0 1px #007acc;
+      background: var(--accent-soft);
+      color: var(--accent);
+      box-shadow: inset 0 0 0 1px var(--accent-border);
     }
   }
 
   .ts-count {
-    min-width   : 52px;
-    padding     : 0 4px;
-    text-align  : center;
-    font-size   : 11px;
-    color       : #cccccc;
-    white-space : nowrap;
-    flex-shrink : 0;
+    min-width: 54px;
+    padding: 0 4px;
+    text-align: center;
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    color: var(--text-secondary);
+    white-space: nowrap;
+    flex-shrink: 0;
 
     &.ts-count--none {
-      color: #f48771;
+      color: var(--danger);
     }
   }
 
   .ts-close:hover {
-    background: #e81123;
-    color     : #ffffff;
+    background: rgba(255, 110, 100, 0.12);
+    color: #ff9d97;
   }
 }
 
-// Editor component specific styles
+// ------------------------------------------------------------
+// Editor
+// ------------------------------------------------------------
+
 .editor-container {
-  width         : 100%;
-  height        : 100%;
-  background    : var(--editor-bg);
-  display       : flex;
+  width: 100%;
+  height: 100%;
+  position: relative;
+  display: flex;
   flex-direction: column;
-  position      : relative; // anchor for .editor-floating-controls
+  background: #0b0b0c;
 
   .editor-wrapper {
-    flex    : 1;
+    flex: 1 1 auto;
+    min-height: 0;
     overflow: hidden;
   }
 
-  // Floating control cluster pinned bottom-left over the editor: the round
-  // file-actions button (menu expands upward from it).
   .editor-floating-controls {
-    position   : absolute;
-    left       : 10px;
-    bottom     : 10px;
-    z-index    : 5;
-    display    : flex;
+    position: absolute;
+    left: 12px;
+    bottom: 12px;
+    z-index: 5;
+    display: flex;
     align-items: center;
-    gap        : 6px;
+    gap: 6px;
     user-select: none;
+  }
 
-    // Menu items (Open / Save / Save As / Minimap) — nowrap + a min width so
-    // "Save As" never wraps; the menu itself is max-content wide (an
-    // absolutely-positioned child would otherwise shrink-wrap to the 26px
-    // FAB width).
+  .editor-fab {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+
+    .editor-fab-menu {
+      position: absolute;
+      bottom: calc(100% + 7px);
+      left: 0;
+      z-index: 6;
+      width: max-content;
+      min-width: 148px;
+      padding: 5px;
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+      background: #111113;
+      border: 1px solid var(--line-strong);
+      border-radius: 11px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+      animation: popover-in 130ms cubic-bezier(0.2, 0.8, 0.2, 1);
+    }
+
     .editor-action-btn {
-      background   : var(--bg-secondary);
-      color        : var(--text-primary);
-      border       : 1px solid var(--border-color);
-      border-radius: 4px;
-      padding      : 3px 8px;
-      font-size    : 11px;
-      line-height  : 1.4;
-      cursor       : pointer;
-      opacity      : 0.8;
-      white-space  : nowrap;
+      width: 100%;
+      height: 29px;
+      padding: 0 8px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: transparent;
+      border: none;
+      border-radius: 6px;
+      color: var(--text-secondary);
+      font-size: 11.5px;
+      line-height: 1.3;
+      text-align: left;
+      white-space: nowrap;
+      cursor: pointer;
 
-      &:hover {
-        opacity: 1;
+      svg {
+        flex: 0 0 auto;
+        opacity: 0.7;
       }
 
-      &:active {
-        border-color: var(--accent-color);
-        color       : var(--accent-color);
+      &:hover {
+        background: var(--ink-3);
+        color: var(--text-primary);
+
+        svg {
+          color: var(--accent-2);
+          opacity: 1;
+        }
       }
 
       &.is-on {
-        border-color: var(--accent-color);
-        color       : var(--accent-color);
-        opacity     : 1;
+        color: var(--text-primary);
+
+        svg {
+          color: var(--accent);
+          opacity: 1;
+        }
       }
     }
 
-    // Round file-actions button; the menu expands upward from it.
-    .editor-fab {
-      position      : relative;
-      display       : flex;
-      flex-direction: column;
-      align-items   : flex-start;
+    .editor-fab-toggle {
+      width: 28px;
+      height: 28px;
+      padding: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(16, 16, 18, 0.92);
+      color: var(--text-secondary);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      cursor: pointer;
+      box-shadow: 0 8px 22px rgba(0, 0, 0, 0.35);
+      backdrop-filter: blur(10px);
 
-      .editor-fab-menu {
-        position   : absolute;
-        bottom     : calc(100% + 6px);
-        left       : 0;
-        width      : max-content;
-        min-width  : 88px;
-        display    : flex;
-        flex-direction: column;
-        gap        : 4px;
-        z-index    : 6;
+      &:hover {
+        color: var(--text-primary);
+        border-color: var(--line-strong);
       }
 
-      .editor-fab-toggle {
-        width         : 26px;
-        height        : 26px;
-        padding       : 0;
-        border-radius : 50%;
-        background    : var(--bg-secondary);
-        color         : var(--text-primary);
-        border        : 1px solid var(--border-color);
-        font-size     : 13px;
-        line-height   : 1;
-        cursor        : pointer;
-        opacity       : 0.8;
-        display       : flex;
-        align-items   : center;
-        justify-content: center;
-
-        &:hover {
-          opacity: 1;
-        }
-
-        &.is-open {
-          border-color: var(--accent-color);
-          color       : var(--accent-color);
-          opacity     : 1;
-        }
+      &.is-open {
+        color: var(--text-primary);
+        background: var(--ink-3);
+        border-color: var(--line-bright);
       }
     }
   }
 
-  // Language dropdown pinned bottom-right over the editor, offset left of
-  // Monaco's vertical scrollbar.
   .editor-lang-controls {
-    position   : absolute;
-    right      : 24px;
-    bottom     : 10px;
-    z-index    : 5;
+    position: absolute;
+    right: 14px;
+    bottom: 12px;
+    z-index: 5;
+    height: 28px;
+    padding: 0 4px 0 7px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    background: rgba(16, 16, 18, 0.92);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    color: var(--text-tertiary);
+    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.3);
+    backdrop-filter: blur(10px);
     user-select: none;
 
     .language-selector {
-      background   : var(--bg-secondary);
-      color        : var(--text-primary);
-      border       : 1px solid var(--border-color);
-      border-radius: 4px;
-      padding      : 3px 6px;
-      font-size    : 11px;
-      opacity      : 0.8;
+      height: 24px;
+      padding: 0 16px 0 2px;
+      appearance: none;
+      background-color: transparent;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24' fill='none' stroke='%238b8b93' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+      background-repeat: no-repeat;
+      background-position: right 2px center;
+      border: none;
+      color: var(--text-secondary);
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+      letter-spacing: 0.01em;
+      outline: none;
+      cursor: pointer;
 
       &:hover {
-        opacity: 1;
+        color: var(--text-primary);
       }
 
-      &:focus {
-        outline     : 1px solid var(--accent-color);
-        border-color: var(--accent-color);
-        opacity     : 1;
+      option {
+        background: var(--ink-2);
+        color: var(--text-primary);
+        font-family: var(--font-ui);
+        font-size: 12px;
       }
     }
   }
 }
 
-// Floating rounded center bar: an overlay pill centered horizontally at
-// the top of the window, out of the flex flow so the layout stays
-// full-height underneath. All items/interactions are as before; only the
-// closing ✕ was removed. Centered with left:50% + translateX(-50%) so it
-// stays centered regardless of its own (variable) width.
-.top-bar {
-  // Shared height for every button in the bar (component, shell and
-  // settings): each button sets `height: var(--top-bar-button-height)` with
-  // `box-sizing: border-box` and `line-height: 1`, so all boxes — and the
-  // icon/label inside them — sit on the same vertical axis. Shell buttons
-  // (shell-button.scss) fall back to 32px when used outside the bar.
-  --top-bar-button-height: 32px;
+// ------------------------------------------------------------
+// Context menu (terminal)
+// ------------------------------------------------------------
 
-  background        : var(--bg-secondary);
-  border            : 1px solid var(--border-color);
-  border-radius     : 5px;
-  box-shadow        : 0 8px 24px rgba(0, 0, 0, 0.45);
-  padding           : 6px 12px;
-  display           : flex;
-  align-items       : center;
-  justify-content   : center;
-  gap               : 16px;
-  user-select       : none;
-  position          : absolute;
-  top               : 12px;
-  left              : 50%;
-  transform         : translateX(-50%);
-  max-width         : calc(100vw - 24px);
-  box-sizing        : border-box;
-  z-index           : 10;
+.terminal-context-menu {
+  position: fixed;
+  z-index: 1100;
+  min-width: 216px;
+  padding: 5px;
+  background: #111113;
+  border: 1px solid var(--line-strong);
+  border-radius: 11px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.58);
+  user-select: none;
+  animation: popover-in 120ms cubic-bezier(0.2, 0.8, 0.2, 1);
 
-  // Focus ring: same as the terminal/editor/spreadsheet focus border
-  // (2px solid var(--accent-color), inset). Without this, the root's
-  // programmatic focus on Ctrl+T (and keyboard focus on the buttons)
-  // falls back to the UA default — a light #cccccc outline.
+  .terminal-context-menu-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    height: 30px;
+    padding: 0 9px;
+    background: transparent;
+    border: none;
+    border-radius: 6px;
+    color: var(--text-secondary);
+    font-family: inherit;
+    font-size: 11.5px;
+    text-align: left;
+    cursor: pointer;
+
+    svg {
+      flex: 0 0 auto;
+      opacity: 0.7;
+    }
+
+    &:hover:not(:disabled) {
+      background: var(--ink-3);
+      color: var(--text-primary);
+
+      svg {
+        color: var(--accent-2);
+      }
+    }
+
+    &:disabled {
+      color: var(--text-tertiary);
+      cursor: default;
+      opacity: 0.6;
+    }
+  }
+
+  .terminal-context-menu-separator {
+    height: 1px;
+    margin: 4px 6px;
+    background: var(--line);
+  }
+}
+
+// ------------------------------------------------------------
+// Toasts
+// ------------------------------------------------------------
+
+.toast-stack {
+  position: fixed;
+  right: 18px;
+  bottom: 48px;
+  z-index: 1200;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.exit-toast {
+  min-width: 220px;
+  max-width: 330px;
+  padding: 10px 12px 10px 14px;
+  background: #121214;
+  border: 1px solid var(--line-strong);
+  border-radius: 11px;
+  box-shadow: 0 22px 60px rgba(0, 0, 0, 0.55);
+  pointer-events: auto;
+  cursor: pointer;
+  user-select: none;
+  animation: toast-in 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  .exit-toast-title {
+    font-size: 11.5px;
+    font-weight: 550;
+    color: var(--text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .exit-toast-detail {
+    margin-top: 3px;
+    font-size: 10.5px;
+    color: var(--text-tertiary);
+  }
+}
+
+// ------------------------------------------------------------
+// Command palette
+// ------------------------------------------------------------
+
+.command-palette-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1300;
+  padding: 11vh 16px 24px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  background: rgba(3, 3, 4, 0.64);
+  backdrop-filter: blur(5px);
+  animation: overlay-in 150ms ease-out;
+}
+
+.command-palette {
+  width: 820px;
+  max-width: 100%;
+  max-height: min(600px, 80vh);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: #0f0f11;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 16px;
+  box-shadow: 0 34px 100px rgba(0, 0, 0, 0.66), 0 0 0 1px rgba(0, 0, 0, 0.55);
+  color: var(--text-primary);
+  user-select: none;
+  animation: palette-in 170ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.command-palette__search {
+  flex: 0 0 auto;
+  height: 56px;
+  padding: 0 12px 0 18px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-bottom: 1px solid var(--line);
+  color: var(--text-tertiary);
+}
+
+.command-palette-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: 15px;
+  font-weight: 450;
+  letter-spacing: -0.01em;
+  caret-color: var(--accent);
+
+  &::placeholder {
+    color: var(--text-tertiary);
+  }
+
+  &:focus-visible {
+    outline: none;
+  }
+}
+
+.command-palette__esc {
+  flex: 0 0 auto;
+  height: 24px;
+  padding: 0 6px 0 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--ink-1);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--text-tertiary);
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  cursor: pointer;
+
+  &:hover {
+    color: var(--text-secondary);
+    border-color: var(--line-strong);
+  }
+}
+
+.command-palette__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+}
+
+.command-palette-list {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-height: 424px;
+  overflow-y: auto;
+  padding: 8px 8px 12px 10px;
+
+  &::-webkit-scrollbar {
+    width: 5px;
+  }
+}
+
+.command-group + .command-group {
+  margin-top: 4px;
+}
+
+.command-group__label {
+  padding: 9px 9px 5px;
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  font-weight: 500;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--accent-2);
+  opacity: 0.82;
+}
+
+.command-palette-item {
+  width: 100%;
+  min-height: 38px;
+  padding: 0 8px 0 7px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  background: transparent;
+  border: none;
+  border-radius: 9px;
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  font-weight: 450;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 90ms ease, color 90ms ease;
+
+  &:hover {
+    background: rgba(255, 255, 255, 0.035);
+    color: var(--text-primary);
+  }
+
+  &.is-active {
+    background:
+      linear-gradient(90deg, rgba(122, 162, 255, 0.14), rgba(122, 162, 255, 0) 66%),
+      var(--ink-3);
+    box-shadow: inset 2px 0 0 var(--accent-2);
+    color: var(--text-primary);
+  }
+}
+
+.command-palette-item__icon {
+  flex: 0 0 auto;
+  width: 25px;
+  height: 25px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--ink-1);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  color: var(--text-tertiary);
+}
+
+.command-palette-item.is-active .command-palette-item__icon {
+  background: #101012;
+  border-color: var(--accent-2-border);
+  color: var(--accent-2);
+}
+
+.command-palette-item__label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.command-palette-item__keys {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.command-palette-item__keys kbd,
+.command-preview__value kbd,
+.command-preview__run kbd,
+.command-palette__hints kbd {
+  min-width: 19px;
+  height: 18px;
+  padding: 0 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--ink-1);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  color: var(--text-tertiary);
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0.01em;
+}
+
+.command-palette-item__enter {
+  flex: 0 0 auto;
+  width: 14px;
+  text-align: center;
+  color: var(--text-tertiary);
+  opacity: 0;
+  transition: opacity 90ms ease;
+}
+
+.command-palette-item.is-active .command-palette-item__enter {
+  opacity: 0.85;
+  color: var(--text-secondary);
+}
+
+.command-palette-empty {
+  min-height: 240px;
+  padding: 42px 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  text-align: center;
+}
+
+.command-palette-empty__mark {
+  width: 40px;
+  height: 40px;
+  margin-bottom: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--ink-1);
+  color: var(--text-tertiary);
+}
+
+.command-palette-empty__title {
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--text-primary);
+}
+
+.command-palette-empty__detail {
+  max-width: 280px;
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--text-tertiary);
+}
+
+.command-palette__preview {
+  flex: 0 0 296px;
+  padding: 20px 20px 18px;
+  display: flex;
+  flex-direction: column;
+  background: #0b0b0d;
+  border-left: 1px solid var(--line);
+}
+
+.command-preview__topline {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.command-preview__tile {
+  width: 42px;
+  height: 42px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  background: #121214;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  color: var(--text-primary);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.035);
+}
+
+.command-preview__eyebrow {
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  font-weight: 500;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--accent-2);
+}
+
+.command-preview__title {
+  margin: 0 0 7px;
+  font-size: 17px;
+  font-weight: 550;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.command-preview__detail {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+.command-preview__divider {
+  height: 1px;
+  margin: 18px 0 12px;
+  background: var(--line);
+}
+
+.command-preview__line {
+  padding: 5px 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.command-preview__key {
+  font-size: 10.5px;
+  color: var(--text-tertiary);
+}
+
+.command-preview__value {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.command-preview__muted {
+  font-size: 10.5px;
+  color: var(--text-secondary);
+}
+
+.command-preview__run {
+  margin-top: auto;
+  padding: 8px 9px 8px 10px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  background: #111113;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--text-secondary);
+  font-size: 10.5px;
+
+  kbd {
+    margin-left: auto;
+  }
+}
+
+.command-preview__empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  color: var(--text-tertiary);
+  font-size: 11px;
+  text-align: center;
+
+  p {
+    margin: 0;
+  }
+}
+
+.command-palette__footer {
+  flex: 0 0 auto;
+  height: 38px;
+  padding: 0 14px 0 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  background: #0b0b0d;
+  border-top: 1px solid var(--line);
+  color: var(--text-tertiary);
+  font-size: 10px;
+}
+
+.command-palette__hints {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+
+  > span {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
+  }
+
+  kbd {
+    height: 16px;
+    min-width: 16px;
+    padding: 0 4px;
+    font-size: 8px;
+  }
+}
+
+.command-palette__count {
+  flex: 0 0 auto;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.02em;
+  color: var(--text-secondary);
+}
+
+// ------------------------------------------------------------
+// Settings
+// ------------------------------------------------------------
+
+.settings-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  padding: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(3, 3, 4, 0.64);
+  backdrop-filter: blur(5px);
+  animation: overlay-in 150ms ease-out;
+}
+
+.settings-modal {
+  width: 900px;
+  max-width: calc(100vw - 32px);
+  height: min(650px, calc(100vh - 56px));
+  max-height: calc(100vh - 56px);
+  display: flex;
+  overflow: hidden;
+  background: var(--ink-1);
+  border: 1px solid var(--line-strong);
+  border-radius: 16px;
+  box-shadow: 0 36px 110px rgba(0, 0, 0, 0.68), 0 0 0 1px rgba(0, 0, 0, 0.55);
+  color: var(--text-primary);
+  outline: none;
+  animation: settings-in 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.settings-side {
+  flex: 0 0 210px;
+  padding: 16px 10px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  background: #09090a;
+  border-right: 1px solid var(--line);
+}
+
+.settings-side__brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 2px 6px 6px;
+}
+
+.settings-side__glyph {
+  display: block;
+  flex: 0 0 auto;
+  border-radius: 7px;
+}
+
+.settings-side__brand-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  line-height: 1;
+}
+
+.settings-side__name {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+}
+
+.settings-side__meta {
+  font-family: var(--font-mono);
+  font-size: 8px;
+  letter-spacing: 0.05em;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+
+.settings-nav {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  overflow-y: auto;
+}
+
+.settings-nav__item {
+  position: relative;
+  flex: 0 0 auto;
+  width: 100%;
+  height: 32px;
+  padding: 0 9px 0 11px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 450;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 100ms ease, color 100ms ease;
+
+  svg {
+    flex: 0 0 auto;
+    color: var(--text-tertiary);
+    transition: color 100ms ease;
+  }
+
+  &:hover {
+    background: var(--ink-2);
+    color: var(--text-primary);
+
+    svg {
+      color: var(--text-secondary);
+    }
+  }
+
+  &.is-active {
+    background: var(--ink-3);
+    color: var(--text-primary);
+
+    svg {
+      color: var(--accent-2);
+    }
+
+    &::before {
+      content: '';
+      position: absolute;
+      left: 2px;
+      top: 50%;
+      width: 2px;
+      height: 14px;
+      border-radius: 2px;
+      background: linear-gradient(180deg, var(--accent), var(--accent-2));
+      transform: translateY(-50%);
+    }
+  }
+}
+
+.settings-side__foot {
+  flex: 0 0 auto;
+  padding: 10px 7px 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-top: 1px solid var(--line);
+  color: var(--text-tertiary);
+  font-family: var(--font-mono);
+  font-size: 8px;
+  letter-spacing: 0.025em;
+}
+
+.settings-side__saved {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.settings-side__saved-dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.settings-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.settings-header {
+  flex: 0 0 auto;
+  padding: 20px 22px 16px 24px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 18px;
+  border-bottom: 1px solid var(--line);
+
+  h2 {
+    margin: 4px 0 4px;
+    font-size: 21px;
+    font-weight: 560;
+    line-height: 1.15;
+    letter-spacing: -0.025em;
+    color: var(--text-primary);
+  }
+}
+
+.settings-eyebrow {
+  font-family: var(--font-mono);
+  font-size: 8px;
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--accent-2);
+  opacity: 0.85;
+}
+
+.settings-subtitle {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.settings-close {
+  flex: 0 0 auto;
+  width: 29px;
+  height: 29px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--text-secondary);
+  cursor: pointer;
+
+  &:hover {
+    background: var(--ink-3);
+    color: var(--text-primary);
+  }
+}
+
+.settings-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 22px 12px 24px;
+  scroll-behavior: smooth;
+}
+
+.settings-section {
+  padding: 17px 0 19px;
+  border-bottom: 1px solid var(--line);
+  scroll-margin-top: 12px;
+
+  &:last-child {
+    border-bottom: none;
+    padding-bottom: 6px;
+  }
+
+  > h3 {
+    margin: 0 0 9px;
+    font-family: var(--font-mono);
+    font-size: 8.5px;
+    font-weight: 500;
+    letter-spacing: 0.095em;
+    text-transform: uppercase;
+    color: var(--text-tertiary);
+  }
+}
+
+.settings-row {
+  min-height: 36px;
+  padding: 4px 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  font-size: 12px;
+
+  .settings-label {
+    flex: 0 0 auto;
+    color: var(--text-secondary);
+    white-space: nowrap;
+  }
+}
+
+.settings-note {
+  max-width: 60ch;
+  margin: 5px 0 9px;
+  padding: 0;
+  font-size: 10.5px;
+  line-height: 1.55;
+  color: var(--text-tertiary);
+
+  &--error {
+    color: #ff9d97;
+  }
+}
+
+.settings-input,
+.settings-select {
+  height: 30px;
+  padding: 0 9px;
+  background: #0d0d0f;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  outline: none;
+
+  &:hover {
+    border-color: var(--line-strong);
+  }
+
   &:focus {
-    outline       : 2px solid var(--accent-color);
-    outline-offset: -2px;
+    border-color: var(--accent-2-border);
+    box-shadow: 0 0 0 2px var(--accent-2-soft);
   }
+}
 
-  // Buttons only on :focus-visible so a mouse drag/click on a shell
-  // button does not leave a ring; keyboard focus gets the same blue.
-  button:focus-visible {
-    outline       : 2px solid var(--accent-color);
-    outline-offset: -2px;
+.settings-input {
+  min-width: 0;
+  flex: 1 1 auto;
+  width: 100%;
+
+  &--number {
+    flex: 0 0 54px;
+    width: 54px;
+    padding: 0 4px;
+    text-align: center;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
   }
+}
 
-  .top-bar-left {
-    display        : flex;
-    align-items    : center;
-    gap            : 16px;
-    flex-shrink    : 0;
+.settings-select {
+  min-width: 210px;
+  max-width: 100%;
+  padding-right: 28px;
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24' fill='none' stroke='%238b8b93' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+  cursor: pointer;
+}
 
-    .component-buttons {
-      display    : flex;
-      align-items: center;
-      gap        : 8px;
+.settings-stepper {
+  display: flex;
+  align-items: center;
+  gap: 4px;
 
-      .component-button {
-        background   : var(--bg-primary);
-        border       : 1px solid var(--border-color);
-        color        : var(--text-primary);
-        // Fixed shared height + border-box: padding is horizontal only,
-        // so the box height no longer depends on each label's line-height.
-        box-sizing   : border-box;
-        height       : var(--top-bar-button-height);
-        padding      : 0 12px;
-        border-radius: 4px;
-        font-size    : 12px;
-        line-height  : 1;
-        cursor       : pointer;
-        transition   : all 0.2s ease;
-        display      : flex;
-        align-items  : center;
-        gap          : 6px;
-        user-select  : none;
+  button {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: #0d0d0f;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    color: var(--text-secondary);
+    font-size: 13px;
+    line-height: 1;
+    cursor: pointer;
 
-        &:hover {
-          background  : var(--hover-bg);
-          border-color: var(--accent-color);
-        }
-
-        &:active {
-          transform: translateY(1px);
-        }
-
-        &.dragging {
-          opacity  : 0.6;
-          transform: scale(0.95);
-        }
-
-        .component-icon {
-          font-size  : 14px;
-          line-height: 1;
-        }
-
-        .component-name {
-          font-weight: 500;
-          line-height: 1;
-        }
-      }
-    }
-
-    // Same flex metrics as .component-buttons (centered, 8px gap) so shell
-    // buttons line up with the component buttons; spacing comes from the
-    // container gap, not per-button margins (see shell-button.scss).
-    .shell-buttons {
-      display    : flex;
-      align-items: center;
-      gap        : 8px;
-    }
-  }
-
-  .top-bar-right {
-    display     : flex;
-    align-items : center;
-    flex-shrink : 0;
-
-    .settings-button {
-      background     : transparent;
-      border         : none;
-      color          : var(--text-primary);
-      // 2x glyph per user request (2026-12-14); line-height 1 keeps the
-      // larger cog optically centered in the button box. Height is the
-      // shared --top-bar-button-height (not 28px) so the box aligns with
-      // the component/shell buttons; the 30px glyph still fits inside it.
-      font-size      : 30px;
-      line-height    : 1;
-      cursor         : pointer;
-      transition     : all 0.2s ease;
-      border-radius  : 2px;
-      box-sizing     : border-box;
-      width          : 36px;
-      height         : var(--top-bar-button-height);
-      display        : flex;
-      align-items    : center;
-      justify-content: center;
-
-      &:hover {
-        background: var(--hover-bg);
-      }
+    &:hover {
+      background: var(--ink-3);
+      color: var(--text-primary);
     }
   }
 }
 
-// Utility classes
+.settings-quake-height {
+  flex: 1 1 auto;
+  max-width: 340px;
+
+  input[type='range'] {
+    flex: 1 1 auto;
+    min-width: 0;
+    accent-color: var(--accent);
+  }
+
+  &__value {
+    flex: 0 0 40px;
+    text-align: right;
+    font-family: var(--font-mono);
+    font-size: 10px;
+  }
+}
+
+.preset-actions {
+  display: flex;
+  gap: 4px;
+}
+
+.preset-btn {
+  height: 28px;
+  padding: 0 10px;
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  white-space: nowrap;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--ink-3);
+    border-color: var(--line-strong);
+    color: var(--text-primary);
+  }
+
+  &:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+}
+
+.settings-modal input[type='checkbox'] {
+  flex: 0 0 auto;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  appearance: none;
+  background: #0d0d0f;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  cursor: pointer;
+  transition: background-color 100ms ease, border-color 100ms ease;
+
+  &:hover {
+    border-color: var(--line-bright);
+  }
+
+  &:checked {
+    background-color: #e9e9e7;
+    border-color: #e9e9e7;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M2.3 6.2 4.8 8.7 9.7 3.8' fill='none' stroke='%230b0b0c' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: center;
+    background-size: 11px 11px;
+  }
+
+  &:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+}
+
+.settings-modal input[type='checkbox']:focus-visible {
+  outline: 1px solid var(--accent-2-border);
+  outline-offset: 2px;
+}
+
+.shortcut-capture {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 7px;
+
+  &__button {
+    min-width: 122px;
+    height: 28px;
+    padding: 0 10px;
+    background: #0d0d0f;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    color: var(--text-primary);
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    text-align: center;
+    cursor: pointer;
+
+    &:hover {
+      border-color: var(--line-strong);
+      background: var(--ink-2);
+    }
+
+    &.is-capturing {
+      border-color: var(--accent-2-border);
+      color: var(--accent-2);
+      box-shadow: 0 0 0 2px var(--accent-2-soft);
+    }
+  }
+
+  &__hint {
+    font-size: 10px;
+    color: var(--text-tertiary);
+  }
+
+  &__error {
+    width: 100%;
+    text-align: right;
+    font-size: 10px;
+    color: #ff9d97;
+  }
+}
+
+.shell-profile-row {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 6px;
+
+  .settings-input {
+    flex: 1 1 130px;
+    min-width: 90px;
+  }
+}
+
+.settings-footer {
+  flex: 0 0 auto;
+  padding: 12px 22px 12px 24px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: #0a0a0b;
+  border-top: 1px solid var(--line);
+}
+
+.settings-footer__hint {
+  flex: 1 1 auto;
+  text-align: center;
+  color: var(--text-tertiary);
+  font-size: 9.5px;
+}
+
+.settings-reset,
+.settings-done {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.settings-reset {
+  background: transparent;
+  border: 1px solid var(--line);
+  color: var(--text-secondary);
+
+  &:hover {
+    background: var(--ink-3);
+    color: var(--text-primary);
+  }
+}
+
+.settings-done {
+  padding: 0 16px;
+  background: #efefed;
+  border: 1px solid #efefed;
+  color: #0b0b0c;
+  font-weight: 600;
+
+  &:hover {
+    background: #ffffff;
+    border-color: #ffffff;
+  }
+}
+
+// ------------------------------------------------------------
+// Utility / legacy states
+// ------------------------------------------------------------
+
 .fade-in {
-  animation: fadeIn 0.3s ease-in-out;
-}
-
-@keyframes fadeIn {
-  from {
-    opacity  : 0;
-    transform: translateY(-10px);
-  }
-
-  to {
-    opacity  : 1;
-    transform: translateY(0);
-  }
+  animation: fadeIn 180ms ease-out;
 }
 
 .slide-up {
-  animation: slideUp 0.3s ease-out;
+  animation: slideUp 180ms ease-out;
 }
 
-@keyframes slideUp {
-  from {
-    transform: translateY(20px);
-    opacity  : 0;
-  }
-
-  to {
-    transform: translateY(0);
-    opacity  : 1;
-  }
-}
-
-// Responsive design
-@media (max-width: 768px) {
-  .top-bar {
-    .controls {
-      button {
-        padding  : 4px 8px;
-        font-size: 11px;
-      }
-    }
-  }
-}
-
-// Focus indicators for accessibility
+// Focus indication for the workspace surfaces: a hairline, not a blue frame.
 .terminal-container:focus-within,
 .editor-container:focus-within,
 .spreadsheet-container:focus-within {
-  outline       : var(--focus-outline-width) solid var(--focus-outline-color);
+  outline: var(--focus-outline-width) solid var(--focus-outline-color);
   outline-offset: var(--focus-outline-offset);
 }
 
-// Custom FlexLayout overrides for better dark theme integration
-.flexlayout__layout {
-  position: relative !important;
-  top     : auto !important;
-  left    : auto !important;
-  right   : auto !important;
-  bottom  : auto !important;
-}
-
+// Tab metadata (icons are Lucide components, not emoji).
 .flexlayout__tab {
-  background  : var(--flexlayout-tab-bg) !important;
-  color       : var(--text-primary) !important;
-  border-color: var(--flexlayout-border) !important;
-
-  &.flexlayout__tab--selected {
-    background: var(--flexlayout-tab-active) !important;
-  }
+  background: var(--ink-1) !important;
+  color: var(--text-primary) !important;
+  border-color: transparent !important;
 }
 
-// F14 + dirty-buffer: tab indicators on file-backed editor tabs. flexlayout
-// renders iconFactory's node as the tab button's leading content (before the
-// name, separated by the button's 0.3em flex gap), so the "name = filename"
-// convention and the F13 rename-disable stay untouched. Two independent,
-// visually distinct markers — a tab that is both shows both (the wrapper keeps
-// them aligned with a small gap):
-//   - dirty (unsaved changes): a blue ● — the user's own edits are at risk.
-//   - external (F14, changed on disk): an amber ★ — the buffer may be stale.
-// Both read as "attention" against the dark tab chrome (hover the tab for the
-// path, the marker for the reason).
-.editor-tab-indicators {
-  display    : inline-flex;
+.tab-kind-icon {
+  display: inline-flex;
   align-items: center;
-  gap        : 0.25em;
+  justify-content: center;
+  color: var(--text-tertiary);
+  transition: color 120ms ease;
+}
+
+.flexlayout__tab_button--selected .tab-kind-icon {
+  color: var(--text-primary);
+}
+
+.editor-tab-indicators {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
 }
 
 .editor-tab-dirty-dot {
-  color    : #4fc1ff;
-  font-size: 0.9em;
+  color: var(--accent);
+  font-size: 8px;
   line-height: 1;
 }
 
 .editor-tab-ext-star {
-  color    : #e8a33d;
-  font-size: 0.9em;
+  color: var(--warning);
+  font-size: 9px;
   line-height: 1;
-}
-
-.flexlayout__tabset_header {
-  background  : var(--bg-secondary) !important;
-  border-color: var(--flexlayout-border) !important;
-}
-
-// Unified panel chrome color (2026-12-14, user request) — matches
-// .terminal-container, which uses the same --panel-bg variable. flexlayout's
-// base sheet is inlined after app.scss (style.scss import order) and paints a
-// gradient background-image on selected/maximized, so shorthand + !important
-// is required to win — same pattern as the overrides above.
-.flexlayout__tabset_tabbar_outer,
-.flexlayout__tabset-selected,
-.flexlayout__tabset-maximized {
-  background: var(--panel-bg) !important;
 }
 
 // Spreadsheet Component Styles
@@ -743,6 +2403,39 @@ select option:checked {
   width     : 100%;
   overflow  : hidden;
   background: var(--bg-primary);
+
+  // POV redesign: the sheet is a focused data surface, not a full Excel ribbon.
+  // The formatting toolbar was a wall of tiny icons in a narrow pane, so this
+  // prototype presents the grid + formula bar + sheet tabs only. (Formatting
+  // remains reachable through the component itself in the shipped app.)
+  .fortune-toolbar {
+    display: none !important;
+  }
+
+  // The formula bar is also hidden in the POV: its name-box showed a stale
+  // "A1:NaN" for restored sheets, and the grid reads more calmly without a
+  // second strip of chrome. A production pass would replace it with a custom
+  // compact address + formula field.
+  .fortune-fx-editor {
+    display: none !important;
+  }
+
+  // FortuneSheet ships light scrollbar thumbs inline; re-tint them.
+  .luckysheet-scrollbar-ltr {
+    &::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+
+    &::-webkit-scrollbar-thumb {
+      background-color: rgba(255, 255, 255, 0.12) !important;
+      border-radius: 999px;
+    }
+
+    &::-webkit-scrollbar-thumb:hover {
+      background-color: rgba(255, 255, 255, 0.22) !important;
+    }
+  }
 
   --sheet-surface        : color-mix(in srgb, var(--bg-secondary) 86%, var(--bg-primary));
   --sheet-elevated       : color-mix(in srgb, var(--bg-secondary) 72%, var(--bg-primary));
@@ -931,7 +2624,7 @@ select option:checked {
   // compensates. Grid lines (#dfdfdf pre-invert) land ~#4d4d4d — visible on #333.
   .fortune-sheet-canvas,
   .fortune-sheet-canvas-placeholder {
-    filter: invert(1) hue-rotate(180deg) contrast(0.67) brightness(1.2) saturate(0.9);
+    filter: invert(1) hue-rotate(180deg) contrast(0.67) brightness(1.18) grayscale(1);
   }
 
   // Row/column bars are canvas-rendered too; tune separately so separators remain visible.
@@ -961,441 +2654,325 @@ select option:checked {
   }
 }
 
-// Settings modal (plan §7 backlog, D23)
-// =====================================
+// ------------------------------------------------------------
+// Motion — subtle, short, and opt-out under reduced motion
+// ------------------------------------------------------------
 
-.settings-overlay {
-  position       : fixed;
-  inset          : 0;
-  background     : rgba(0, 0, 0, 0.55);
-  display        : flex;
-  align-items    : center;
-  justify-content: center;
-  z-index        : 1000;
+@keyframes overlay-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
-.settings-modal {
-  background    : var(--bg-secondary);
-  color         : var(--text-primary);
-  border        : 1px solid var(--border-color);
-  border-radius : 6px;
-  width         : 520px;
-  max-width     : calc(100vw - 40px);
-  max-height    : calc(100vh - 80px);
-  display       : flex;
-  flex-direction: column;
-  box-shadow    : 0 12px 40px rgba(0, 0, 0, 0.5);
-  outline       : none;
-
-  .settings-header {
-    display        : flex;
-    align-items    : center;
-    justify-content: space-between;
-    padding        : 12px 16px;
-    border-bottom  : 1px solid var(--border-color);
-
-    h2 {
-      margin    : 0;
-      font-size : 15px;
-      font-weight: 600;
-    }
-
-    .settings-close {
-      background   : transparent;
-      border       : none;
-      color        : var(--text-primary);
-      font-size    : 18px;
-      cursor       : pointer;
-      border-radius: 2px;
-      width        : 28px;
-      height       : 28px;
-      display      : flex;
-      align-items  : center;
-      justify-content: center;
-
-      &:hover {
-        background: var(--hover-bg);
-      }
-    }
+@keyframes palette-in {
+  from {
+    opacity: 0;
+    transform: translateY(-7px) scale(0.988);
   }
-
-  .settings-body {
-    overflow-y: auto;
-    padding   : 4px 16px 12px;
-  }
-
-  .settings-section {
-    padding-top: 10px;
-
-    h3 {
-      margin        : 0 0 8px;
-      font-size     : 12px;
-      text-transform: uppercase;
-      letter-spacing: 0.06em;
-      color         : var(--text-secondary);
-    }
-  }
-
-  .settings-row {
-    display        : flex;
-    align-items    : center;
-    justify-content: space-between;
-    gap            : 12px;
-    padding        : 5px 0;
-
-    .settings-label {
-      font-size: 13px;
-    }
-  }
-
-  .settings-select,
-  .settings-input {
-    background   : var(--bg-primary);
-    color        : var(--text-primary);
-    border       : 1px solid var(--border-color);
-    border-radius: 3px;
-    padding      : 5px 8px;
-    font-size    : 13px;
-    min-width    : 0;
-
-    &:focus {
-      outline      : 1px solid var(--accent-color);
-      border-color : var(--accent-color);
-    }
-  }
-
-  .settings-select {
-    min-width: 220px;
-  }
-
-  .settings-input {
-    flex : 1;
-    width: 100%;
-
-    &--number {
-      flex     : none;
-      width    : 64px;
-      text-align: center;
-    }
-  }
-
-  .settings-stepper {
-    display    : flex;
-    align-items: center;
-    gap        : 4px;
-
-    button {
-      background   : var(--bg-primary);
-      color        : var(--text-primary);
-      border       : 1px solid var(--border-color);
-      border-radius: 3px;
-      width        : 26px;
-      height       : 26px;
-      cursor       : pointer;
-      font-size    : 14px;
-      line-height  : 1;
-
-      &:hover {
-        background: var(--hover-bg);
-      }
-    }
-  }
-
-  // F12 quake window height slider (SettingsModal.jsx).
-  .settings-quake-height {
-    input[type='range'] {
-      flex : 1;
-      width: 100%;
-    }
-
-    &__value {
-      min-width : 42px;
-      text-align: right;
-    }
-  }
-
-  // F10 layout presets (SettingsModal.jsx).
-  .preset-actions {
-    display: flex;
-    gap    : 4px;
-  }
-
-  .preset-btn {
-    background   : var(--bg-primary);
-    color        : var(--text-primary);
-    border       : 1px solid var(--border-color);
-    border-radius: 3px;
-    padding      : 4px 10px;
-    font-size    : 12px;
-    cursor       : pointer;
-    white-space  : nowrap;
-
-    &:hover {
-      background: var(--hover-bg);
-    }
-  }
-
-  .settings-note {
-    padding    : 2px 0 4px;
-    font-size  : 11px;
-    color      : var(--text-secondary);
-
-    &--error {
-      color: var(--error-color, #e57373);
-    }
-  }
-
-  input[type='checkbox'] {
-    accent-color: var(--accent-color);
-    width       : 16px;
-    height      : 16px;
-    cursor      : pointer;
-  }
-
-  .shortcut-capture {
-    display        : flex;
-    align-items    : center;
-    gap            : 8px;
-    flex-wrap      : wrap;
-    justify-content: flex-end;
-
-    &__button {
-      background: var(--bg-primary);
-      color     : var(--text-primary);
-      border    : 1px solid var(--border-color);
-      border-radius: 3px;
-      padding   : 5px 10px;
-      font-size : 12px;
-      min-width : 130px;
-      text-align: center;
-      cursor    : pointer;
-
-      &:hover {
-        background: var(--hover-bg);
-      }
-
-      &.is-capturing {
-        border-color: var(--accent-color);
-        color       : var(--accent-color);
-      }
-    }
-
-    &__hint {
-      font-size: 11px;
-      color    : var(--text-secondary);
-    }
-
-    &__error {
-      width     : 100%;
-      text-align: right;
-      font-size : 11px;
-      color     : #f48771;
-    }
-  }
-
-  .settings-footer {
-    display        : flex;
-    align-items    : center;
-    justify-content: space-between;
-    padding        : 12px 16px;
-    border-top     : 1px solid var(--border-color);
-
-    .settings-reset,
-    .settings-done {
-      background   : transparent;
-      border       : 1px solid var(--border-color);
-      color        : var(--text-primary);
-      border-radius: 3px;
-      padding      : 6px 14px;
-      font-size    : 12px;
-      cursor       : pointer;
-
-      &:hover {
-        background: var(--hover-bg);
-      }
-    }
-
-    .settings-done {
-      border-color: var(--accent-color);
-      color       : #fff;
-      background  : var(--accent-color);
-
-      &:hover {
-        background: #0a86d4;
-      }
-    }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
   }
 }
 
-// =====================================
-// Terminal right-click context menu
-// =====================================
-
-.terminal-context-menu {
-  position     : fixed;
-  z-index      : 1100; // above the settings overlay (1000)
-  min-width    : 190px;
-  padding      : 4px 0;
-  background   : var(--bg-secondary);
-  border       : 1px solid var(--border-color);
-  border-radius: 6px;
-  box-shadow   : 0 8px 24px rgba(0, 0, 0, 0.45);
-  user-select  : none;
-
-  .terminal-context-menu-item {
-    display       : block;
-    width         : 100%;
-    padding       : 6px 14px;
-    background    : transparent;
-    border        : none;
-    text-align    : left;
-    font-size     : 12px;
-    font-family   : inherit;
-    color         : var(--text-primary);
-    cursor        : pointer;
-
-    &:hover:not(:disabled) {
-      background: var(--hover-bg);
-    }
-
-    &:disabled {
-      color   : var(--text-secondary);
-      cursor  : default;
-    }
+@keyframes settings-in {
+  from {
+    opacity: 0;
+    transform: translateY(7px) scale(0.988);
   }
-
-  .terminal-context-menu-separator {
-    height     : 1px;
-    margin     : 4px 0;
-    background : var(--border-color);
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
   }
 }
 
-// =====================================
-// F5: process-exit toast stack (bottom-right)
-// =====================================
-
-.toast-stack {
-  position      : fixed;
-  right         : 16px;
-  bottom        : 16px;
-  z-index       : 1200; // above the context menu (1100) and settings (1000)
-  display       : flex;
-  flex-direction: column;
-  gap           : 8px;
-  pointer-events: none; // the stack itself never blocks the terminal
-}
-
-.exit-toast {
-  min-width     : 200px;
-  max-width     : 320px;
-  padding       : 8px 12px;
-  background    : var(--bg-secondary);
-  border        : 1px solid var(--border-color);
-  border-left   : 3px solid var(--accent-color);
-  border-radius : 6px;
-  box-shadow    : 0 8px 24px rgba(0, 0, 0, 0.45);
-  pointer-events: auto; // …but individual toasts are clickable
-  cursor        : pointer;
-  user-select   : none;
-  animation     : toast-in 150ms ease-out;
-
-  .exit-toast-title {
-    font-size   : 12px;
-    font-weight : 600;
-    color       : var(--text-primary);
-    overflow    : hidden;
-    text-overflow: ellipsis;
-    white-space : nowrap;
+@keyframes popover-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.988);
   }
-
-  .exit-toast-detail {
-    margin-top: 2px;
-    font-size : 11px;
-    color     : var(--text-secondary);
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
   }
 }
 
 @keyframes toast-in {
   from {
-    opacity  : 0;
-    transform: translateY(8px);
+    opacity: 0;
+    transform: translateY(7px);
   }
-
   to {
-    opacity  : 1;
+    opacity: 1;
     transform: translateY(0);
   }
 }
 
-// =====================================
-// F8: command palette (Ctrl+Shift+P)
-// =====================================
-
-.command-palette-overlay {
-  position       : fixed;
-  inset          : 0;
-  background     : rgba(0, 0, 0, 0.45);
-  display        : flex;
-  align-items    : flex-start;
-  justify-content: center;
-  padding-top    : 12vh;
-  z-index        : 1300; // above the toast stack (1200), context menu (1100)
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
-.command-palette {
-  width         : 480px;
-  max-width     : calc(100vw - 40px);
-  background    : var(--bg-secondary);
-  border        : 1px solid var(--border-color);
-  border-radius : 6px;
-  box-shadow    : 0 12px 40px rgba(0, 0, 0, 0.5);
-  overflow      : hidden;
-  user-select   : none;
+@keyframes slideUp {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
 
-  .command-palette-input {
-    display       : block;
-    width         : 100%;
-    padding       : 10px 14px;
-    background    : transparent;
-    border        : none;
-    border-bottom : 1px solid var(--border-color);
-    color         : var(--text-primary);
-    font-size     : 13px;
-    font-family   : inherit;
-    outline       : none;
+// ------------------------------------------------------------
+// Command launcher — the resting, collapsed form of the top bar
+// ------------------------------------------------------------
+//
+// The capsule can only be a permanent overlay if it hides the centre tab strip.
+// So at rest the top bar is this small centred pill. It is still an overlay
+// (zero layout height) and still carries the duotone rim, but it leaves the
+// tab bars below readable. Click or Ctrl+T expands the full command deck.
 
-    &::placeholder {
-      color: var(--text-secondary);
-    }
+.command-launcher-layer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 46px;
+  padding-top: 9px;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  pointer-events: none;
+  z-index: 39;
+
+  &::before {
+    content: '';
+    position: absolute;
+    top: -6px;
+    left: 50%;
+    width: 280px;
+    height: 48px;
+    transform: translateX(-50%);
+    background:
+      radial-gradient(ellipse at 32% 50%, rgba(201, 244, 90, 0.22), transparent 60%),
+      radial-gradient(ellipse at 68% 50%, rgba(122, 162, 255, 0.26), transparent 60%);
+    filter: blur(18px);
+    opacity: 0.85;
+    pointer-events: none;
+  }
+}
+
+.command-launcher {
+  position: relative;
+  z-index: 1;
+  height: 30px;
+  padding: 0 6px 0 5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  pointer-events: auto;
+  background:
+    linear-gradient(#101013, #101013) padding-box,
+    linear-gradient(115deg, rgba(201, 244, 90, 0.50), rgba(122, 162, 255, 0.64) 58%, rgba(255, 255, 255, 0.16)) border-box;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: 10.5px;
+  font-weight: 550;
+  line-height: 1;
+  cursor: pointer;
+  box-shadow:
+    0 10px 28px rgba(0, 0, 0, 0.46),
+    inset 0 1px 0 rgba(255, 255, 255, 0.045);
+  transition: background 140ms ease, box-shadow 140ms ease, transform 140ms ease;
+
+  &:hover {
+    background:
+      linear-gradient(#121216, #121216) padding-box,
+      linear-gradient(115deg, rgba(201, 244, 90, 0.72), rgba(122, 162, 255, 0.85) 58%, rgba(255, 255, 255, 0.24)) border-box;
+    box-shadow:
+      0 12px 30px rgba(0, 0, 0, 0.5),
+      0 0 22px rgba(122, 162, 255, 0.10),
+      inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    transform: translateY(-1px);
   }
 
-  .command-palette-list {
-    max-height: 320px;
-    overflow-y: auto;
-    padding   : 4px 0;
+  &:focus-visible {
+    outline: none;
+    box-shadow:
+      0 0 0 2px var(--accent-2-soft),
+      0 0 0 3px var(--accent-2-border),
+      0 10px 28px rgba(0, 0, 0, 0.46);
+  }
+}
+
+.command-launcher__brand {
+  flex: 0 0 auto;
+  display: inline-flex;
+
+  .brand-glyph {
+    border-radius: 6px;
+  }
+}
+
+.command-launcher__label {
+  flex: 0 0 auto;
+  letter-spacing: -0.005em;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.command-launcher__keys {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 1px;
+
+  kbd {
+    min-width: 17px;
+    height: 17px;
+    padding: 0 4px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--ink-1);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    color: var(--text-tertiary);
+    font-family: var(--font-mono);
+    font-size: 8px;
+    font-weight: 500;
+    line-height: 1;
+    box-shadow: 0 1px 0 rgba(0, 0, 0, 0.35);
+  }
+}
+
+// ------------------------------------------------------------
+// Responsive composition
+// ------------------------------------------------------------
+
+@media (max-width: 1320px) {
+  // The capsule keeps its shape; the wordmark gives way first so the command
+  // field and tab picker still fit without touching each other.
+  .brand-name {
+    display: none;
+  }
+}
+
+@media (max-width: 1120px) {
+  .command-trigger__keys,
+  .workspace-pill__sep,
+  .workspace-pill__count {
+    display: none;
   }
 
-  .command-palette-item {
-    display    : block;
-    width      : 100%;
-    padding    : 6px 14px;
-    background : transparent;
-    border     : none;
-    text-align : left;
-    font-size  : 12px;
-    font-family: inherit;
-    color      : var(--text-primary);
-    cursor     : pointer;
+  .top-bar__capsule {
+    gap: 3px;
+  }
+}
 
-    &.is-active {
-      background: var(--hover-bg);
-    }
+@media (max-width: 900px) {
+  .workspace-pill {
+    display: none;
   }
 
-  .command-palette-empty {
-    padding    : 10px 14px;
-    font-size  : 12px;
-    color      : var(--text-secondary);
+  .top-bar__capsule {
+    width: min(480px, calc(100vw - 20px));
+  }
+}
+
+@media (max-width: 700px) {
+  .active-tab-picker__name,
+  .active-tab-picker__chevron {
+    display: none;
+  }
+
+  .active-tab-picker {
+    padding: 0 4px;
+  }
+
+  .top-bar {
+    padding: 4px 8px;
+  }
+
+  .top-bar__capsule {
+    width: calc(100vw - 16px);
+  }
+}
+
+@media (max-width: 700px) {
+  .command-launcher__keys {
+    display: none;
+  }
+}
+
+@media (max-width: 520px) {
+  .command-trigger__label {
+    display: none;
+  }
+
+  .command-trigger {
+    justify-content: flex-start;
+  }
+
+  .command-launcher__label {
+    display: none;
+  }
+}
+
+@media (max-width: 760px) {
+  .command-palette__preview {
+    display: none;
+  }
+
+  .settings-side {
+    flex-basis: 54px;
+    padding: 14px 7px 10px;
+  }
+
+  .settings-side__brand-copy,
+  .settings-side__foot,
+  .settings-nav__item span {
+    display: none;
+  }
+
+  .settings-side__brand {
+    justify-content: center;
+    padding: 2px 0 6px;
+  }
+
+  .settings-nav__item {
+    justify-content: center;
+    padding: 0;
+  }
+
+  .settings-header {
+    padding: 18px 18px 14px;
+  }
+
+  .settings-body {
+    padding: 0 18px 10px;
+  }
+
+  .settings-footer {
+    padding: 12px 18px;
+  }
+
+  .workspace-frame {
+    margin: 0 6px 6px;
+    border-radius: 11px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

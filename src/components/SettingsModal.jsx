@@ -1,4 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
+import {
+  Boxes,
+  Keyboard,
+  LayoutTemplate,
+  MoveVertical,
+  SlidersHorizontal,
+  SquareTerminal,
+  Terminal,
+  X,
+} from 'lucide-react';
+import BrandGlyph from './BrandGlyph.jsx';
 import { useSettings, DEFAULT_SETTINGS } from '../hooks/useSettings';
 import { TERMINAL_THEMES } from '../settings/themes';
 import {
@@ -12,6 +23,18 @@ import {
 function actionLabel(id) {
   return SHORTCUT_ACTIONS.find((a) => a.id === id)?.label ?? id;
 }
+
+// POV redesign: the modal reads as a real preferences window. Each section
+// gets a stable target id and the quiet left rail jumps between them.
+const SETTINGS_SECTIONS = [
+  { id: 'settings-appearance', label: 'Appearance', Icon: SlidersHorizontal },
+  { id: 'settings-shell', label: 'Shell', Icon: SquareTerminal },
+  { id: 'settings-terminal', label: 'Terminal', Icon: Terminal },
+  { id: 'settings-custom-shells', label: 'Custom shells', Icon: Boxes },
+  { id: 'settings-layout-presets', label: 'Layout presets', Icon: LayoutTemplate },
+  { id: 'settings-shortcuts', label: 'Shortcuts', Icon: Keyboard },
+  { id: 'settings-quake', label: 'Quake window', Icon: MoveVertical },
+];
 
 /**
  * Click-to-capture accelerator field. Clicking starts listening; the next
@@ -237,7 +260,7 @@ function LayoutPresetsSection({ onSavePreset, onApplyPreset }) {
   const entries = presets === null ? [] : Object.entries(presets);
 
   return (
-    <section className="settings-section">
+    <section className="settings-section" id="settings-layout-presets">
       <h3>Layout presets</h3>
       {presets === null && (
         <div className="settings-row">
@@ -358,7 +381,7 @@ function CustomShellsSection() {
   };
 
   return (
-    <section className="settings-section">
+    <section className="settings-section" id="settings-custom-shells">
       <h3>Custom shells</h3>
       <div className="settings-note">
         Custom shells appear next to the built-ins in the shell pickers and
@@ -444,7 +467,9 @@ export default function SettingsModal({ open, onClose, onSavePreset, onApplyPres
   // be invisible (and un-re-enableable) there.
   const [builtinShells, setBuiltinShells] = useState([]);
   const [shellToggleError, setShellToggleError] = useState(null);
+  const [activeSection, setActiveSection] = useState(SETTINGS_SECTIONS[0].id);
   const modalRef = useRef(null);
+  const settingsBodyRef = useRef(null);
 
   const loadShellLists = () => {
     window.electronAPI?.getAvailableShells?.().then((result) => {
@@ -465,6 +490,36 @@ export default function SettingsModal({ open, onClose, onSavePreset, onApplyPres
     return undefined;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+
+  // POV: scroll-spy for the settings rail. Tracks the section nearest the
+  // top of the body and keeps its rail item lit. Purely presentational.
+  useEffect(() => {
+    if (!open) return undefined;
+    const body = settingsBodyRef.current;
+    if (!body) return undefined;
+    const update = () => {
+      const bodyTop = body.getBoundingClientRect().top;
+      let current = SETTINGS_SECTIONS[0].id;
+      for (const section of SETTINGS_SECTIONS) {
+        const node = document.getElementById(section.id);
+        if (!node) continue;
+        if (node.getBoundingClientRect().top - bodyTop <= 56) current = section.id;
+      }
+      setActiveSection(current);
+    };
+    body.addEventListener('scroll', update, { passive: true });
+    const frame = requestAnimationFrame(update);
+    if (body) body.scrollTop = 0;
+    return () => {
+      cancelAnimationFrame(frame);
+      body.removeEventListener('scroll', update);
+    };
+  }, [open]);
+
+  const jumpToSection = (id) => {
+    setActiveSection(id);
+    document.getElementById(id)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  };
 
   // F11: the Custom shells editor dispatches this after saving profiles —
   // reload so new/removed profiles show up without a reopen. Issue #34:
@@ -543,20 +598,58 @@ export default function SettingsModal({ open, onClose, onSavePreset, onApplyPres
         role="dialog"
         aria-label="Settings"
       >
-        <div className="settings-header">
-          <h2>Settings</h2>
-          <button
-            type="button"
-            className="settings-close"
-            onClick={onClose}
-            aria-label="Close settings"
-          >
-            ×
-          </button>
-        </div>
+        <aside className="settings-side">
+          <div className="settings-side__brand">
+            <BrandGlyph size={24} className="settings-side__glyph" />
+            <div className="settings-side__brand-copy">
+              <span className="settings-side__name">FlexTerm</span>
+              <span className="settings-side__meta">Local workspace</span>
+            </div>
+          </div>
 
-        <div className="settings-body">
-          <section className="settings-section">
+          <nav className="settings-nav" aria-label="Settings sections">
+            {SETTINGS_SECTIONS.map(({ id, label, Icon }) => (
+              <button
+                key={id}
+                type="button"
+                className={`settings-nav__item${activeSection === id ? ' is-active' : ''}`}
+                onClick={() => jumpToSection(id)}
+                aria-current={activeSection === id ? 'true' : undefined}
+              >
+                <Icon size={14} strokeWidth={1.8} aria-hidden="true" />
+                <span>{label}</span>
+              </button>
+            ))}
+          </nav>
+
+          <div className="settings-side__foot">
+            <span className="settings-side__saved">
+              <span className="settings-side__saved-dot" aria-hidden="true" />
+              Auto-saved
+            </span>
+            <span>v1.0.0</span>
+          </div>
+        </aside>
+
+        <div className="settings-main">
+          <header className="settings-header">
+            <div>
+              <span className="settings-eyebrow">Preferences</span>
+              <h2>Settings</h2>
+              <p className="settings-subtitle">Shape the workspace around the way you work.</p>
+            </div>
+            <button
+              type="button"
+              className="settings-close"
+              onClick={onClose}
+              aria-label="Close settings"
+            >
+              <X size={16} strokeWidth={1.9} aria-hidden="true" />
+            </button>
+          </header>
+
+          <div className="settings-body" ref={settingsBodyRef}>
+          <section className="settings-section" id="settings-appearance">
             <h3>Appearance</h3>
             <div className="settings-row">
               <label className="settings-label" htmlFor="settings-theme">
@@ -632,7 +725,7 @@ export default function SettingsModal({ open, onClose, onSavePreset, onApplyPres
             </div>
           </section>
 
-          <section className="settings-section">
+          <section className="settings-section" id="settings-shell">
             <h3>Shell</h3>
             <div className="settings-row">
               <label className="settings-label" htmlFor="settings-shell">
@@ -688,7 +781,7 @@ export default function SettingsModal({ open, onClose, onSavePreset, onApplyPres
             )}
           </section>
 
-          <section className="settings-section">
+          <section className="settings-section" id="settings-terminal">
             <h3>Terminal</h3>
             <div className="settings-row">
               <label className="settings-label" htmlFor="settings-save-history-auto">
@@ -719,7 +812,7 @@ export default function SettingsModal({ open, onClose, onSavePreset, onApplyPres
             }}
           />
 
-          <section className="settings-section">
+          <section className="settings-section" id="settings-shortcuts">
             <h3>Shortcuts</h3>
             <div className="settings-row">
               <label className="settings-label">Global quake toggle</label>
@@ -754,7 +847,7 @@ export default function SettingsModal({ open, onClose, onSavePreset, onApplyPres
             ))}
           </section>
 
-          <section className="settings-section">
+          <section className="settings-section" id="settings-quake">
             <h3>Quake window</h3>
             <div className="settings-note">
               Which screen edge the quake window slides from and how tall it
@@ -792,15 +885,17 @@ export default function SettingsModal({ open, onClose, onSavePreset, onApplyPres
           </section>
         </div>
 
-        <div className="settings-footer">
-          <button type="button" className="settings-reset" onClick={resetDefaults}>
-            Reset to defaults
-          </button>
-          <button type="button" className="settings-done" onClick={onClose}>
-            Done
-          </button>
+            <footer className="settings-footer">
+              <button type="button" className="settings-reset" onClick={resetDefaults}>
+                Reset to defaults
+              </button>
+              <span className="settings-footer__hint">Changes save as you go.</span>
+              <button type="button" className="settings-done" onClick={onClose}>
+                Done
+              </button>
+            </footer>
+          </div>
         </div>
       </div>
-    </div>
-  );
+    );
 }
