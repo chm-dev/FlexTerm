@@ -234,6 +234,12 @@ const StatusBar = ({ model, dirtyTick, isEditorDirty, layoutRevision, focusRevis
           aria-pressed={saveHistory}
           aria-label={historyModuleAriaLabel(saveHistory)}
           title={historyModuleTitle(saveHistory)}
+          // #56 follow-up: a mouse click must toggle without focusing
+          // the button and blurring the terminal (keystrokes would
+          // stop reaching xterm). Preventing mousedown default keeps
+          // focus in xterm; Tab/Enter/Space activation is untouched
+          // (keyboard focus still works).
+          onMouseDown={(e) => e.preventDefault()}
           onClick={handleToggleHistory}
         >
           <span
