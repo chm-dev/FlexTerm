@@ -19,10 +19,28 @@ vi.mock('@tauri-apps/api/core', () => {
   return { Channel: FakeChannel, invoke };
 });
 
+// #55: `listen` records handlers per event name and resolves to an
+// unlisten that removes the handler — the shape the components rely on
+// for late-unmount cleanup.
+const eventHandlers = new Map(); // event name -> Set<cb>
+const listen = vi.fn((eventName, cb) => {
+  let cbs = eventHandlers.get(eventName);
+  if (!cbs) eventHandlers.set(eventName, (cbs = new Set()));
+  cbs.add(cb);
+  return Promise.resolve(() => cbs.delete(cb));
+});
+const emitEvent = (eventName, payload) => {
+  for (const cb of [...(eventHandlers.get(eventName) ?? [])]) cb({ payload });
+};
+
+vi.mock('@tauri-apps/api/event', () => ({ listen }));
+
 async function loadApi() {
   vi.resetModules();
   channels.length = 0;
+  eventHandlers.clear();
   invoke.mockClear();
+  listen.mockClear();
   global.window = {};
   await import('./electronAPICompat.js');
   return global.window.electronAPI;
@@ -134,5 +152,55 @@ describe('terminal-data dispatch is keyed by terminal id (#1)', () => {
 
     expect(cb1).toHaveBeenCalledWith('terminal-1', 3);
     expect(cb2).toHaveBeenCalledWith('terminal-1', 3);
+  });
+});
+
+describe('push subscriptions (#55)', () => {
+  it('watchFileMtime / unwatchFileMtime invoke the backend watch commands', async () => {
+    const api = await loadApi();
+    await api.watchFileMtime('/tmp/a.txt');
+    await api.unwatchFileMtime('/tmp/a.txt');
+    expect(invoke).toHaveBeenCalledWith('watch_file_mtime', { path: '/tmp/a.txt' });
+    expect(invoke).toHaveBeenCalledWith('unwatch_file_mtime', { path: '/tmp/a.txt' });
+  });
+
+  it('onTerminalCwdChanged delivers the unwrapped payload and unsubscribes', async () => {
+    const api = await loadApi();
+    const cb = vi.fn();
+    const unlisten = await api.onTerminalCwdChanged(cb);
+    expect(listen).toHaveBeenCalledWith('terminal-cwd-changed', expect.any(Function));
+
+    emitEvent('terminal-cwd-changed', { terminalId: 'terminal-1', cwd: '/srv' });
+    expect(cb).toHaveBeenCalledWith({ terminalId: 'terminal-1', cwd: '/srv' });
+
+    unlisten();
+    emitEvent('terminal-cwd-changed', { terminalId: 'terminal-1', cwd: '/other' });
+    expect(cb).toHaveBeenCalledTimes(1);
+  });
+
+  it('onFileMtimeChanged delivers the unwrapped payload and unsubscribes', async () => {
+    const api = await loadApi();
+    const cb = vi.fn();
+    const unlisten = await api.onFileMtimeChanged(cb);
+    expect(listen).toHaveBeenCalledWith('file-mtime-changed', expect.any(Function));
+
+    emitEvent('file-mtime-changed', { path: '/tmp/a.txt', mtimeMs: 1700000000001 });
+    expect(cb).toHaveBeenCalledWith({ path: '/tmp/a.txt', mtimeMs: 1700000000001 });
+
+    unlisten();
+    emitEvent('file-mtime-changed', { path: '/tmp/a.txt', mtimeMs: 1700000000002 });
+    expect(cb).toHaveBeenCalledTimes(1);
+  });
+
+  it('the two push channels are independent', async () => {
+    const api = await loadApi();
+    const cwdCb = vi.fn();
+    const mtimeCb = vi.fn();
+    await api.onTerminalCwdChanged(cwdCb);
+    await api.onFileMtimeChanged(mtimeCb);
+
+    emitEvent('file-mtime-changed', { path: '/tmp/a.txt', mtimeMs: 1 });
+    expect(cwdCb).not.toHaveBeenCalled();
+    expect(mtimeCb).toHaveBeenCalledTimes(1);
   });
 });

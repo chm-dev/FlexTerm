@@ -3,19 +3,38 @@
 //
 // A file-backed editor tab records the file's mtime (ms since the Unix epoch)
 // when its buffer is loaded from disk (F9 open, or the restore read) and
-// re-records it after the app's own Save writes the file. A poll then compares
-// the current mtime against that baseline: a difference means the file changed
-// on disk after the buffer was loaded, so the tab is flagged (star on the tab
-// title + a confirmation before closing).
+// re-records it after the app's own Save writes the file. A change then
+// compares the file's current mtime against that baseline: a difference
+// means the file changed on disk after the buffer was loaded, so the tab is
+// flagged (star on the tab title + a confirmation before closing).
+//
+// #55: detection is push-based. The backend (`FileMtimeWatcher` in
+// `commands/files.rs`) stats watched paths at 3 s and emits
+// `file-mtime-changed` only when the mtime actually changes, so the
+// editor subscribes via `watch_file_mtime` / `unwatch_file_mtime` and
+// compares each event against its own baseline instead of polling
+// `get_file_mtime`. The watch command's return value (a non-null
+// `mtimeMs`, or null when the file is currently unstattable) is the
+// initial baseline — no racing extra `get_file_mtime` call is needed.
+// `write_text_file` refreshes the backend watcher's baseline, so the
+// app's own Save never emits; the editor still re-baselines from a
+// fresh watch after saving, stashing any event that arrives between
+// the write and the baseline update (see EditorComponent.jsx).
 //
 // Lifecycle (documented decision): the flag is *reactive* — recomputed from
-// `baseline vs current` on every poll. It is set when they differ and cleared
-// when they match again. The app's own Save re-records the baseline (so its
-// write never reads as an external change) and clears the flag, because after
-// a save the buffer and the file are identical again. A stat failure (file
-// deleted / unreadable) resolves to `{success:false}` and is treated as
-// "unknown" — it never raises a flag, so a transient error cannot produce a
+// `baseline vs current` on every change event. It is set when they differ and
+// cleared when they match again. The app's own Save re-records the baseline
+// (so its write never reads as an external change) and clears the flag,
+// because after a save the buffer and the file are identical again. A stat
+// failure (file deleted / unreadable) never emits an event and resolves to
+// `{success:false}` / a null mtime on the watch call — treated as
+// "unknown", never as a change, so a transient error cannot produce a
 // false "changed on disk".
+
+// The Tauri event carrying a file-mtime change: `{path, mtimeMs}`.
+// `path` is the trimmed string exactly as subscribed, so the renderer
+// compares it against its subscribed path (trimmed the same way).
+export const FILE_MTIME_CHANGED_EVENT = 'file-mtime-changed';
 
 // True when the file's current mtime differs from the baseline recorded when
 // the buffer was loaded (or last written by the app). Unknown / non-finite
@@ -31,7 +50,52 @@ export const isExternallyModified = (baselineMtimeMs, currentMtimeMs) => {
   return baselineMtimeMs !== currentMtimeMs;
 };
 
-// Poll cadence for the mtime check (ms). Short enough that a stale buffer is
-// flagged promptly, long enough that a handful of open file tabs stay cheap
-// (one `get_file_mtime` IPC call per tab per tick).
-export const MTIME_POLL_INTERVAL_MS = 3000;
+/**
+ * Validate a `file-mtime-changed` payload.
+ *
+ * @param {*} payload the event payload (`{path, mtimeMs}`).
+ * @returns {{path: string, mtimeMs: number}|null} the parsed event, or
+ *   null when malformed (non-object, missing/empty `path`, or a
+ *   non-finite `mtimeMs`).
+ */
+export function parseFileMtimeChangedPayload(payload) {
+  if (!payload || typeof payload !== 'object') return null;
+  const { path, mtimeMs } = payload;
+  if (typeof path !== 'string' || path === '') return null;
+  if (typeof mtimeMs !== 'number' || !Number.isFinite(mtimeMs)) return null;
+  return { path, mtimeMs };
+}
+
+/**
+ * Whether a `file-mtime-changed` event belongs to the path an editor
+ * subscribed to. The backend keys events by the *trimmed* subscribed
+ * string, so the comparison trims the subscribed side the same way;
+ * events for other paths (including another editor's file) are ignored.
+ *
+ * @param {*} payload the raw event payload.
+ * @param {string} path the editor's bound file path.
+ * @returns {boolean} true only for a well-formed event for this path.
+ */
+export function isFileMtimeEventForPath(payload, path) {
+  const parsed = parseFileMtimeChangedPayload(payload);
+  if (!parsed || typeof path !== 'string') return false;
+  return parsed.path === path.trim();
+}
+
+/**
+ * Initial / re-baseline mtime from a `watch_file_mtime` result. Only
+ * meaningful when the result succeeded: a finite `mtimeMs` is the new
+ * baseline, while `null` (currently unstattable) is the "unknown"
+ * baseline — which `isExternallyModified` never flags on. Callers check
+ * `res?.success` first; a failed watch leaves the previous baseline
+ * untouched (the pre-push `get_file_mtime` behaviour).
+ *
+ * @param {*} res the `{success, mtimeMs}` envelope.
+ * @returns {number|null} the baseline mtime, or null when unknown.
+ */
+export function mtimeBaselineFromWatchResult(res) {
+  if (typeof res?.mtimeMs === 'number' && Number.isFinite(res.mtimeMs)) {
+    return res.mtimeMs;
+  }
+  return null;
+}

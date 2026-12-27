@@ -4,22 +4,30 @@ import { isExplorerOpenablePath, openCurrentPathLabel, parentDirectoryPath } fro
 import { formatDisplayPath } from '../platform/displayPath';
 // Bug 12: the dirty-dot decision (pure, unit-tested) — see the module note.
 import { statusBarDirtyFor } from '../platform/statusBar';
+// #55: push-based cwd — event parsing / focused-terminal gating (pure,
+// unit-tested). The backend watcher emits `terminal-cwd-changed` only on
+// change; this component subscribes once and keeps a one-shot
+// `get_terminal_cwd` read for the initial value on focus.
+import { cwdFromOneShot, isCwdEventForActiveTerminal } from '../platform/cwdTracking';
 
 // F17: a one-line status bar at the bottom of the window. It shows the
 // path of the currently focused component — the selected tab of the
 // active tabset, the same definition of "active" the split/cwd-inheritance
 // paths use (App.jsx `getActiveTerminalCwd`):
 //
-//   - terminal: its working directory, polled via `get_terminal_cwd`
-//     (the backend has no cwd-changed push channel, so a `cd` shows up
-//     within one poll interval; the poll is skipped while a previous
-//     request is in flight, and a response is dropped when focus has
-//     moved since the request started).
+//   - terminal: its working directory, pushed via `terminal-cwd-changed`
+//     (#55: the backend watcher emits only on change, first successful
+//     read included; `cwd` is always a string, never null). Focus landing
+//     on a terminal still takes one `get_terminal_cwd` one-shot read for
+//     the initial value; a response is dropped when focus has moved since
+//     the request started, and pushed events for non-focused/closed
+//     terminals are ignored (platform/cwdTracking.js). The click handler
+//     re-reads at click time (below).
 //   - editor: its bound file path, read synchronously from the tab's
 //     `config.filePath` (no IPC; in-memory tabs have no filePath and
 //     leave the bar empty). A dirty (unsaved-changes) buffer shows the
 //     same blue ● the tab title does (App.jsx `iconFactory`), refreshed
-//     immediately via `dirtyTick` rather than waiting for the poll.
+//     immediately via `dirtyTick` rather than waiting for a poll.
 //   - anything else (spreadsheet, …): empty.
 //
 // Bug 12: the dirty ● reflects the FOCUSED component only — an editor with
@@ -36,8 +44,7 @@ import { statusBarDirtyFor } from '../platform/statusBar';
 // terminals on Windows stay hidden while Linux terminals get the icon
 // (platform/explorerPath.js). Clicking it re-reads the current path at click
 // time (a `cd` / Save As that just landed opens the new location, not the
-// last polled one) and opens it in the file manager (Explorer on Windows).
-const POLL_INTERVAL_MS = 500;
+// last pushed one) and opens it in the file manager (Explorer on Windows).
 
 const StatusBar = ({ model, dirtyTick, isEditorDirty, layoutRevision }) => {
   // Raw path (cwd or filePath) — the display form is derived at render
@@ -46,10 +53,40 @@ const StatusBar = ({ model, dirtyTick, isEditorDirty, layoutRevision }) => {
   const [path, setPath] = useState('');
   const [kind, setKind] = useState(null); // 'terminal' | 'editor' | null
   const [isDirty, setIsDirty] = useState(false);
-  const inFlightRef = useRef(false);
-  // Latest polled focus, read by the click handler. `kind` is 'terminal'
-  // or 'editor'; `id` is the terminal's id for a terminal focus.
+  // Latest focused component, read by the click handler and the cwd
+  // subscription. `kind` is 'terminal' or 'editor'; `id` is the
+  // terminal's id for a terminal focus.
   const activeRef = useRef(null);
+
+  // #55: subscribe to `terminal-cwd-changed` once for the component's
+  // life. An event updates the bar only when it belongs to the focused
+  // terminal (activeRef, written by `refresh` below); events for
+  // background or closed terminals never touch the display. The
+  // `listen` promise may not have resolved when unmounting, so the
+  // unlisten is applied immediately if late (App.jsx's pattern).
+  useEffect(() => {
+    let cancelled = false;
+    let unlisten;
+    const maybePromise = window.electronAPI?.onTerminalCwdChanged?.((payload) => {
+      if (!isCwdEventForActiveTerminal(activeRef.current, payload)) return;
+      activeRef.current.path = payload.cwd;
+      setPath((prev) => (prev === payload.cwd ? prev : payload.cwd));
+    });
+    if (maybePromise && typeof maybePromise.then === 'function') {
+      maybePromise.then((fn) => {
+        if (cancelled) fn?.();
+        else unlisten = fn;
+      }).catch(() => {
+        // Commands never reject (IPC contract); stay silent on any
+        // unexpected failure and keep the last known value.
+      });
+    }
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     const refresh = async () => {
@@ -80,34 +117,34 @@ const StatusBar = ({ model, dirtyTick, isEditorDirty, layoutRevision }) => {
       const id = node.getId?.();
       activeRef.current = { kind: 'terminal', id, path: '' };
       setKind((prev) => (prev === 'terminal' ? prev : 'terminal'));
-      if (!id || inFlightRef.current) return;
-      inFlightRef.current = true;
+      if (!id) return;
+      // One-shot initial value for this focus; later `cd`s arrive via
+      // the push subscription above. No in-flight gate needed — a stale
+      // response is dropped by the focus check below, and the
+      // subscription keeps the display current meanwhile.
       try {
         const res = await window.electronAPI?.getTerminalCwd(id);
         // Stale response: focus moved (or the tab closed) while in flight.
         if (activeRef.current?.id !== id || activeRef.current?.kind !== 'terminal') return;
-        const next = res?.success ? (res.cwd ?? '') : '';
+        const next = cwdFromOneShot(res);
         activeRef.current.path = next;
         setPath((prev) => (prev === next ? prev : next));
       } catch {
         // Commands never reject (IPC contract); stay silent on any
         // unexpected failure and keep the last known value.
-      } finally {
-        inFlightRef.current = false;
       }
     };
 
     refresh();
-    const timer = setInterval(refresh, POLL_INTERVAL_MS);
-    return () => clearInterval(timer);
-    // `dirtyTick` re-runs the poll immediately on a dirty transition so the
-    // ● appears/disappears with the tab, not up to one interval late;
-    // `layoutRevision` (App.jsx bumps it on every structural model change —
-    // tab click/select, tab close, move, maximize) re-runs it immediately on
-    // focus changes too, so editor→terminal clears the dot without waiting
-    // for the poll. (The alt+arrow cycle dispatches only SET_ACTIVE_TABSET,
-    // which App.jsx deliberately does not bump — that path clears within one
-    // poll interval.)
+    // `dirtyTick` re-runs the refresh immediately on a dirty transition so
+    // the ● appears/disappears with the tab; `layoutRevision` (App.jsx bumps
+    // it on every structural model change — tab click/select, tab close,
+    // move, maximize) re-runs it immediately on focus changes too, so
+    // editor→terminal clears the dot without waiting for the next push.
+    // (The alt+arrow cycle dispatches only SET_ACTIVE_TABSET, which App.jsx
+    // deliberately does not bump — that path still refreshes on the next
+    // dirty/layout change; pushed cwd events keep the terminal path
+    // current in the meantime.)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [model, dirtyTick, layoutRevision]);
 
@@ -124,7 +161,7 @@ const StatusBar = ({ model, dirtyTick, isEditorDirty, layoutRevision }) => {
 
   // Open the focused component's current directory in the file manager,
   // re-read
-  // at click time rather than trusting the last 500 ms poll. A terminal
+  // at click time rather than trusting the last pushed value. A terminal
   // falls back to the displayed path only when the re-read itself fails;
   // a successful re-read that reports no openable cwd (WSL path, cwd
   // lost) opens nothing rather than a stale directory. An editor

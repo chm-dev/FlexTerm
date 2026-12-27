@@ -17,8 +17,14 @@ import {
 } from '../platform/editorContextMenu.js';
 import { editor_bg, editor_fg, editor_line_highlight } from '../scss/colors.module.scss';
 import { useSettings } from '../hooks/useSettings.jsx';
-// F14: external-change detection — pure mtime comparison + poll cadence.
-import { isExternallyModified, MTIME_POLL_INTERVAL_MS } from '../platform/fileChangeDetection.js';
+// F14 / #55: external-change detection — pure mtime comparison + the
+// push-event parsing/baseline helpers (the backend watcher emits
+// change-only; this component subscribes instead of polling).
+import {
+  isExternallyModified,
+  isFileMtimeEventForPath,
+  mtimeBaselineFromWatchResult,
+} from '../platform/fileChangeDetection.js';
 // Dirty-buffer (unsaved-changes) tracking — pure buffer-vs-baseline comparison.
 import { isBufferDirty, initialDirtyBaseline } from '../platform/dirtyBuffer.js';
 // Bug 9: the editorStates ↔ editor-component contract — the `initialContent`
@@ -135,11 +141,22 @@ const EditorComponent = ({
   const [fileMenuOpen, setFileMenuOpen] = useState(false);
   const fileMenuRef = useRef(null);
   // F14: the bound file's mtime (ms since epoch) when the buffer was loaded
-  // from disk, or re-recorded after the app's own Save wrote it. The poll
-  // below compares the file's current mtime against this baseline; a
-  // difference means the file changed on disk (external change). null until
-  // the first stat resolves.
+  // from disk, or re-recorded after the app's own Save wrote it. The
+  // `file-mtime-changed` subscription below compares each event's mtime
+  // against this baseline; a difference means the file changed on disk
+  // (external change). null until the first watch resolves (unknown —
+  // never flags).
   const baselineMtimeRef = useRef(null);
+  // #55: push-watch bookkeeping for the F14 effect below. `epoch` is
+  // bumped on every rebind/unmount so a late watch promise or a stale
+  // event handler from a previous path cannot touch the new baseline.
+  // `baselineReady` gates event application until the watch return has
+  // been applied; `saving` gates it while an own Save re-baselines.
+  // Events arriving while gated are stashed (latest wins) and replayed
+  // against the baseline once it lands, so an event queued between the
+  // write and the baseline update cannot raise a false
+  // external-change flag.
+  const watchRef = useRef({ epoch: 0, baselineReady: false, saving: false, pendingMtimeMs: null });
   // Dirty-buffer (unsaved-changes) tracking. `baselineContentRef` holds the
   // content the buffer was loaded from / last saved to; the tab is dirty when
   // the live buffer differs from it (exact comparison — undoing back to the
@@ -296,57 +313,138 @@ const EditorComponent = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filePath]);
 
-  // F14: external-change detection for file-backed tabs. On mount (and again
-  // whenever `filePath` changes — the Save As binding) record the file's
-  // current mtime as the baseline, then poll it: a mtime that diverges from
-  // the baseline means the file changed on disk after the buffer was loaded,
-  // so report the flag up (App.jsx shows the tab star + confirms before
-  // closing). The app's own Save re-records the baseline (see `saveFile`) so
-  // its write never reads as an external change. A failed stat (file deleted /
-  // unreadable) is "unknown" and never flags. Re-runs only on `filePath` /
-  // `editorId` / callback identity — `onExternalChange` is a stable useCallback
-  // in App.jsx, so this does not restart on unrelated re-renders.
+  // F14 / #55: external-change detection for file-backed tabs, push-based.
+  // On mount (and again whenever `filePath` changes — the Save As binding)
+  // subscribe to `file-mtime-changed` FIRST, then call `watch_file_mtime`:
+  // an event delivered between the two is stashed (see `watchRef`) and
+  // replayed against the baseline once the watch return lands, so a late
+  // event cannot flag before a baseline exists. The watch return's
+  // non-null mtime is the initial baseline — no racing extra
+  // `get_file_mtime`. Change-only events then compare against the
+  // baseline via `isExternallyModified`; stat failures never emit, so
+  // "unknown" never flags. The app's own Save re-baselines (see
+  // `saveFile`) so its write never reads as an external change.
+  // Cleanup (unmount / Save As rebind) unlistens and un-watches —
+  // `unwatch_file_mtime` is idempotent and refcounted, so several
+  // editors on one path stay safe. Re-runs only on `filePath` /
+  // `editorId` / callback identity — `onExternalChange` is a stable
+  // useCallback in App.jsx, so this does not restart on unrelated
+  // re-renders.
   useEffect(() => {
     if (!filePath) return undefined;
+    const epoch = ++watchRef.current.epoch;
+    watchRef.current.baselineReady = false;
+    watchRef.current.saving = false;
+    watchRef.current.pendingMtimeMs = null;
+    baselineMtimeRef.current = null;
+
     let cancelled = false;
-    let timer = null;
-    (async () => {
-      // Baseline for this path (fresh open or Save As rebind): the file as it
-      // is right now is the buffer's source of truth, so no flag yet.
-      const base = await window.electronAPI.getFileMtime(filePath);
-      if (cancelled) return;
-      if (base?.success) {
-        baselineMtimeRef.current = base.mtimeMs;
-        onExternalChange?.(editorId, false);
+    let unlisten = null;
+    const applyEvent = (payload) => {
+      if (cancelled || watchRef.current.epoch !== epoch) return;
+      if (!isFileMtimeEventForPath(payload, filePath)) return;
+      const mtimeMs = payload.mtimeMs;
+      const w = watchRef.current;
+      if (!w.baselineReady || w.saving) {
+        // No baseline yet, or an own Save is re-baselining: stash the
+        // latest observation and decide once the baseline lands.
+        w.pendingMtimeMs = mtimeMs;
+        return;
       }
-      timer = setInterval(async () => {
-        const res = await window.electronAPI.getFileMtime(filePath);
-        if (cancelled) return;
-        if (!res?.success) return; // unknown → leave the flag as-is
-        onExternalChange?.(editorId, isExternallyModified(baselineMtimeRef.current, res.mtimeMs));
-      }, MTIME_POLL_INTERVAL_MS);
+      onExternalChange?.(editorId, isExternallyModified(baselineMtimeRef.current, mtimeMs));
+    };
+    const maybePromise = window.electronAPI?.onFileMtimeChanged?.(applyEvent);
+    if (maybePromise && typeof maybePromise.then === 'function') {
+      maybePromise.then((fn) => {
+        if (cancelled) fn?.();
+        else unlisten = fn;
+      }).catch(() => {
+        // Commands never reject (IPC contract); stay silent on any
+        // unexpected failure and keep the last known state.
+      });
+    }
+
+    (async () => {
+      const res = await window.electronAPI?.watchFileMtime(filePath);
+      if (cancelled || watchRef.current.epoch !== epoch) return;
+      if (!res?.success) {
+        // Watch failed (backend-side this is only an empty path):
+        // the baseline stays unknown, so events never flag.
+        watchRef.current.baselineReady = true;
+        watchRef.current.pendingMtimeMs = null;
+        return;
+      }
+      baselineMtimeRef.current = mtimeBaselineFromWatchResult(res);
+      watchRef.current.baselineReady = true;
+      const pending = watchRef.current.pendingMtimeMs;
+      watchRef.current.pendingMtimeMs = null;
+      // An event stashed before the baseline landed is compared
+      // against it now — the baseline was statted at subscribe time,
+      // so a differing stashed mtime is a genuine post-baseline
+      // change. With no stash, the file as it is now is the buffer's
+      // source of truth — clear any stale flag from the old binding.
+      onExternalChange?.(
+        editorId,
+        pending !== null
+          ? isExternallyModified(baselineMtimeRef.current, pending)
+          : false,
+      );
     })();
+
     return () => {
       cancelled = true;
-      if (timer) clearInterval(timer);
+      unlisten?.();
+      // Idempotent + refcounted backend-side; fire-and-forget, like
+      // the other cleanup invokes.
+      window.electronAPI?.unwatchFileMtime?.(filePath);
+      // Invalidate this binding so a late watch resolve or an event
+      // from the unlisten window cannot touch the next path's state.
+      watchRef.current.epoch++;
+      watchRef.current.baselineReady = false;
+      watchRef.current.pendingMtimeMs = null;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filePath, editorId, onExternalChange]);
 
   // F9: write the current buffer back to the file (Save button / Ctrl+S).
   const saveFile = async () => {
+    const epoch = watchRef.current.epoch;
+    // F14 / #55: hold event application while the write + re-baseline
+    // run, so an event queued between them is stashed and replayed
+    // against the fresh baseline instead of flagging the own write.
+    watchRef.current.saving = true;
     const res = await window.electronAPI.writeTextFile(filePath, codeRef.current);
     if (!res?.success) {
       console.error('F9: cannot save', filePath, res?.error);
+      if (watchRef.current.epoch === epoch) watchRef.current.saving = false;
       return;
     }
-    // F14: re-record the baseline after the app's own write so it does not
-    // read as an external change on the next poll, and clear the star — the
-    // buffer and the file are identical again.
-    const mtime = await window.electronAPI.getFileMtime(filePath);
-    if (mtime?.success) {
-      baselineMtimeRef.current = mtime.mtimeMs;
+    // Re-baseline after the app's own write so it does not read as an
+    // external change. `write_text_file` already refreshes the backend
+    // watcher's baseline, so this fresh watch only reads the post-write
+    // mtime — and, being a repeat subscribe, it bumps the backend
+    // refcount without resetting that baseline, so pair it with an
+    // unwatch to keep the refcount balanced.
+    let rebased = false;
+    const watchRes = await window.electronAPI?.watchFileMtime(filePath);
+    if (watchRes?.success) {
+      baselineMtimeRef.current = mtimeBaselineFromWatchResult(watchRes);
+      rebased = true;
     }
-    onExternalChange?.(editorId, false);
+    window.electronAPI?.unwatchFileMtime?.(filePath);
+    if (watchRef.current.epoch !== epoch) return; // rebound mid-save; the rebind effect owns state now
+    watchRef.current.saving = false;
+    const pending = watchRef.current.pendingMtimeMs;
+    watchRef.current.pendingMtimeMs = null;
+    if (rebased && pending !== null) {
+      // A stashed event that differs from the post-write baseline is a
+      // genuine change after our write; one that matches is our own
+      // write's observation.
+      onExternalChange?.(editorId, isExternallyModified(baselineMtimeRef.current, pending));
+    } else {
+      // The buffer and the file are identical again — clear the star.
+      onExternalChange?.(editorId, false);
+    }
     // Dirty: the buffer was just written to the file, so it is the new
     // baseline — the tab is clean until the next edit.
     baselineContentRef.current = codeRef.current;

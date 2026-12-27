@@ -3,7 +3,13 @@
 // flagged as "changed on disk".
 
 import { describe, it, expect } from 'vitest';
-import { isExternallyModified, MTIME_POLL_INTERVAL_MS } from './fileChangeDetection';
+import {
+  FILE_MTIME_CHANGED_EVENT,
+  isExternallyModified,
+  parseFileMtimeChangedPayload,
+  isFileMtimeEventForPath,
+  mtimeBaselineFromWatchResult,
+} from './fileChangeDetection';
 
 describe('isExternallyModified', () => {
   it('is false when the mtime matches the baseline (no change)', () => {
@@ -55,10 +61,89 @@ describe('isExternallyModified', () => {
   });
 });
 
-describe('MTIME_POLL_INTERVAL_MS', () => {
-  it('is a positive finite number of milliseconds', () => {
-    expect(typeof MTIME_POLL_INTERVAL_MS).toBe('number');
-    expect(Number.isFinite(MTIME_POLL_INTERVAL_MS)).toBe(true);
-    expect(MTIME_POLL_INTERVAL_MS).toBeGreaterThan(0);
+describe('FILE_MTIME_CHANGED_EVENT', () => {
+  it('names the backend push event', () => {
+    expect(FILE_MTIME_CHANGED_EVENT).toBe('file-mtime-changed');
+  });
+});
+
+describe('parseFileMtimeChangedPayload', () => {
+  it('parses a well-formed event', () => {
+    expect(parseFileMtimeChangedPayload({ path: '/tmp/a.txt', mtimeMs: 1700000000000 }))
+      .toEqual({ path: '/tmp/a.txt', mtimeMs: 1700000000000 });
+  });
+
+  it('accepts a 0 mtime (a valid finite value, not "unknown")', () => {
+    expect(parseFileMtimeChangedPayload({ path: '/tmp/a.txt', mtimeMs: 0 }))
+      .toEqual({ path: '/tmp/a.txt', mtimeMs: 0 });
+  });
+
+  it('rejects a missing / non-string / empty path', () => {
+    expect(parseFileMtimeChangedPayload({ mtimeMs: 1000 })).toBeNull();
+    expect(parseFileMtimeChangedPayload({ path: '', mtimeMs: 1000 })).toBeNull();
+    expect(parseFileMtimeChangedPayload({ path: 42, mtimeMs: 1000 })).toBeNull();
+  });
+
+  it('rejects a non-finite or non-number mtimeMs (stat failure never emits)', () => {
+    expect(parseFileMtimeChangedPayload({ path: '/tmp/a.txt', mtimeMs: null })).toBeNull();
+    expect(parseFileMtimeChangedPayload({ path: '/tmp/a.txt', mtimeMs: undefined })).toBeNull();
+    expect(parseFileMtimeChangedPayload({ path: '/tmp/a.txt', mtimeMs: NaN })).toBeNull();
+    expect(parseFileMtimeChangedPayload({ path: '/tmp/a.txt', mtimeMs: Infinity })).toBeNull();
+    expect(parseFileMtimeChangedPayload({ path: '/tmp/a.txt', mtimeMs: '1000' })).toBeNull();
+  });
+
+  it('rejects non-object payloads', () => {
+    expect(parseFileMtimeChangedPayload(null)).toBeNull();
+    expect(parseFileMtimeChangedPayload(undefined)).toBeNull();
+    expect(parseFileMtimeChangedPayload('/tmp/a.txt')).toBeNull();
+  });
+});
+
+describe('isFileMtimeEventForPath', () => {
+  it('matches an event for the subscribed path', () => {
+    expect(isFileMtimeEventForPath({ path: '/tmp/a.txt', mtimeMs: 1001 }, '/tmp/a.txt')).toBe(true);
+  });
+
+  it('matches when the subscribed path carries surrounding whitespace (backend key is trimmed)', () => {
+    expect(isFileMtimeEventForPath({ path: '/tmp/a.txt', mtimeMs: 1001 }, '  /tmp/a.txt  ')).toBe(true);
+  });
+
+  it('ignores events for other paths', () => {
+    expect(isFileMtimeEventForPath({ path: '/tmp/b.txt', mtimeMs: 1001 }, '/tmp/a.txt')).toBe(false);
+    expect(isFileMtimeEventForPath({ path: '/tmp/a.txt.bak', mtimeMs: 1001 }, '/tmp/a.txt')).toBe(false);
+  });
+
+  it('ignores malformed payloads and non-string paths', () => {
+    expect(isFileMtimeEventForPath(null, '/tmp/a.txt')).toBe(false);
+    expect(isFileMtimeEventForPath({ path: '/tmp/a.txt', mtimeMs: NaN }, '/tmp/a.txt')).toBe(false);
+    expect(isFileMtimeEventForPath({ path: '/tmp/a.txt', mtimeMs: 1001 }, undefined)).toBe(false);
+  });
+});
+
+describe('mtimeBaselineFromWatchResult', () => {
+  it('returns the mtimeMs of a successful watch as the baseline', () => {
+    expect(mtimeBaselineFromWatchResult({ success: true, mtimeMs: 1700000000000 })).toBe(1700000000000);
+    expect(mtimeBaselineFromWatchResult({ success: true, mtimeMs: 0 })).toBe(0);
+  });
+
+  it('returns null (unknown baseline) when the file is currently unstattable', () => {
+    expect(mtimeBaselineFromWatchResult({ success: true, mtimeMs: null })).toBeNull();
+    expect(mtimeBaselineFromWatchResult({ success: true })).toBeNull();
+  });
+
+  it('never flags off a non-finite or missing mtimeMs', () => {
+    expect(mtimeBaselineFromWatchResult({ success: true, mtimeMs: NaN })).toBeNull();
+    expect(mtimeBaselineFromWatchResult({ success: true, mtimeMs: Infinity })).toBeNull();
+    expect(mtimeBaselineFromWatchResult({ success: true, mtimeMs: '1000' })).toBeNull();
+    expect(mtimeBaselineFromWatchResult({ success: false, error: 'nope' })).toBeNull();
+    expect(mtimeBaselineFromWatchResult(null)).toBeNull();
+  });
+
+  it('a null baseline from an unstattable watch never flags, whatever the event says', () => {
+    // The EditorComponent stash/replay path compares a pre-baseline
+    // event against this baseline via isExternallyModified — null must
+    // stay "unknown", not become a false external change.
+    const baseline = mtimeBaselineFromWatchResult({ success: true, mtimeMs: null });
+    expect(isExternallyModified(baseline, 1700000000001)).toBe(false);
   });
 });
