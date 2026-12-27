@@ -5,7 +5,7 @@ done, key decisions, and outcomes. Consult on demand when you need the why or
 the proof — do **not** read this at session start; read `HANDOFF.md` first.
 
 ---
-## 2026-12-27 — S02 config & shell options: #53/#56/#34/#57 (on branch, awaiting user acceptance)
+## 2026-12-27 — S02 config & shell options: #53/#56/#34/#57 (accepted and merged)
 
 Session S02 on branch `session/s02-config-shell-options` (cut from
 `main` `8ca8cc5`, which already has S01/#55 and #58 merged): `8c7839f`
@@ -15,11 +15,12 @@ opt-in scrollback history, `eae5d53` fix(#56) HST focus follow-up,
 `2454437` feat(#56) checkbox setting + context-menu toggle (rework
 after the first handover, on the user's #56 feedback), `edba851`
 feat(#56) context-menu action labels (second user-feedback rework),
-plus this docs commit. **Not merged — awaiting user acceptance.**
-Board: all four issues In review at handover (setup worker moved
-them from In progress; #56 back to In review after each rework).
-#53/#56 decisions recorded as exact comments on the issues,
-including the rework decisions on #56 (latest:
+plus docs commits. **Accepted by the user 2026-12-27 after tests were
+green and merged into `main` via `--no-ff` with `fixes #34 #53 #56 #57`;
+session branch deleted; issues closed; board Done.** The issues went
+In progress → In review at each handover (#56 back to In review after
+each rework). #53/#56 decisions recorded as exact comments on the
+issues, including the rework decisions on #56 (latest:
 https://github.com/chm-dev/FlexTerm/issues/56#issuecomment-8124142340).
 
 **#34 — disable shells.** New setting `disabledShells` (missing =
@@ -75,9 +76,8 @@ app was launched; live config untouched. No Windows runtime**
 **Residuals / open risks.** (1) #34: UI's conservative last-built-in
 guard vs backend's usable-custom allowance — UI will not let the user
 reach the state the backend would allow. (2) #56 history toggle/state
-machine is unit-tested only, not live-verified — user will test at
-acceptance, including the checkbox/context-menu wiring from the
-rework, which was not live-app tested. (3) A save already in flight
+machine was unit-tested only in the lead's verification; the user's
+acceptance confirmed the live tests are green. (3) A save already in flight
 when toggling OFF could theoretically land after the delete, though
 future flushes are gated OFF. HST focus behaviour fixed by
 `onMouseDown` prevention.
@@ -87,8 +87,9 @@ the user before it acted, in the earlier model-route mismatch (the
 worker ran on the fallback route while the user required glimmer);
 claimed task-1 but made no repo/board changes; lead released the
 task; grade **F** by the rubric (stopped — not a work-quality
-failure). `s02-w1-setup2` (task-1): set up branch, exact decision
-comments on #53/#56, moved all four issues to In progress;
+failure). `s02-w1-setup2` (tasks 1, 6, 13): set up branch, exact decision
+comments on #53/#56, moved all four issues to In progress; also
+handled the merge/close/push/branch delete (task-13); all
 claimed/completed, no rework; grade **A**. Lesson: an isolated
 setup task with verbatim comment text made branch/board state cheap
 to verify. `s02-w2-shell-build` (task-2): implemented #34 + #57;
@@ -101,9 +102,9 @@ cleanly), and the action-label rework (task-10, implemented
 cleanly); all claimed/completed; one lead-found HST mouse-click
 focus gap required a follow-up commit; grade **B** (for the earlier
 HST focus follow-up). Lesson: check focus side effects of new
-status-bar controls before handover. `s02-w4-docs` (tasks 5, 7, 9,
-11): handover docs, In-review accuracy fix, and the two rework
-handovers; all claimed/completed; grade **A**.
+status-bar controls before handover. `s02-w4-docs` (tasks 5, 7, 9, 11, 12): handover docs, In-review
+accuracy fix, the two rework handovers, and this acceptance
+documentation; all claimed/completed; grade **A**.
 
 ---
 ## 2026-12-27 — #58 PTY output flood: Channel fetch queue hang (fix on branch, handed over)
