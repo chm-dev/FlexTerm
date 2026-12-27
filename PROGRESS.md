@@ -5,6 +5,55 @@ done, key decisions, and outcomes. Consult on demand when you need the why or
 the proof — do **not** read this at session start; read `HANDOFF.md` first.
 
 ---
+## 2026-12-27 — #55 backend: push-based cwd + file-mtime tracking (Worker A, in progress)
+
+**Decision — backend watcher for all shells (option (a), not hooks/OSC 7
+injection).** A per-terminal watcher thread polls the *same* source as
+`Terminal::cwd` (`/proc/<pid>/cwd` on Unix; PEB/OSC 7 on Windows) at the
+old 500 ms cadence and emits only on change. Measured in `/tmp`
+(2026-12-27): `readlink("/proc/self/cwd")` ≈ 2.3 µs/op, `stat` ≈ 1.7 µs/op,
+so 8 terminals at 2/s cost ~37 µs/s of CPU — the cost is the thread
+sleeping, not the reads. Shell-hook injection on Unix was rejected:
+`PROMPT_COMMAND`/`precmd`/`fish_prompt` would change startup, lose to
+rc-file overwrites, miss custom shells, and gain nothing measurable over
+the poll that already covers every shell. Nested `su`/`ssh` report the
+spawned shell's cwd exactly as the old pull path did — semantics
+preserved, not regressed. No prompt hooks are injected on Unix (#27
+intact). `get_terminal_cwd`/`get_file_mtime` stay as one-shot initial
+reads. No OS file watcher (inotify): the 3 s poll already has the exact
+semantics; atomic-save/network-fs hazards make OS events riskier.
+
+**Contract for Worker B (renderer).** Event `terminal-cwd-changed`
+`{terminalId, cwd}` — `cwd` always a string (a failed read is unknown,
+never an event, so no null can clear a good path); first successful
+poll emits the initial value, then changes only, ≤1/tick/terminal,
+guarded by `closing` + `Manager::is_current(id, generation, pid)` so
+closed/recreated ids never emit; emitted from the watcher thread via
+`AppHandle`, never from the PTY reader/coalescer or under sinks/manager
+locks. Event `file-mtime-changed` `{path, mtimeMs}` — change-only at
+3 s, stat failure never emits, first successful stat only baselines.
+Commands: `watch_file_mtime(path)` → `{success, mtimeMs}` (number, or
+`null` if unstattable — use a non-null return as the initial baseline,
+no racing extra `get_file_mtime` needed); `unwatch_file_mtime(path)` →
+`{success:true}` (idempotent, refcounted per path). `write_text_file`
+now refreshes the watcher baseline on success, so the app's own Save
+never emits; the renderer should still re-baseline after Save.
+
+**Implementation.** `pty/session.rs`: `start_cwd_watcher` /
+`run_cwd_watcher` / `cwd_change_to_emit`, started by `create_terminal`
+only on a live install (reattach reuses the original watcher);
+`pty/manager.rs`: `is_current`; `commands/files.rs`: `FileMtimeWatcher`
+registry (refcount, `poll_once`, `note_written`, single lazy thread)
++ `watch/unwatch_file_mtime`; `state.rs`/`lib.rs` wiring. No renderer
+files touched.
+
+**Verification.** `cargo check --all-targets` clean; `cargo test`:
+**148 passed, 0 failed** (7 new: cwd decision/generation/close guards,
+mtime refcount/change-only/unknown/own-save). Live IPC-count proof
+(171→~0 req/min) is the lead's final verification with Worker B's
+renderer changes; not run here (no app launch).
+
+---
 ## 2026-12-26 (latest) — #23 Linux port + #43 acceptance tests accepted; merged to `main`; board Done
 
 **User accepted the Linux-port handover (#23) and the acceptance checklist
