@@ -29,3 +29,23 @@
 export function statusBarDirtyFor(component, isDirty) {
   return component === 'editor' ? Boolean(isDirty) : false;
 }
+
+/**
+ * Whether a FlexLayout model change is focus-only — the active tabset
+ * moved (alt+arrow cycle, or a mousedown inside a component), with no
+ * structural or serialisable change. `handleModelChange` must NOT save
+ * the layout or bump `layoutRevision` for these (the active tabset is
+ * not part of `Model.toJson()`), but the status bar still needs to
+ * refresh immediately: since #55 removed its poll, `layoutRevision`
+ * alone leaves kind/path/dirty-dot (and the cwd subscription's
+ * `activeRef` gate) stale until the next structural change. App.jsx
+ * therefore bumps a separate `focusRevision` for these actions and
+ * passes it to StatusBar.
+ *
+ * @param {*} action the FlexLayout action passed to `onModelChange`.
+ * @param {string} setActiveTabsetType `Actions.SET_ACTIVE_TABSET`.
+ * @returns {boolean} true only for the active-tabset change.
+ */
+export function isFocusOnlyModelChange(action, setActiveTabsetType) {
+  return action?.type === setActiveTabsetType;
+}

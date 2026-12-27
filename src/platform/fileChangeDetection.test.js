@@ -9,6 +9,7 @@ import {
   parseFileMtimeChangedPayload,
   isFileMtimeEventForPath,
   mtimeBaselineFromWatchResult,
+  replayPendingEvent,
 } from './fileChangeDetection';
 
 describe('isExternallyModified', () => {
@@ -145,5 +146,41 @@ describe('mtimeBaselineFromWatchResult', () => {
     // stay "unknown", not become a false external change.
     const baseline = mtimeBaselineFromWatchResult({ success: true, mtimeMs: null });
     expect(isExternallyModified(baseline, 1700000000001)).toBe(false);
+  });
+});
+
+describe('replayPendingEvent', () => {
+  it('returns null when nothing was stashed (caller falls back to no-pending behaviour)', () => {
+    expect(replayPendingEvent({ baselineMtimeMs: 1000, pendingMtimeMs: null })).toBeNull();
+    expect(replayPendingEvent({ baselineMtimeMs: 1000, pendingMtimeMs: undefined })).toBeNull();
+    expect(replayPendingEvent({})).toBeNull();
+    expect(replayPendingEvent()).toBeNull();
+  });
+
+  it('is false when the stashed mtime matches the baseline (own write / pre-baseline noise)', () => {
+    expect(replayPendingEvent({ baselineMtimeMs: 1000, pendingMtimeMs: 1000 })).toBe(false);
+  });
+
+  it('is true when the stashed mtime differs from the baseline (genuine change)', () => {
+    expect(replayPendingEvent({ baselineMtimeMs: 1000, pendingMtimeMs: 1001 })).toBe(true);
+    expect(replayPendingEvent({ baselineMtimeMs: 1000, pendingMtimeMs: 999 })).toBe(true);
+  });
+
+  it('never flags against an unknown baseline — the failed-save replay case', () => {
+    // A failed Save replays the stash against the unchanged baseline;
+    // when that baseline is unknown (null), the event must not flag,
+    // and the stash is consumed rather than left to false-flag later.
+    expect(replayPendingEvent({ baselineMtimeMs: null, pendingMtimeMs: 1001 })).toBe(false);
+    expect(replayPendingEvent({ baselineMtimeMs: undefined, pendingMtimeMs: 1001 })).toBe(false);
+    expect(replayPendingEvent({ baselineMtimeMs: NaN, pendingMtimeMs: 1001 })).toBe(false);
+  });
+
+  it('a stash consumed by a failed save is gone: replaying again reports "no pending"', () => {
+    // Documents the EditorComponent failure path: it nulls
+    // pendingMtimeMs after replaying, so a later successful Save sees
+    // null here and clears instead of re-evaluating the stale event.
+    const first = replayPendingEvent({ baselineMtimeMs: 1000, pendingMtimeMs: 1001 });
+    expect(first).toBe(true);
+    expect(replayPendingEvent({ baselineMtimeMs: 2000, pendingMtimeMs: null })).toBeNull();
   });
 });

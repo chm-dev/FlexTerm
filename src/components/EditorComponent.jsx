@@ -24,6 +24,7 @@ import {
   isExternallyModified,
   isFileMtimeEventForPath,
   mtimeBaselineFromWatchResult,
+  replayPendingEvent,
 } from '../platform/fileChangeDetection.js';
 // Dirty-buffer (unsaved-changes) tracking — pure buffer-vs-baseline comparison.
 import { isBufferDirty, initialDirtyBaseline } from '../platform/dirtyBuffer.js';
@@ -324,12 +325,13 @@ const EditorComponent = ({
   // baseline via `isExternallyModified`; stat failures never emit, so
   // "unknown" never flags. The app's own Save re-baselines (see
   // `saveFile`) so its write never reads as an external change.
-  // Cleanup (unmount / Save As rebind) unlistens and un-watches —
-  // `unwatch_file_mtime` is idempotent and refcounted, so several
-  // editors on one path stay safe. Re-runs only on `filePath` /
-  // `editorId` / callback identity — `onExternalChange` is a stable
-  // useCallback in App.jsx, so this does not restart on unrelated
-  // re-renders.
+  // Cleanup (unmount / Save As rebind) unlistens and un-watches only
+  // the subscription this binding actually established — see the
+  // `watchEstablished` note below; `unwatch_file_mtime` is idempotent
+  // and refcounted, so several editors on one path stay safe. Re-runs
+  // only on `filePath` / `editorId` / callback identity —
+  // `onExternalChange` is a stable useCallback in App.jsx, so this
+  // does not restart on unrelated re-renders.
   useEffect(() => {
     if (!filePath) return undefined;
     const epoch = ++watchRef.current.epoch;
@@ -340,6 +342,22 @@ const EditorComponent = ({
 
     let cancelled = false;
     let unlisten = null;
+    // Whether this binding's `watchFileMtime` has resolved successfully.
+    // Cleanup unwatches ONLY when true: unwatching unconditionally would
+    // (a) leak a backend ref when cleanup runs before the watch resolves
+    // and the late resolution then returns without releasing it, and
+    // (b) decrement another editor's ref for the same path when this
+    // binding never established one (watch still in flight or failed).
+    // Interleavings covered:
+    //   1. watch resolves before cleanup → watchEstablished, cleanup
+    //      unwatches exactly once.
+    //   2. cleanup runs first, then watch resolves successfully → the
+    //      async branch below sees `cancelled` and unwatches exactly
+    //      once, releasing the ref this watch added.
+    //   3. watch resolves as a failure → backend-side subscribe only
+    //      errors on an empty path, before any entry is created, so
+    //      there is no ref to release in either order.
+    let watchEstablished = false;
     const applyEvent = (payload) => {
       if (cancelled || watchRef.current.epoch !== epoch) return;
       if (!isFileMtimeEventForPath(payload, filePath)) return;
@@ -366,7 +384,14 @@ const EditorComponent = ({
 
     (async () => {
       const res = await window.electronAPI?.watchFileMtime(filePath);
-      if (cancelled || watchRef.current.epoch !== epoch) return;
+      if (cancelled || watchRef.current.epoch !== epoch) {
+        // Interleaving 2: this binding was cleaned up (unmount /
+        // Save As rebind) before the watch resolved. If it succeeded,
+        // release exactly the ref this watch added — cleanup could
+        // not, because it ran before `watchEstablished` was set.
+        if (res?.success) window.electronAPI?.unwatchFileMtime?.(filePath);
+        return;
+      }
       if (!res?.success) {
         // Watch failed (backend-side this is only an empty path):
         // the baseline stays unknown, so events never flag.
@@ -374,6 +399,7 @@ const EditorComponent = ({
         watchRef.current.pendingMtimeMs = null;
         return;
       }
+      watchEstablished = true;
       baselineMtimeRef.current = mtimeBaselineFromWatchResult(res);
       watchRef.current.baselineReady = true;
       const pending = watchRef.current.pendingMtimeMs;
@@ -385,18 +411,18 @@ const EditorComponent = ({
       // source of truth — clear any stale flag from the old binding.
       onExternalChange?.(
         editorId,
-        pending !== null
-          ? isExternallyModified(baselineMtimeRef.current, pending)
-          : false,
+        replayPendingEvent({ baselineMtimeMs: baselineMtimeRef.current, pendingMtimeMs: pending }) ?? false,
       );
     })();
 
     return () => {
       cancelled = true;
       unlisten?.();
-      // Idempotent + refcounted backend-side; fire-and-forget, like
-      // the other cleanup invokes.
-      window.electronAPI?.unwatchFileMtime?.(filePath);
+      // Only release a subscription this binding established (see the
+      // `watchEstablished` note above); a watch still in flight is
+      // released by its async branch when it resolves. Idempotent +
+      // refcounted backend-side; fire-and-forget.
+      if (watchEstablished) window.electronAPI?.unwatchFileMtime?.(filePath);
       // Invalidate this binding so a late watch resolve or an event
       // from the unlisten window cannot touch the next path's state.
       watchRef.current.epoch++;
@@ -416,7 +442,20 @@ const EditorComponent = ({
     const res = await window.electronAPI.writeTextFile(filePath, codeRef.current);
     if (!res?.success) {
       console.error('F9: cannot save', filePath, res?.error);
-      if (watchRef.current.epoch === epoch) watchRef.current.saving = false;
+      if (watchRef.current.epoch === epoch) {
+        watchRef.current.saving = false;
+        // The write never landed, so the baseline is unchanged: replay
+        // any event stashed during the attempt against it NOW instead
+        // of leaving a stale pending mtime behind. A later successful
+        // Save would otherwise replay that stale observation against
+        // its fresh baseline and falsely flag an external change for
+        // a change that predates the Save. No stash → leave the flag
+        // untouched (failed save changes no external-change state).
+        const pending = watchRef.current.pendingMtimeMs;
+        watchRef.current.pendingMtimeMs = null;
+        const flagged = replayPendingEvent({ baselineMtimeMs: baselineMtimeRef.current, pendingMtimeMs: pending });
+        if (flagged !== null) onExternalChange?.(editorId, flagged);
+      }
       return;
     }
     // Re-baseline after the app's own write so it does not read as an
@@ -436,13 +475,18 @@ const EditorComponent = ({
     watchRef.current.saving = false;
     const pending = watchRef.current.pendingMtimeMs;
     watchRef.current.pendingMtimeMs = null;
-    if (rebased && pending !== null) {
+    if (rebased) {
       // A stashed event that differs from the post-write baseline is a
       // genuine change after our write; one that matches is our own
-      // write's observation.
-      onExternalChange?.(editorId, isExternallyModified(baselineMtimeRef.current, pending));
+      // write's observation. No stash → the buffer and the file are
+      // identical again — clear the star.
+      onExternalChange?.(
+        editorId,
+        replayPendingEvent({ baselineMtimeMs: baselineMtimeRef.current, pendingMtimeMs: pending }) ?? false,
+      );
     } else {
-      // The buffer and the file are identical again — clear the star.
+      // Re-baseline failed: buffer and file are still identical after
+      // the successful write — clear the star, drop any stash.
       onExternalChange?.(editorId, false);
     }
     // Dirty: the buffer was just written to the file, so it is the new

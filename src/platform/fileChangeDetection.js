@@ -99,3 +99,27 @@ export function mtimeBaselineFromWatchResult(res) {
   }
   return null;
 }
+
+/**
+ * Decide the external-change flag for a stashed (pending) event mtime
+ * being replayed against a baseline. Events that arrive while no
+ * baseline exists yet, or while an own Save is re-baselining, are
+ * stashed (latest wins) instead of being applied immediately; once a
+ * baseline lands — initial watch, post-Save re-baseline, or a failed
+ * Save against the *unchanged* baseline — the stash is replayed here.
+ * Replaying against the unchanged baseline on a failed Save matters:
+ * leaving the stash in place would let a later successful Save replay
+ * it against its fresh baseline and falsely flag an external change
+ * for a change that predates that Save.
+ *
+ * @param {{baselineMtimeMs: *, pendingMtimeMs: *}} input the baseline
+ *   to compare against and the stashed event mtime (null/undefined
+ *   when nothing was stashed).
+ * @returns {boolean|null} null when there is no pending observation
+ *   (the caller falls back to its no-pending behaviour); otherwise the
+ *   `isExternallyModified` verdict — an unknown baseline never flags.
+ */
+export function replayPendingEvent({ baselineMtimeMs, pendingMtimeMs } = {}) {
+  if (pendingMtimeMs === null || pendingMtimeMs === undefined) return null;
+  return isExternallyModified(baselineMtimeMs, pendingMtimeMs);
+}

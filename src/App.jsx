@@ -13,6 +13,9 @@ import {
 } from './platform/tabNaming';
 // Bug A: active-tabset sync decision (pure, unit-tested) — see the module note.
 import { resolveFocusTabsetSync } from './platform/focusTabset';
+// #55 follow-up: SET_ACTIVE_TABSET is focus-only (no save / no
+// layoutRevision) — StatusBar still needs a refresh signal for it.
+import { isFocusOnlyModelChange } from './platform/statusBar';
 // Close-focus fix: pre-delete capture + post-delete reveal decision (pure,
 // unit-tested) — see the module note.
 import { captureCloseFocusContext, resolveCloseFocusTarget } from './platform/closeFocus';
@@ -263,6 +266,15 @@ const App = () => {
     modelRef.current = model;
   }, [model]);
   const [layoutRevision, setLayoutRevision] = useState(0);
+  // #55 follow-up: focus-only revision — bumped by `handleModelChange`
+  // on SET_ACTIVE_TABSET (alt+arrow cycle, click into a component)
+  // WITHOUT saving the layout or bumping `layoutRevision`. StatusBar
+  // consumes it to refresh kind/path/dirty-dot immediately; since #55
+  // removed its poll, `layoutRevision` alone left those stale (and the
+  // cwd subscription gate read a stale `activeRef`) until the next
+  // structural change. `useFocusManager` deliberately does NOT consume
+  // this — it re-traverses on `layoutRevision` only.
+  const [focusRevision, setFocusRevision] = useState(0);
   const [editorStates, setEditorStates] = useState({}); // To store { editorId: { content: '', language: '' } }
   const [spreadsheetStates, setSpreadsheetStates] = useState({}); // To store { spreadsheetId: { data: [] } }
   const [isTopBarVisible, setIsTopBarVisible] = useState(false); // Top bar hidden by default
@@ -1762,9 +1774,15 @@ const App = () => {
     // not part of the serialised layout (Model.toJson emits global/borders/
     // layout only), so there is nothing to persist and no structural change to
     // re-traverse. The focus-cycle sync dispatches this on every alt+arrow, so
-    // skip the save + revision bump to avoid a wasteful layout write per focus
-    // change. Real structural changes (add/close/move/…) still save.
-    if (action?.type === Actions.SET_ACTIVE_TABSET) return;
+    // skip the save + `layoutRevision` bump to avoid a wasteful layout write
+    // per focus change — but DO bump the lightweight `focusRevision` so the
+    // status bar refreshes immediately (#55 follow-up; before the poll
+    // removal the 500 ms interval masked this). Real structural changes
+    // (add/close/move/…) still save.
+    if (isFocusOnlyModelChange(action, Actions.SET_ACTIVE_TABSET)) {
+      setFocusRevision((prev) => prev + 1);
+      return;
+    }
     // Close-focus fix: a tab was deleted — move focus to the tab flexlayout
     // revealed in its place. Both close paths funnel through here (Ctrl+W via
     // direct `model.doAction`, X button via flexlayout's `layout.doAction`), so
@@ -1958,13 +1976,16 @@ const App = () => {
           lean; renders the same empty bar while unloaded. `layoutRevision`
           (bug 12) re-runs its refresh on structural model changes — tab
           click/select, tab close, move, maximize — so the dirty dot clears
-          immediately when focus leaves a dirty editor, not up to 500 ms late. */}
+          immediately when focus leaves a dirty editor. `focusRevision`
+          (#55 follow-up) re-runs it on SET_ACTIVE_TABSET focus moves
+          (alt+arrow, click into a component) without a layout save. */}
       <Suspense fallback={<footer className="status-bar" aria-label="Status bar" />}>
         <StatusBar
           model={model}
           dirtyTick={dirtyTick}
           isEditorDirty={isEditorDirty}
           layoutRevision={layoutRevision}
+          focusRevision={focusRevision}
         />
       </Suspense>
       {settingsOpen && (

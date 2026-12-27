@@ -46,7 +46,7 @@ import { cwdFromOneShot, isCwdEventForActiveTerminal } from '../platform/cwdTrac
 // time (a `cd` / Save As that just landed opens the new location, not the
 // last pushed one) and opens it in the file manager (Explorer on Windows).
 
-const StatusBar = ({ model, dirtyTick, isEditorDirty, layoutRevision }) => {
+const StatusBar = ({ model, dirtyTick, isEditorDirty, layoutRevision, focusRevision = 0 }) => {
   // Raw path (cwd or filePath) — the display form is derived at render
   // time (platform/displayPath.js), and the raw form is what the
   // file-manager gate / click handler consume.
@@ -139,14 +139,14 @@ const StatusBar = ({ model, dirtyTick, isEditorDirty, layoutRevision }) => {
     // `dirtyTick` re-runs the refresh immediately on a dirty transition so
     // the ● appears/disappears with the tab; `layoutRevision` (App.jsx bumps
     // it on every structural model change — tab click/select, tab close,
-    // move, maximize) re-runs it immediately on focus changes too, so
-    // editor→terminal clears the dot without waiting for the next push.
-    // (The alt+arrow cycle dispatches only SET_ACTIVE_TABSET, which App.jsx
-    // deliberately does not bump — that path still refreshes on the next
-    // dirty/layout change; pushed cwd events keep the terminal path
-    // current in the meantime.)
+    // move, maximize) re-runs it immediately on those focus changes too.
+    // `focusRevision` covers the remaining focus moves — the alt+arrow
+    // cycle and clicking into a component dispatch only SET_ACTIVE_TABSET,
+    // which App.jsx deliberately keeps out of `layoutRevision`/the layout
+    // save but bumps here (#55 follow-up) — so kind/path/dirty-dot and
+    // the cwd subscription's `activeRef` gate track focus without a poll.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [model, dirtyTick, layoutRevision]);
+  }, [model, dirtyTick, layoutRevision, focusRevision]);
 
   const openInExplorer = async (target) => {
     try {
