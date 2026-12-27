@@ -41,4 +41,9 @@ pub struct AppState {
     /// once — the later ones would otherwise see the already-closed PTYs and
     /// overwrite the map with an empty one.
     pub cwds_captured: AtomicBool,
+    /// Issue #55: registry of file-backed editor paths watched for
+    /// mtime changes (push `file-mtime-changed` instead of renderer
+    /// polling). Lazily starts its single watcher thread on the first
+    /// `watch_file_mtime` subscribe.
+    pub file_mtimes: crate::commands::files::FileMtimeWatcher,
 }

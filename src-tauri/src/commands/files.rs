@@ -23,10 +23,15 @@
 
 use serde_json::Value;
 use std::path::Path;
-#[cfg(target_os = "linux")]
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, State};
+
 use super::{err, ok};
+use crate::state::AppState;
 
 /// Read-side guard: refuse files larger than this (bytes).
 const MAX_FILE_SIZE: u64 = 20 * 1024 * 1024;
@@ -52,8 +57,10 @@ pub fn read_text_file(path: String) -> Value {
     }
 }
 
-#[tauri::command]
-pub fn write_text_file(path: String, content: String) -> Value {
+/// Pure write (no AppState): extracted from the command so unit tests can
+/// exercise it without a Tauri runtime and so the command can refresh the
+/// mtime-watcher's baseline after a successful write (issue #55).
+fn write_text_file_impl(path: String, content: String) -> Value {
     let path = path.trim();
     if path.is_empty() {
         return err("empty path");
@@ -70,6 +77,19 @@ pub fn write_text_file(path: String, content: String) -> Value {
         Ok(()) => ok(&[]),
         Err(e) => err(format!("cannot write {path}: {e}")),
     }
+}
+
+#[tauri::command]
+pub fn write_text_file(state: State<'_, AppState>, path: String, content: String) -> Value {
+    let result = write_text_file_impl(path.clone(), content);
+    if result["success"] == Value::Bool(true) {
+        // Issue #55: the app's own Save must not read as an external change.
+        // Refresh the watcher's baseline to the just-written mtime so the
+        // next poll tick emits nothing for this write; the renderer still
+        // re-records its own baseline after Save (defence in depth).
+        state.file_mtimes.note_written(&path);
+    }
+    result
 }
 
 /// F14: last-modified time of a file as milliseconds since the Unix epoch.
@@ -109,6 +129,206 @@ pub fn get_file_mtime(path: String) -> Value {
         Ok(ms) => ok(&[("mtimeMs", Value::Number(serde_json::Number::from(ms)))]),
         Err(e) => err(e),
     }
+}
+
+/// Issue #55: push-based file-mtime tracking. The renderer used to poll
+/// `get_file_mtime` every 3 s per mounted file-backed editor (54–63
+/// req/min); mounted editors now subscribe via `watch_file_mtime` /
+/// `unwatch_file_mtime` and a single watcher thread stats every watched
+/// path at the same 3 s cadence, emitting `file-mtime-changed` only when
+/// the mtime actually changes. Semantics are preserved: a stat failure
+/// is "unknown" (never a change), the path key is the trimmed string
+/// exactly as subscribed (no canonicalisation, so event paths match the
+/// renderer's), and the renderer still compares against its own
+/// baseline — the backend only reports facts. Reference counting lets
+/// several mounted editors watch one path; the entry is dropped when
+/// the last unsubscribes. `write_text_file` refreshes the baseline so
+/// the app's own Save never emits. No OS watcher (inotify etc.): the
+/// existing poll already has the exact semantics, and atomic-save /
+/// network-fs hazards make OS events riskier (47-ipc.md).
+pub const FILE_MTIME_CHANGED_EVENT: &str = "file-mtime-changed";
+
+/// Same cadence as the renderer's old `MTIME_POLL_INTERVAL_MS` (3 s).
+const FILE_MTIME_WATCH_INTERVAL: Duration = Duration::from_secs(3);
+
+/// Payload of the `file-mtime-changed` event. Emitted at most once per
+/// watcher tick per path, only when the stat succeeds and differs from
+/// the last known value.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileMtimeChanged {
+    pub path: String,
+    pub mtime_ms: u64,
+}
+
+#[derive(Debug)]
+struct FileMtimeEntry {
+    /// How many mounted editors watch this path.
+    refs: u32,
+    /// Last mtime observed (subscribe, a poll tick, or an own-save).
+    /// `None` = never successfully statted yet; the first successful
+    /// stat only records the baseline, it does not emit.
+    last_known: Option<u64>,
+}
+
+/// Registry of watched file paths, shared by the subscribe commands and
+/// the single watcher thread (started lazily on the first subscribe).
+#[derive(Clone, Debug, Default)]
+pub struct FileMtimeWatcher {
+    entries: Arc<Mutex<std::collections::HashMap<String, FileMtimeEntry>>>,
+    started: Arc<AtomicBool>,
+}
+
+impl FileMtimeWatcher {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Subscribe to `path` (trimmed, verbatim key). Returns the current
+    /// mtime when it can be statted, `None` when unknown — the renderer
+    /// uses a non-null return as its initial baseline without a racing
+    /// extra `get_file_mtime` call. Only an empty path errors. A repeat
+    /// subscribe for an already-watched path only bumps the refcount; it
+    /// does not reset `last_known` (a change since the first subscribe
+    /// must still emit once for every subscriber).
+    pub fn subscribe(&self, path: &str) -> Result<Option<u64>, String> {
+        let trimmed = path.trim();
+        if trimmed.is_empty() {
+            return Err("empty path".to_owned());
+        }
+        let current = file_mtime_ms(trimmed).ok();
+        let mut entries = self.entries.lock().unwrap();
+        match entries.get_mut(trimmed) {
+            Some(entry) => entry.refs = entry.refs.saturating_add(1),
+            None => {
+                entries.insert(
+                    trimmed.to_owned(),
+                    FileMtimeEntry {
+                        refs: 1,
+                        last_known: current,
+                    },
+                );
+            }
+        }
+        Ok(current)
+    }
+
+    /// Drop one subscription; the entry is removed when the last
+    /// subscriber leaves. Idempotent: unknown/empty paths are a no-op,
+    /// so a double unmount cleanup cannot error.
+    pub fn unsubscribe(&self, path: &str) {
+        let trimmed = path.trim();
+        let mut entries = self.entries.lock().unwrap();
+        let drop_entry = match entries.get_mut(trimmed) {
+            Some(entry) if entry.refs > 1 => {
+                entry.refs -= 1;
+                false
+            }
+            Some(_) => true,
+            None => return,
+        };
+        if drop_entry {
+            entries.remove(trimmed);
+        }
+    }
+
+    /// One poll pass over all watched paths: stat each (outside the
+    /// lock), then record changes under the lock. A successful stat
+    /// differing from a *known* previous value emits exactly one
+    /// change; the first successful stat only establishes the baseline;
+    /// a failed stat leaves `last_known` untouched (unknown ≠ change).
+    /// Entries removed mid-pass are skipped, never resurrected.
+    pub fn poll_once(&self, stat: &dyn Fn(&str) -> Result<u64, String>) -> Vec<FileMtimeChanged> {
+        let paths: Vec<String> = self.entries.lock().unwrap().keys().cloned().collect();
+        let observed: Vec<(String, Option<u64>)> =
+            paths.iter().map(|p| (p.clone(), stat(p).ok())).collect();
+        let mut entries = self.entries.lock().unwrap();
+        let mut changes = Vec::new();
+        for (path, current) in observed {
+            let Some(entry) = entries.get_mut(&path) else {
+                continue;
+            };
+            let Some(ms) = current else {
+                continue; // stat failure: unknown, never a change
+            };
+            if entry.last_known.is_some() && entry.last_known != Some(ms) {
+                changes.push(FileMtimeChanged {
+                    path: path.clone(),
+                    mtime_ms: ms,
+                });
+            }
+            entry.last_known = Some(ms);
+        }
+        changes
+    }
+
+    /// Record the just-written mtime as the baseline after the app's
+    /// own `write_text_file`, so that write never emits. No-op for
+    /// unwatched paths or a failed stat.
+    pub fn note_written(&self, path: &str) {
+        let Ok(ms) = file_mtime_ms(path.trim()) else {
+            return;
+        };
+        if let Some(entry) = self.entries.lock().unwrap().get_mut(path.trim()) {
+            entry.last_known = Some(ms);
+        }
+    }
+
+    /// Start the single watcher thread (idempotent; stays running for
+    /// the app's life — one sleeping thread costs nothing, and exiting
+    /// on empty would race a concurrent subscribe). Polls at
+    /// [`FILE_MTIME_WATCH_INTERVAL`] and emits change-only events via
+    /// `AppHandle` from this thread.
+    pub fn ensure_started(&self, app: &AppHandle) {
+        if self.started.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let watcher = self.clone();
+        let app = app.clone();
+        let _ = std::thread::Builder::new()
+            .name("file-mtime-watcher".to_owned())
+            .spawn(move || loop {
+                for change in watcher.poll_once(&|p| file_mtime_ms(p)) {
+                    let _ = app.emit(FILE_MTIME_CHANGED_EVENT, change);
+                }
+                std::thread::sleep(FILE_MTIME_WATCH_INTERVAL);
+            });
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.entries.lock().unwrap().len()
+    }
+}
+
+/// Subscribe a mounted file-backed editor to push mtime changes.
+/// Returns `{success:true, mtimeMs}` with the current mtime (or
+/// `mtimeMs:null` when it cannot be statted yet) so the renderer can
+/// baseline immediately; afterwards `file-mtime-changed` events carry
+/// `{path, mtimeMs}` on change only.
+#[tauri::command]
+pub fn watch_file_mtime(app: AppHandle, state: State<'_, AppState>, path: String) -> Value {
+    match state.file_mtimes.subscribe(&path) {
+        Ok(mtime) => {
+            state.file_mtimes.ensure_started(&app);
+            ok(&[(
+                "mtimeMs",
+                match mtime {
+                    Some(ms) => Value::Number(serde_json::Number::from(ms)),
+                    None => Value::Null,
+                },
+            )])
+        }
+        Err(e) => err(e),
+    }
+}
+
+/// Drop one `watch_file_mtime` subscription (editor unmount / Save As
+/// rebind). Idempotent; `{success:true}` even for unknown paths.
+#[tauri::command]
+pub fn unwatch_file_mtime(state: State<'_, AppState>, path: String) -> Value {
+    state.file_mtimes.unsubscribe(&path);
+    ok(&[])
 }
 
 /// F15 guard: non-empty path that stats as an existing regular file.
@@ -600,7 +820,7 @@ mod tests {
 
         // Write into a not-yet-existing subdirectory (parent creation guard).
         let nested = dir.join("sub").join("deep").join("sample.txt");
-        let res = write_text_file(nested.to_string_lossy().into_owned(), "hello".into());
+        let res = write_text_file_impl(nested.to_string_lossy().into_owned(), "hello".into());
         assert_eq!(res["success"], true, "{res}");
 
         let res = read_text_file(nested.to_string_lossy().into_owned());
@@ -608,14 +828,14 @@ mod tests {
         assert_eq!(res["content"], "hello");
 
         // Overwrite truncates.
-        write_text_file(path.to_string_lossy().into_owned(), "old content".into());
-        write_text_file(path.to_string_lossy().into_owned(), "new".into());
+        write_text_file_impl(path.to_string_lossy().into_owned(), "old content".into());
+        write_text_file_impl(path.to_string_lossy().into_owned(), "new".into());
         let res = read_text_file(path.to_string_lossy().into_owned());
         assert_eq!(res["content"], "new");
 
         // Guards: empty path, missing file, directory.
         assert_eq!(read_text_file("  ".to_string())["success"], false);
-        assert_eq!(write_text_file(String::new(), "x".into())["success"], false);
+        assert_eq!(write_text_file_impl(String::new(), "x".into())["success"], false);
         let missing = dir.join("nope.txt");
         assert_eq!(read_text_file(missing.to_string_lossy().into_owned())["success"], false);
         assert_eq!(read_text_file(dir.to_string_lossy().into_owned())["success"], false);
@@ -732,6 +952,167 @@ mod tests {
         assert_eq!(get_file_mtime(missing.to_string_lossy().into_owned())["success"], false);
         assert_eq!(get_file_mtime(dir.to_string_lossy().into_owned())["success"], false);
 
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    // ── Issue #55: FileMtimeWatcher ─────────────────────────────────────────
+
+    fn mtime_test_dir(tag: &str) -> std::path::PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir =
+            std::env::temp_dir().join(format!("f55-mtime-{tag}-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn set_file_mtime(path: &std::path::Path, secs: u64) {
+        let f = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+        f.set_modified(std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(secs))
+            .unwrap();
+    }
+
+    /// Refcounting (two editors, one path), change-only emission, and
+    /// cleanup when the last subscriber leaves.
+    #[test]
+    fn file_mtime_watcher_refcounts_and_emits_only_changes() {
+        let dir = mtime_test_dir("refs");
+        let file = dir.join("sample.txt");
+        std::fs::write(&file, "x").unwrap();
+        set_file_mtime(&file, 1_000);
+        let path = file.to_string_lossy().into_owned();
+        let watcher = FileMtimeWatcher::new();
+
+        assert_eq!(watcher.subscribe(&path), Ok(Some(1_000_000)));
+        // Second subscriber: refcount only; baseline is not reset.
+        assert_eq!(watcher.subscribe(&path), Ok(Some(1_000_000)));
+        assert_eq!(watcher.len(), 1);
+        assert!(watcher.poll_once(&|p| file_mtime_ms(p)).is_empty());
+
+        set_file_mtime(&file, 2_000);
+        assert_eq!(
+            watcher.poll_once(&|p| file_mtime_ms(p)),
+            vec![FileMtimeChanged {
+                path: path.clone(),
+                mtime_ms: 2_000_000
+            }]
+        );
+        assert!(
+            watcher.poll_once(&|p| file_mtime_ms(p)).is_empty(),
+            "no repeat emit"
+        );
+
+        watcher.unsubscribe(&path);
+        assert_eq!(watcher.len(), 1, "one subscriber still watching");
+        set_file_mtime(&file, 3_000);
+        assert_eq!(
+            watcher.poll_once(&|p| file_mtime_ms(p)),
+            vec![FileMtimeChanged {
+                path: path.clone(),
+                mtime_ms: 3_000_000
+            }]
+        );
+
+        watcher.unsubscribe(&path);
+        assert_eq!(watcher.len(), 0, "last unsubscribe removes the entry");
+        set_file_mtime(&file, 4_000);
+        assert!(watcher.poll_once(&|p| file_mtime_ms(p)).is_empty());
+        // Idempotent: unknown/empty unsubscribes are no-ops.
+        watcher.unsubscribe(&path);
+        watcher.unsubscribe("");
+        assert!(watcher.subscribe("").is_err());
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Stat failure is unknown, never a change: a fake stat returning
+    /// `Err` leaves the baseline untouched, and a later successful stat
+    /// with the same value still emits nothing.
+    #[test]
+    fn file_mtime_watcher_stat_failure_is_unknown_never_a_change() {
+        let dir = mtime_test_dir("unknown");
+        let file = dir.join("sample.txt");
+        std::fs::write(&file, "x").unwrap();
+        let path = file.to_string_lossy().into_owned();
+        let watcher = FileMtimeWatcher::new();
+        assert!(watcher.subscribe(&path).is_ok());
+
+        assert_eq!(
+            watcher.poll_once(&|_| Ok(42)),
+            vec![FileMtimeChanged {
+                path: path.clone(),
+                mtime_ms: 42
+            }]
+        );
+        assert!(
+            watcher.poll_once(&|_| Ok(42)).is_empty(),
+            "same value: no emit"
+        );
+        assert!(
+            watcher.poll_once(&|_| Err("boom".to_owned())).is_empty(),
+            "stat failure: no emit"
+        );
+        assert_eq!(
+            watcher.poll_once(&|_| Ok(43)),
+            vec![FileMtimeChanged { path, mtime_ms: 43 }],
+            "baseline survived the failed stat"
+        );
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Subscribing before the file exists yields `None` (unknown), and
+    /// the first successful stat only baselines — it does not emit.
+    #[test]
+    fn file_mtime_watcher_first_successful_stat_only_baselines() {
+        let dir = mtime_test_dir("late");
+        let file = dir.join("appears.txt");
+        let path = file.to_string_lossy().into_owned();
+        let watcher = FileMtimeWatcher::new();
+        assert_eq!(watcher.subscribe(&path), Ok(None));
+        std::fs::write(&file, "x").unwrap();
+        assert!(watcher.poll_once(&|p| file_mtime_ms(p)).is_empty());
+        set_file_mtime(&file, 5_000);
+        assert_eq!(
+            watcher.poll_once(&|p| file_mtime_ms(p)),
+            vec![FileMtimeChanged {
+                path,
+                mtime_ms: 5_000_000
+            }]
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The app's own Save (write + `note_written`) never emits; a
+    /// subsequent external change still does.
+    #[test]
+    fn file_mtime_watcher_note_written_suppresses_own_save() {
+        let dir = mtime_test_dir("ownsave");
+        let file = dir.join("sample.txt");
+        std::fs::write(&file, "old").unwrap();
+        set_file_mtime(&file, 1_000);
+        let path = file.to_string_lossy().into_owned();
+        let watcher = FileMtimeWatcher::new();
+        assert_eq!(watcher.subscribe(&path), Ok(Some(1_000_000)));
+
+        let res = write_text_file_impl(path.clone(), "new".to_owned());
+        assert_eq!(res["success"], true, "{res}");
+        watcher.note_written(&path);
+        assert!(
+            watcher.poll_once(&|p| file_mtime_ms(p)).is_empty(),
+            "own save must not emit"
+        );
+
+        set_file_mtime(&file, 9_000);
+        assert_eq!(
+            watcher.poll_once(&|p| file_mtime_ms(p)),
+            vec![FileMtimeChanged {
+                path,
+                mtime_ms: 9_000_000
+            }]
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 }
