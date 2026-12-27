@@ -163,6 +163,12 @@ pub struct FileMtimeChanged {
 
 #[derive(Debug)]
 struct FileMtimeEntry {
+    /// Identity of this entry instance: assigned on creation, preserved
+    /// across refcount bumps, discarded on removal. A poll pass
+    /// snapshots it and applies its observations only to the *same*
+    /// instance, so an unsubscribe + resubscribe mid-pass can never
+    /// receive a stale observation meant for the previous instance.
+    generation: u64,
     /// How many mounted editors watch this path.
     refs: u32,
     /// Last mtime observed (subscribe, a poll tick, or an own-save).
@@ -177,6 +183,8 @@ struct FileMtimeEntry {
 pub struct FileMtimeWatcher {
     entries: Arc<Mutex<std::collections::HashMap<String, FileMtimeEntry>>>,
     started: Arc<AtomicBool>,
+    /// Monotonic source of entry generations (see `FileMtimeEntry`).
+    next_generation: Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl FileMtimeWatcher {
@@ -201,9 +209,14 @@ impl FileMtimeWatcher {
         match entries.get_mut(trimmed) {
             Some(entry) => entry.refs = entry.refs.saturating_add(1),
             None => {
+                let generation = self
+                    .next_generation
+                    .fetch_add(1, Ordering::SeqCst)
+                    + 1;
                 entries.insert(
                     trimmed.to_owned(),
                     FileMtimeEntry {
+                        generation,
                         refs: 1,
                         last_known: current,
                     },
@@ -232,22 +245,42 @@ impl FileMtimeWatcher {
         }
     }
 
-    /// One poll pass over all watched paths: stat each (outside the
-    /// lock), then record changes under the lock. A successful stat
-    /// differing from a *known* previous value emits exactly one
-    /// change; the first successful stat only establishes the baseline;
-    /// a failed stat leaves `last_known` untouched (unknown ≠ change).
-    /// Entries removed mid-pass are skipped, never resurrected.
+    /// One poll pass over all watched paths: snapshot each entry's
+    /// `(generation, last_known)`, stat each (outside the lock), then
+    /// record changes under the lock — but only for an entry whose
+    /// generation *and* `last_known` are unchanged since the snapshot.
+    /// That drops stale observations when a path was unsubscribed and
+    /// re-subscribed mid-pass (the new entry baselined on the current
+    /// mtime must not receive the old pass's pre-change value and emit
+    /// it as a false external change), and when an own-save refreshed
+    /// the baseline mid-pass. A skipped observation is not lost: the
+    /// next tick sees the current value. A successful stat differing
+    /// from a *known* previous value emits exactly one change; the
+    /// first successful stat only establishes the baseline; a failed
+    /// stat leaves `last_known` untouched (unknown ≠ change).
     pub fn poll_once(&self, stat: &dyn Fn(&str) -> Result<u64, String>) -> Vec<FileMtimeChanged> {
-        let paths: Vec<String> = self.entries.lock().unwrap().keys().cloned().collect();
-        let observed: Vec<(String, Option<u64>)> =
-            paths.iter().map(|p| (p.clone(), stat(p).ok())).collect();
+        let snapshot: Vec<(String, u64, Option<u64>)> = self
+            .entries
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(path, entry)| (path.clone(), entry.generation, entry.last_known))
+            .collect();
+        let observed: Vec<(String, u64, Option<u64>, Option<u64>)> = snapshot
+            .iter()
+            .map(|(path, generation, last_known)| {
+                (path.clone(), *generation, *last_known, stat(path).ok())
+            })
+            .collect();
         let mut entries = self.entries.lock().unwrap();
         let mut changes = Vec::new();
-        for (path, current) in observed {
+        for (path, generation, snap_last_known, current) in observed {
             let Some(entry) = entries.get_mut(&path) else {
-                continue;
+                continue; // removed mid-pass: skip, never resurrect
             };
+            if entry.generation != generation || entry.last_known != snap_last_known {
+                continue; // entry instance or baseline changed mid-pass: stale
+            }
             let Some(ms) = current else {
                 continue; // stat failure: unknown, never a change
             };
@@ -264,13 +297,27 @@ impl FileMtimeWatcher {
 
     /// Record the just-written mtime as the baseline after the app's
     /// own `write_text_file`, so that write never emits. No-op for
-    /// unwatched paths or a failed stat.
+    /// unwatched paths or a failed stat. Generation-guarded like
+    /// [`Self::poll_once`]: a resubscribe between the stat and the
+    /// apply must not inherit this write's baseline.
     pub fn note_written(&self, path: &str) {
-        let Ok(ms) = file_mtime_ms(path.trim()) else {
+        let trimmed = path.trim();
+        let Some(generation) = self
+            .entries
+            .lock()
+            .unwrap()
+            .get(trimmed)
+            .map(|entry| entry.generation)
+        else {
             return;
         };
-        if let Some(entry) = self.entries.lock().unwrap().get_mut(path.trim()) {
-            entry.last_known = Some(ms);
+        let Ok(ms) = file_mtime_ms(trimmed) else {
+            return;
+        };
+        if let Some(entry) = self.entries.lock().unwrap().get_mut(trimmed) {
+            if entry.generation == generation {
+                entry.last_known = Some(ms);
+            }
         }
     }
 
@@ -1113,6 +1160,63 @@ mod tests {
                 mtime_ms: 9_000_000
             }]
         );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Regression (re-verification of #55): a poll pass snapshots
+    /// entries, then stats outside the lock. If the path is
+    /// unsubscribed (last ref) and re-subscribed mid-pass, the new
+    /// entry baselines on the *current* mtime; the old pass's stale
+    /// observation must be dropped, not emitted as a false external
+    /// change. The stat closure runs between snapshot and apply, so
+    /// the interleaving is deterministic, not a timing bet.
+    #[test]
+    fn file_mtime_watcher_drops_stale_observation_after_resubscribe_mid_poll() {
+        let dir = mtime_test_dir("resubscribe");
+        let file = dir.join("sample.txt");
+        std::fs::write(&file, "x").unwrap();
+        set_file_mtime(&file, 1_000);
+        let path = file.to_string_lossy().into_owned();
+        let watcher = FileMtimeWatcher::new();
+        assert_eq!(watcher.subscribe(&path), Ok(Some(1_000_000)));
+
+        // External change on disk, not yet seen by any poll.
+        set_file_mtime(&file, 2_000);
+
+        let path_for_stat = path.clone();
+        let mutated = std::cell::Cell::new(false);
+        let changes = watcher.poll_once(&|_| {
+            if !mutated.replace(true) {
+                // Mid-pass: last ref leaves, then a fresh subscription
+                // baselines on the current file (2_000_000).
+                watcher.unsubscribe(&path_for_stat);
+                assert_eq!(
+                    watcher.subscribe(&path_for_stat),
+                    Ok(Some(2_000_000)),
+                    "resubscribe must baseline on the current mtime"
+                );
+            }
+            // The stale observation this pass was built from.
+            Ok(1_000_000)
+        });
+        assert!(
+            changes.is_empty(),
+            "stale observation must not emit: {changes:?}"
+        );
+
+        // The new entry's baseline is current, so a real-stat pass is
+        // also quiet; a later real change still emits exactly once.
+        assert!(watcher.poll_once(&|p| file_mtime_ms(p)).is_empty());
+        set_file_mtime(&file, 3_000);
+        assert_eq!(
+            watcher.poll_once(&|p| file_mtime_ms(p)),
+            vec![FileMtimeChanged {
+                path: path.clone(),
+                mtime_ms: 3_000_000
+            }]
+        );
+        assert!(watcher.poll_once(&|p| file_mtime_ms(p)).is_empty());
+
         std::fs::remove_dir_all(&dir).ok();
     }
 }

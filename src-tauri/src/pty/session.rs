@@ -489,8 +489,10 @@ fn cwd_change_to_emit(last: &mut Option<String>, current: Option<String>) -> Opt
 /// The watcher loop, factored over the poll and emit closures so the
 /// change-only and generation-guard behaviour is unit-testable without a
 /// live shell or `AppHandle`. Checks `closing` and
-/// [`Manager::is_current`] before every poll, so a closed terminal stops
-/// at once and a recreated id (new generation/pid) is never emitted for.
+/// [`Manager::is_current`] before every poll and again before every
+/// emit, so a closed terminal stops at once and a recreated id (new
+/// generation/pid) is never emitted for — including a close that lands
+/// while the poll itself is running.
 fn run_cwd_watcher<F, E>(
     terminal: Arc<Terminal>,
     manager: Manager,
@@ -509,9 +511,20 @@ fn run_cwd_watcher<F, E>(
         if !manager.is_current(&terminal.id, terminal.generation, terminal.pid) {
             break;
         }
-        if let Some(cwd) = cwd_change_to_emit(&mut last_emitted, poll()) {
-            emit(cwd);
+        let Some(cwd) = cwd_change_to_emit(&mut last_emitted, poll()) else {
+            std::thread::sleep(interval);
+            continue;
+        };
+        // Re-check before emitting: a close (or a recreate of the id)
+        // that landed while `poll()` was running must not still emit
+        // for the old generation — the pre-poll check alone leaves
+        // exactly that window.
+        if terminal.closing.load(Ordering::SeqCst)
+            || !manager.is_current(&terminal.id, terminal.generation, terminal.pid)
+        {
+            break;
         }
+        emit(cwd);
         std::thread::sleep(interval);
     }
 }
@@ -1681,6 +1694,41 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert_eq!(*emits.lock().unwrap(), vec!["/x".to_owned()]);
+    }
+
+    /// A close landing while `poll()` runs must not still emit: the
+    /// watcher re-checks `closing` / `is_current` after the poll and
+    /// before the emit. The poll closure simulates the close by
+    /// setting `closing` on its own handle to the terminal.
+    #[test]
+    fn cwd_watcher_does_not_emit_when_close_lands_during_poll() {
+        let manager = Manager::new();
+        let generation = manager.next_generation();
+        let terminal = cwd_test_terminal("cwd-mid-poll-close", generation, 6161);
+        install_cwd_test_terminal(&manager, terminal.clone());
+        let emits: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let poll_emits = Arc::clone(&emits);
+        let poll_terminal = Arc::clone(&terminal);
+        let thread_terminal = Arc::clone(&terminal);
+        let handle = std::thread::spawn(move || {
+            run_cwd_watcher(
+                thread_terminal,
+                manager,
+                Duration::from_millis(20),
+                move || {
+                    // Close lands mid-poll, before the emit re-check.
+                    poll_terminal.closing.store(true, Ordering::SeqCst);
+                    Some("/x".to_owned())
+                },
+                move |cwd| poll_emits.lock().unwrap().push(cwd),
+            );
+        });
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !handle.is_finished() {
+            assert!(Instant::now() < deadline, "watcher did not stop");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(emits.lock().unwrap().is_empty(), "closed terminal must not emit");
     }
 
     // ── F1: OSC 7 scanner ──────────────────────────────────────────────────
