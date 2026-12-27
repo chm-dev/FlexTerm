@@ -11,10 +11,11 @@ see `AGENTS.md` § Board workflow for how to pick up work.
   `main` `8ca8cc5` (S01/#55 and #58 already merged there). Commits:
   `8c7839f` (#34 shells), `6eb712a` (#57 `build:unpackaged`),
   `05db0b6` (#53/#56 defaults + history), `eae5d53` (#56 HST focus
-  fix), `2454437` (#56 checkbox + context-menu rework), plus a docs
-  commit. **Not merged; no live app was launched; live config
-  untouched.** Issues #34/#53/#56/#57 In review; #53/#56 decisions
-  recorded on the issues.
+  fix), `2454437` (#56 checkbox + context-menu rework), `edba851`
+  (#56 context-menu action labels), plus a docs commit. **Not
+  merged; no live app was launched; live config untouched.** Issues
+  #34/#53/#56/#57 In review; #53/#56 decisions recorded on the
+  issues.
 - **Features.** #34: `disabledShells` setting (missing = all enabled),
   one order-preserving backend filter for pickers/actions, spawn
   falls back past disabled/stale shells, Settings Shell checkboxes;
@@ -26,21 +27,22 @@ see `AGENTS.md` § Board workflow for how to pick up work.
   checkbox) seeds per-terminal `saveHistory` at creation; legacy
   tabs normalize OFF; HST status-bar toggle (focused terminals
   only, before current path; green filled ON / hollow bordered OFF)
-  and the terminal right-click context-menu "Save scrollback
-  history" item share the same per-terminal state/handler. Toggling
-  OFF deletes the history file, ON captures the buffer; no
-  load/save when OFF.
-- **Verification (final, lead-run after the rework).** `npm test`
-  450/29 files; full `npm run build` ✓ (deb 9.46 MiB, AppImage
-  91.69 MiB); `cargo test` 166 and `cargo check --all-targets`
-  clean (unchanged — rework was JS/JSX/SCSS only);
+  and the terminal right-click context-menu item share the same
+  per-terminal state/handler — the menu item shows the action
+  labels `Enable scrollback saving` (when OFF) / `Disable
+  scrollback saving` (when ON), no checkmark. Toggling OFF deletes
+  the history file, ON captures the buffer; no load/save when OFF.
+- **Verification (final, lead-run after the second rework).**
+  `npm test` 451/29 files; full `npm run build` ✓ (deb 9.46 MiB,
+  AppImage 91.69 MiB); `cargo test` 166 and `cargo check
+  --all-targets` clean (unchanged — rework was JS/JSX/SCSS only);
   `build:unpackaged` verified earlier. No Windows runtime
   (compile-audited only). History detail: top `PROGRESS.md` entry.
 - **Known edges / residuals.** #34 UI is more conservative than the
   backend: it cannot uncheck the last built-in even when a usable
   custom profile exists (backend would allow it). #56 toggle/state
   machine is unit-tested only — live-verify at acceptance,
-  including the checkbox/context-menu wiring from the rework; a
+  including the checkbox/context-menu wiring from the reworks; a
   save already in flight when toggling OFF could theoretically land
   after the delete (future flushes are gated OFF). HST focus fixed
   via `onMouseDown` prevention.

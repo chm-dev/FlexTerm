@@ -13,12 +13,14 @@ feat(#34) disable built-in/detected shells, `6eb712a` chore(#57)
 `build:unpackaged`, `05db0b6` feat(#53/#56) fresh-install defaults +
 opt-in scrollback history, `eae5d53` fix(#56) HST focus follow-up,
 `2454437` feat(#56) checkbox setting + context-menu toggle (rework
-after the first handover, on the user's #56 feedback), plus this docs
-commit. **Not merged — awaiting user acceptance.** Board: all four
-issues In review at handover (setup worker moved them from In
-progress; #56 back to In review after the rework). #53/#56 decisions
-recorded as exact comments on the issues, including the rework
-decisions on #56.
+after the first handover, on the user's #56 feedback), `edba851`
+feat(#56) context-menu action labels (second user-feedback rework),
+plus this docs commit. **Not merged — awaiting user acceptance.**
+Board: all four issues In review at handover (setup worker moved
+them from In progress; #56 back to In review after each rework).
+#53/#56 decisions recorded as exact comments on the issues,
+including the rework decisions on #56 (latest:
+https://github.com/chm-dev/FlexTerm/issues/56#issuecomment-8124142340).
 
 **#34 — disable shells.** New setting `disabledShells` (missing =
 all enabled). One centralized, order-preserving backend filter feeds
@@ -46,23 +48,29 @@ false in Rust + renderer; Settings shows it as a checkbox, label
 tabs without the flag normalize to OFF. HST status-bar module for
 focused terminals only, before the current path: green filled light
 ON / hollow bordered light OFF, clickable button with a subtle
-vertical separator. The per-terminal toggle is also in the terminal
-right-click context menu as the checkable item "Save scrollback
-history" — same App handler as HST, so HST/menu/settings stay in
-sync. Toggling OFF deletes the terminal's history file; ON captures
-the current buffer; no load/save when OFF. Follow-up `eae5d53`:
-`onMouseDown` prevention keeps terminal focus on HST mouse click.
-Rework `2454437` (user feedback after the first handover): global
-setting changed from an Enabled/Disabled select to a checkbox, and
-the context-menu toggle was added (JS/JSX/SCSS only).
+vertical separator. The per-terminal toggle is also in the terminal right-click
+context menu as a plain item with dynamic action labels —
+`Enable scrollback saving` when OFF, `Disable scrollback saving`
+when ON (no checkmark) — same App handler as HST, so HST/menu/
+settings stay in sync. Toggling OFF deletes the terminal's history
+file; ON captures the current buffer; no load/save when OFF.
+Follow-up `eae5d53`: `onMouseDown` prevention keeps terminal focus
+on HST mouse click. Rework `2454437` (user feedback after the first
+handover): global setting changed from an Enabled/Disabled select
+to a checkbox, and the context-menu toggle was added (JS/JSX/SCSS
+only). Rework `edba851` (second user-feedback rework): the
+context-menu item switched from checkmark/checkbox semantics to
+the action labels above, via the tested `contextMenuHistoryLabel`
+helper; dead CSS removed.
 
-**Verification (lead-run, final after the rework).** `npm test`
-**450 passed / 29 files**; full `npm run build` ✓ (deb 9.46 MiB,
-AppImage 91.69 MiB); `cargo test` **166 passed** and `cargo check
---all-targets` clean (unchanged — the rework touched only
-JS/JSX/SCSS); `build:unpackaged` verified earlier. **No live app was
-launched; live config untouched. No Windows runtime** (Windows
-compile-audited only).
+**Verification (lead-run, final after the second rework).**
+`npm test` **451 passed / 29 files** (one new
+`contextMenuHistoryLabel` test); full `npm run build` ✓ (deb
+9.46 MiB, AppImage 91.69 MiB); `cargo test` **166 passed** and
+`cargo check --all-targets` clean (unchanged — the rework touched
+only JS/JSX/SCSS); `build:unpackaged` verified earlier. **No live
+app was launched; live config untouched. No Windows runtime**
+(Windows compile-audited only).
 
 **Residuals / open risks.** (1) #34: UI's conservative last-built-in
 guard vs backend's usable-custom allowance — UI will not let the user
@@ -86,15 +94,16 @@ setup task with verbatim comment text made branch/board state cheap
 to verify. `s02-w2-shell-build` (task-2): implemented #34 + #57;
 claimed/completed; tests passed; clear report; no rework; grade
 **A**. Lesson: put the shell-filter at one backend choke point so
-pickers/actions all follow. `s02-w3-defaults-history` (tasks 3, 4, 8): implemented #53 + #56,
-the HST focus follow-up, and the user-requested #56 rework
+pickers/actions all follow. `s02-w3-defaults-history` (tasks 3, 4, 8, 10): implemented #53 +
+#56, the HST focus follow-up, the user-requested #56 rework
 (task-8, checkbox setting + context-menu toggle, implemented
+cleanly), and the action-label rework (task-10, implemented
 cleanly); all claimed/completed; one lead-found HST mouse-click
 focus gap required a follow-up commit; grade **B** (for the earlier
 HST focus follow-up). Lesson: check focus side effects of new
-status-bar controls before handover. `s02-w4-docs` (tasks 5, 7, 9):
-handover docs, In-review accuracy fix, and this rework handover;
-all claimed/completed; grade **A**.
+status-bar controls before handover. `s02-w4-docs` (tasks 5, 7, 9,
+11): handover docs, In-review accuracy fix, and the two rework
+handovers; all claimed/completed; grade **A**.
 
 ---
 ## 2026-12-27 — #58 PTY output flood: Channel fetch queue hang (fix on branch, handed over)
