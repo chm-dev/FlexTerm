@@ -113,8 +113,11 @@ were tracked on the shared board.
   follow-up commit. Lesson: when removing a poll, enumerate every thing
   the poll masked (focus-only actions, failed-save state) and test
   lifecycle interleavings.
-- **s01-w3-docs** (task-5, this worker): grade to be filled by the lead
-  after completion. Lesson: *(lead to fill).*
+- **s01-w3-docs** (task-5): handover docs written; task-5
+  claimed/completed; no rework, clear report. **Grade A** — accurate
+  first-pass consolidation of decision, contract, verification/profile
+  numbers and constraints. Lesson: consolidating the superseded
+  in-progress entry kept one final record.
 
 ---
 ## 2026-12-26 (latest) — #23 Linux port + #43 acceptance tests accepted; merged to `main`; board Done
