@@ -1,6 +1,7 @@
 // Re-creates `window.electronAPI` on top of Tauri's invoke()/Channel, so the
 // renderer keeps calling the Electron API names unchanged (porting plan §3.2).
 import { invoke, Channel } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 
 // `terminal-data` is keyed by terminal id: a chunk is delivered only to its
 // owning terminal's listeners, instead of fanning out to every terminal and
@@ -114,10 +115,32 @@ window.electronAPI = {
   openPathInExplorer: (path) => invoke('open_path_in_explorer', { path }),
   // F14: external-change detection for file-backed editor tabs. Resolves to
   // `{success:true, mtimeMs}` (last-modified time, ms since the Unix epoch)
-  // or `{success:false, error}`. The editor records this when a tab opens and
-  // re-records it after its own Save, then polls: a differing mtime means the
-  // file changed on disk since the buffer was loaded (star + close alert).
+  // or `{success:false, error}`. One-shot read, kept for any caller that
+  // needs a single stat; the editor itself now subscribes via the watch
+  // commands below (#55).
   getFileMtime: (path) => invoke('get_file_mtime', { path }),
+  // #55: push-based file-mtime tracking. `watchFileMtime` resolves to
+  // `{success:true, mtimeMs}` — a non-null mtimeMs is the safe initial
+  // baseline, null means the file is currently unstattable — and the
+  // backend then emits `file-mtime-changed` (`{path, mtimeMs}`, change-only)
+  // until `unwatchFileMtime` drops the subscription. Reference-counted
+  // per path, so several editors watching one file are safe; unwatch is
+  // idempotent. A repeat watch on an already-watched path returns a fresh
+  // stat but does not reset the backend baseline — EditorComponent pairs
+  // its post-Save re-watch with an unwatch to keep the refcount balanced.
+  watchFileMtime: (path) => invoke('watch_file_mtime', { path }),
+  unwatchFileMtime: (path) => invoke('unwatch_file_mtime', { path }),
+  // #55: push subscriptions. `listen` resolves to the unlisten function;
+  // the callback receives the event payload directly (not the
+  // `{id, payload}` envelope), mirroring `onTerminalExit`'s unwrapped
+  // delivery. Callers must invoke the resolved unlisten on cleanup
+  // (handling the not-yet-resolved case, as App.jsx does).
+  onTerminalCwdChanged(cb) {
+    return listen('terminal-cwd-changed', (event) => cb(event.payload));
+  },
+  onFileMtimeChanged(cb) {
+    return listen('file-mtime-changed', (event) => cb(event.payload));
+  },
   // Keyed by terminal id (see `terminalDataListeners` above). Returns the
   // callback so the caller can pass it back to `removeListener` on unmount.
   onTerminalData(terminalId, cb) {

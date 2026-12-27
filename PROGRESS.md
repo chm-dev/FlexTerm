@@ -5,6 +5,125 @@ done, key decisions, and outcomes. Consult on demand when you need the why or
 the proof — do **not** read this at session start; read `HANDOFF.md` first.
 
 ---
+## 2026-12-27 — S01 / #55 push-based cwd + file-mtime tracking (accepted and merged)
+
+Session S01 on branch `session/s01-push-cwd-mtime` (cut from `main`
+`0b7e70c`): `b5f2807` feat(tauri) backend push, `2148a1e` docs decision
+record, `68b0557` fix backend stale mtime observation + cwd post-poll
+guard, `99d4b99` feat(renderer) push subscriptions, `64e473f` fix
+(renderer) focus refresh, watch cleanup leak, failed-save pending,
+plus this docs commit. **Accepted by the user 2026-12-27 and merged
+into `main` via `--no-ff` with `fixes #55`; session branch deleted;
+board Done.** Acceptance testing found a pre-existing PTY output
+transport issue under a 2M-line flood (Tauri Channel fetch backlog) —
+filed separately as issue **#58 (Backlog)**, NOT part of #55.
+
+**Decision — backend watcher for all shells (not hooks/OSC 7 on Unix).**
+A per-terminal watcher polls the *same* source as `Terminal::cwd`
+(`/proc/<pid>/cwd` Unix; PEB/OSC 7 Windows) at 500 ms, change-only
+event `terminal-cwd-changed {terminalId, cwd}` (`cwd` always a string;
+failed read never emits; first successful poll emits the initial value;
+≤1/tick; `closing` + `Manager::is_current(id, generation, pid)` guards;
+emitted from the watcher thread via `AppHandle`, not the PTY hot path).
+Measured 2026-12-27 in `/tmp`: `readlink /proc/self/cwd` 2.3 µs/op,
+`stat` 1.7 µs/op — 8 terminals @2/s ≈ 37 µs/s (~0.004% of one core).
+Hooks rejected (rc/startup interference, custom-shell misses, no gain);
+no inotify (the 3 s poll has the exact semantics; atomic-save/network-fs
+hazards). No prompt hooks injected on Unix (#27 intact);
+`get_terminal_cwd`/`get_file_mtime` remain for one-shots.
+
+**File mtime.** Backend `FileMtimeWatcher` registry (refcounted per
+trimmed path, 3 s poll, change-only `file-mtime-changed {path, mtimeMs}`;
+stat failure/unknown never emits; first successful stat only baselines;
+generation-guarded against stale observations across
+resubscribe/own-save). `watch_file_mtime(path)` → `{success,
+mtimeMs:number|null}` (non-null = initial baseline);
+`unwatch_file_mtime(path)` → `{success:true}`, idempotent.
+`write_text_file` refreshes the watcher baseline on success.
+
+**Renderer.** StatusBar 500 ms cwd interval removed: subscribes once to
+`terminal-cwd-changed` (focused-terminal gate, `platform/cwdTracking.js`),
+keeps one-shot `get_terminal_cwd` for initial focus and click re-read;
+`focusRevision` in `App.jsx` for `SET_ACTIVE_TABSET` (alt+arrow / click
+into component) so the bar refreshes without a layout save.
+EditorComponent 3 s mtime interval removed: subscribes to
+`file-mtime-changed` before watch, uses the watch return as baseline,
+stashes/replays events around baseline/save, own Save re-baselines with
+paired watch/unwatch, cleanup only unwatches an established
+subscription (late watch resolution releases its own ref); failed Save
+replays pending against the unchanged baseline. Helpers:
+`fileChangeDetection.js` / `cwdTracking.js` / `statusBar.js`;
+`electronAPICompat` exposes watch/unwatch and listen wrappers.
+
+**Lead-verification fixes.** (a) `FileMtimeWatcher` stale poll
+observation after unsubscribe/resubscribe (generation/epoch guard +
+deterministic test); (b) cwd watcher re-checks `closing`/`is_current`
+after poll before emit; (c) StatusBar focus refresh on
+`SET_ACTIVE_TABSET`; (d) Editor watch cleanup refcount leak / late
+watch; (e) failed-save pending mtime state.
+
+**Verification (lead-run).** `cargo test` **150 passed, 0 failed**;
+`cargo check --all-targets` clean; `npm test` **421 passed / 27 files**
+(actual main baseline 384/26 — the session prompt's 358/25 was stale;
+all pre-existing tests preserved); `npm run build:react` ✓; full
+`npm run build` ✓ (vite + release Rust + deb 9.44 MiB + AppImage
+91.65 MiB).
+
+**Live #52 profile re-run** (2026-12-27 ~13:00–13:06; isolated
+`/tmp/flexterm-prof-s01-before|after`, release binary before vs after,
+shared-basic 4T+3E+1S, idle/active/settle 20 s each,
+`WEBKIT_DISABLE_DMABUF_RENDERER=1` — llama-server held ~22 GiB VRAM;
+X11, 2560×720; raw logs `/tmp/flexterm-s01-profile/logs/s01-before|after`
+and `experiments/tauri-profile/logs` [ignored/untracked]):
+
+- **Idle req/min 179.98 → 0.00** (before: `get_terminal_cwd` 39 +
+  `get_file_mtime` 21 per 20 s ≈ 117 + 63/min; after: no delta — 100%
+  reduction vs the ≥90% / ~0–10 target). Settle: 182.99 → 0.00.
+- **Active:** before 4238.59/min incl. `write_terminal` 1384,
+  `save_terminal_history` 7, cwd 40, mtime 21; after 2345.61/min =
+  `write_terminal` 1384 + history 8 only (typing unchanged; no
+  cwd/mtime IPC). Active per-minute rates are **not** apples-to-apples
+  (raf span 20.55 s before vs 35.61 s after — typing wait variance);
+  report the raw deltas and idle rate, not the active ratio.
+- **CPU (% of one core):** idle 0.48+2.28=2.76% → 0.43+2.09=2.52%;
+  settle 0.52+2.19=2.71% → 0.48+2.04=2.52%; active 9.03+25.48+0.19=
+  34.70% → 9.17+26.09+0.14=35.40% (≈ same).
+- **rAF:** idle 62.2 fps, p95 17 ms, max 17 ms both; settle identical
+  p95 (max 20 before); active p95 17 ms both (max 193 before, 241
+  after; 8 frames >33 ms both); effectiveFps 71.6 before / 67.4 after
+  (span/typing variance) — no frame-time regression. Visual snapshot:
+  components rendered, status bar `/home/chm` with folder icon.
+- **#52 stop rule: no further perf work after this without a new
+  measured issue.**
+
+**Worker performance report.** The specified worker route
+`gllimmer-turbo/muse-glimmer-1.5-30b` was rejected by the platform
+subagent model-selection setting; workers ran on the available parent
+route `dsh-opencode-go/deepseek-v4.1-flash`. Agent Teams tools were
+initially unavailable; the user enabled them mid-session and tasks 1–5
+were tracked on the shared board.
+
+- **s01-w1-backend** (task-1 + task-3): backend implemented + follow-up
+  race fix; task-1 reassigned then completed, task-3 completed;
+  escalated decision + contract + evidence proactively. **Grade B** —
+  solid; one lead-found stale-observation race and cwd close/emit window
+  needed follow-up. Lesson: measure/specify cross-thread entry identity
+  and close windows up front.
+- **s01-w2-renderer** (task-2 + task-4): renderer implemented +
+  follow-up fixes; both claimed/completed; flagged the alt+arrow caveat
+  and baseline-count discrepancy. **Grade C** — solid core push wiring,
+  but three lead-found regressions/gaps (`SET_ACTIVE_TABSET` focus
+  refresh, watch cleanup refcount race, failed-save pending) required a
+  follow-up commit. Lesson: when removing a poll, enumerate every thing
+  the poll masked (focus-only actions, failed-save state) and test
+  lifecycle interleavings.
+- **s01-w3-docs** (task-5): handover docs written; task-5
+  claimed/completed; no rework, clear report. **Grade A** — accurate
+  first-pass consolidation of decision, contract, verification/profile
+  numbers and constraints. Lesson: consolidating the superseded
+  in-progress entry kept one final record.
+
+---
 ## 2026-12-26 (latest) — #23 Linux port + #43 acceptance tests accepted; merged to `main`; board Done
 
 **User accepted the Linux-port handover (#23) and the acceptance checklist

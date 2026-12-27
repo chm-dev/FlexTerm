@@ -215,6 +215,18 @@ impl Manager {
             .collect()
     }
 
+    /// Is `(id, generation, pid)` still the live terminal? The cwd watcher
+    /// (#55) checks this before every poll/emit so a closed or recreated
+    /// terminal (same id, newer generation) never receives — or emits — on
+    /// behalf of its successor.
+    pub fn is_current(&self, id: &str, generation: u64, pid: u32) -> bool {
+        let slots = self.inner.slots.lock().unwrap();
+        matches!(
+            slots.get(id),
+            Some(Slot::Ready { generation: g, terminal }) if *g == generation && terminal.pid == pid
+        )
+    }
+
     /// Number of live or in-flight terminals. Unused so far; kept because the
     /// M1 orphan check and later milestones want it.
     #[allow(dead_code)]

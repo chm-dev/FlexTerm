@@ -54,6 +54,7 @@ fn spawn_cwd_is_valid(_shell: &shells::ShellDef, p: &str) -> bool {
 #[tauri::command]
 pub fn create_terminal(
     state: State<'_, AppState>,
+    app: tauri::AppHandle,
     terminal_id: String,
     shell_id: Option<String>,
     on_data: Channel<String>,
@@ -146,9 +147,15 @@ pub fn create_terminal(
         state.log_dir.as_path(),
     ) {
         Ok(terminal) => {
-            if let Some(orphan) = state.terminals.install(&terminal_id, generation, terminal) {
+            if let Some(orphan) = state.terminals.install(&terminal_id, generation, Arc::clone(&terminal)) {
                 // Closed or superseded while we were spawning.
                 orphan.close();
+            } else {
+                // Issue #55: push cwd changes from a dedicated watcher
+                // thread (change-only `terminal-cwd-changed`). Only a live
+                // install gets one; reattach (`existed:true`) reuses the
+                // original terminal's watcher.
+                session::start_cwd_watcher(&app, &state.terminals, &terminal);
             }
             ok(&[("existed", json!(false))])
         }

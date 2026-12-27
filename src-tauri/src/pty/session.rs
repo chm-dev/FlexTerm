@@ -36,11 +36,12 @@ use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender, sync_channel};
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::prelude::{Engine as _, BASE64_STANDARD};
 use portable_pty::{ChildKiller, CommandBuilder, PtySize, native_pty_system};
 use tauri::ipc::Channel;
+use tauri::Emitter;
 
 use super::Manager;
 use crate::job::Job;
@@ -430,6 +431,134 @@ impl Terminal {
         }
         self.cwd.lock().unwrap().clone()
     }
+}
+
+/// Issue #55: push-based cwd tracking. The renderer used to poll
+/// `get_terminal_cwd` every 500 ms for the focused terminal only
+/// (117–120 req/min, 47-ipc.md); a per-terminal watcher thread now polls
+/// the *same* source as [`Terminal::cwd`] — `/proc/<pid>/cwd` on Unix,
+/// PEB/OSC 7 on Windows — at the same 500 ms cadence and emits only when
+/// the resolved cwd changes, so steady-state renderer requests drop to
+/// change-only. No shell hooks are added on Unix (issue #27 semantics are
+/// preserved verbatim), and the watcher never touches the PTY hot path:
+/// it does not hold the sinks or manager locks while polling or emitting
+/// (the only lock taken is `cwd`'s, briefly, inside `Terminal::cwd`), and
+/// it runs on its own thread via `AppHandle::emit`.
+///
+/// Decision evidence (47-ipc.md, measured 2026-12-27 in `/tmp`):
+/// `readlink("/proc/self/cwd")` costs ~2.3 µs/op and `stat` ~1.7 µs/op,
+/// so 8 terminals at 2/s is ~37 µs/s of CPU — four orders below the old
+/// IPC traffic. A thread sleeping 500 ms is free. Shell-hook/OSC 7
+/// injection on Unix would instead risk rc-file interference, miss
+/// custom shells, and change startup for no measured gain; the watcher
+/// covers every shell the pull path covers, because it *is* the pull
+/// path, sampled. Nested `su`/`ssh` report the spawned shell's cwd, as
+/// before — unchanged semantics, not a regression.
+pub const TERMINAL_CWD_CHANGED_EVENT: &str = "terminal-cwd-changed";
+
+/// Same cadence as the renderer's old 500 ms StatusBar poll, so a `cd`
+/// shows up no later than before; the watcher coalesces any number of
+/// `cd`s inside one interval into at most one event (the latest).
+const CWD_WATCH_INTERVAL: Duration = Duration::from_millis(500);
+
+/// Payload of the `terminal-cwd-changed` event. `cwd` is always a string:
+/// a failed read (`None` from [`Terminal::cwd`]) is "unknown", never a
+/// change, so the watcher never emits a null that could clear a good
+/// displayed path on a transient PEB/proc failure. The first successful
+/// poll emits the initial cwd; afterwards only changes emit.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalCwdChanged {
+    pub terminal_id: String,
+    pub cwd: String,
+}
+
+/// Change-only decision for one watcher poll: emit `current` only when
+/// it is a real value different from the last emitted one. A `None`
+/// (unknown) never emits and never clears `last`, so a transient read
+/// failure cannot flicker the status bar; the first `Some` always emits.
+fn cwd_change_to_emit(last: &mut Option<String>, current: Option<String>) -> Option<String> {
+    let next = current?;
+    if last.as_deref() == Some(next.as_str()) {
+        return None;
+    }
+    *last = Some(next.clone());
+    Some(next)
+}
+
+/// The watcher loop, factored over the poll and emit closures so the
+/// change-only and generation-guard behaviour is unit-testable without a
+/// live shell or `AppHandle`. Checks `closing` and
+/// [`Manager::is_current`] before every poll and again before every
+/// emit, so a closed terminal stops at once and a recreated id (new
+/// generation/pid) is never emitted for — including a close that lands
+/// while the poll itself is running.
+fn run_cwd_watcher<F, E>(
+    terminal: Arc<Terminal>,
+    manager: Manager,
+    interval: Duration,
+    mut poll: F,
+    mut emit: E,
+) where
+    F: FnMut() -> Option<String>,
+    E: FnMut(String),
+{
+    let mut last_emitted: Option<String> = None;
+    loop {
+        if terminal.closing.load(Ordering::SeqCst) {
+            break;
+        }
+        if !manager.is_current(&terminal.id, terminal.generation, terminal.pid) {
+            break;
+        }
+        let Some(cwd) = cwd_change_to_emit(&mut last_emitted, poll()) else {
+            std::thread::sleep(interval);
+            continue;
+        };
+        // Re-check before emitting: a close (or a recreate of the id)
+        // that landed while `poll()` was running must not still emit
+        // for the old generation — the pre-poll check alone leaves
+        // exactly that window.
+        if terminal.closing.load(Ordering::SeqCst)
+            || !manager.is_current(&terminal.id, terminal.generation, terminal.pid)
+        {
+            break;
+        }
+        emit(cwd);
+        std::thread::sleep(interval);
+    }
+}
+
+/// Start the cwd watcher for a freshly installed terminal. Called by
+/// `create_terminal` only after [`Manager::install`] succeeds (a spawn
+/// closed mid-flight gets no watcher; an `existed:true` reattach reuses
+/// the terminal's original watcher). Spawn failure is non-fatal: the
+/// one-shot `get_terminal_cwd` still works, push is best-effort.
+pub fn start_cwd_watcher(app: &tauri::AppHandle, manager: &Manager, terminal: &Arc<Terminal>) {
+    let terminal = Arc::clone(terminal);
+    let manager = manager.clone();
+    let app = app.clone();
+    let poll_terminal = Arc::clone(&terminal);
+    let watcher_id = terminal.id.clone();
+    let _ = std::thread::Builder::new()
+        .name(format!("pty-cwd-watcher-{watcher_id}"))
+        .spawn(move || {
+            run_cwd_watcher(
+                terminal,
+                manager,
+                CWD_WATCH_INTERVAL,
+                move || poll_terminal.cwd(),
+                move |cwd| {
+                    let _ = app.emit(
+                        TERMINAL_CWD_CHANGED_EVENT,
+                        TerminalCwdChanged {
+                            terminal_id: watcher_id.clone(),
+                            cwd,
+                        },
+                    );
+                },
+            );
+        });
 }
 
 /// Read one chunk from the Unix master fd. `EIO` means the last slave closed —
@@ -1407,6 +1536,199 @@ mod tests {
         assert_eq!(buf.bytes, REPLAY_MAX_BYTES);
         let ts: Vec<u64> = buf.chunks.iter().map(|(t, _)| *t).collect();
         assert_eq!(ts, vec![2, 3]);
+    }
+
+    // ── Issue #55: cwd watcher ─────────────────────────────────────────────
+
+    /// Change-only decision: first `Some` emits, duplicates and `None`
+    /// never do, and a `None` (transient read failure) never clears the
+    /// last emitted value — the next real change still emits.
+    #[test]
+    fn cwd_change_to_emit_is_change_only_and_unknown_never_clears() {
+        let mut last: Option<String> = None;
+        assert_eq!(cwd_change_to_emit(&mut last, None), None);
+        assert_eq!(cwd_change_to_emit(&mut last, Some("/a".to_owned())), Some("/a".to_owned()));
+        assert_eq!(cwd_change_to_emit(&mut last, Some("/a".to_owned())), None);
+        assert_eq!(cwd_change_to_emit(&mut last, None), None);
+        assert_eq!(last.as_deref(), Some("/a"));
+        assert_eq!(cwd_change_to_emit(&mut last, Some("/b".to_owned())), Some("/b".to_owned()));
+        assert_eq!(cwd_change_to_emit(&mut last, None), None);
+        assert_eq!(cwd_change_to_emit(&mut last, Some("/b".to_owned())), None);
+    }
+
+    #[derive(Debug)]
+    struct CwdTestKiller;
+    impl ChildKiller for CwdTestKiller {
+        fn kill(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+        fn clone_killer(&self) -> Box<dyn ChildKiller + Send + Sync> {
+            Box::new(CwdTestKiller)
+        }
+    }
+
+    fn cwd_test_terminal(id: &str, generation: u64, pid: u32) -> Arc<Terminal> {
+        let (tx, _rx) = std::sync::mpsc::channel::<PtyCmd>();
+        Arc::new(Terminal {
+            id: id.to_owned(),
+            generation,
+            pid,
+            killer: Mutex::new(Box::new(CwdTestKiller)),
+            tx,
+            sinks: Arc::new(Mutex::new(None)),
+            closing: Arc::new(AtomicBool::new(false)),
+            replay: Arc::new(Mutex::new(ReplayBuf::new())),
+            cwd: Arc::new(Mutex::new(None)),
+            peb_eligible: false,
+            #[cfg(not(windows))]
+            job: None,
+        })
+    }
+
+    fn install_cwd_test_terminal(
+        manager: &Manager,
+        terminal: Arc<Terminal>,
+    ) -> (String, u64) {
+        let id = terminal.id.clone();
+        let generation = terminal.generation;
+        let holder: SinksHolder = Arc::new(Mutex::new(None));
+        assert!(matches!(
+            manager.reserve(&id, generation, holder),
+            Reserve::Reserved
+        ));
+        assert!(manager.install(&id, generation, Arc::clone(&terminal)).is_none());
+        (id, generation)
+    }
+
+    /// The watcher emits the first cwd and each change exactly once
+    /// (coalescing duplicates), then stops when the manager no longer
+    /// holds this generation — a recreated id is never emitted for.
+    #[test]
+    fn cwd_watcher_emits_only_changes_then_stops_on_manager_removal() {
+        let manager = Manager::new();
+        let generation = manager.next_generation();
+        let terminal = cwd_test_terminal("cwd-watch", generation, 4242);
+        let (id, generation) = install_cwd_test_terminal(&manager, terminal.clone());
+
+        let script: VecDeque<Option<String>> = VecDeque::from([
+            Some("/a".to_owned()),
+            Some("/a".to_owned()),
+            Some("/b".to_owned()),
+        ]);
+        let script = Arc::new(Mutex::new(script));
+        let emits: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let poll_script = Arc::clone(&script);
+        let poll_emits = Arc::clone(&emits);
+        let thread_manager = manager.clone();
+        let handle = std::thread::spawn(move || {
+            run_cwd_watcher(
+                terminal,
+                thread_manager,
+                Duration::from_millis(20),
+                move || {
+                    poll_script
+                        .lock()
+                        .unwrap()
+                        .pop_front()
+                        .unwrap_or(Some("/b".to_owned()))
+                },
+                move |cwd| poll_emits.lock().unwrap().push(cwd),
+            );
+        });
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while emits.lock().unwrap().as_slice() != ["/a", "/b"] {
+            assert!(
+                Instant::now() < deadline,
+                "watcher emitted {:?}",
+                emits.lock().unwrap()
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // Removing the generation must end the watcher without another emit.
+        assert!(manager.remove(&id, generation).is_some());
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !handle.is_finished() {
+            assert!(
+                Instant::now() < deadline,
+                "watcher did not stop after removal"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::thread::sleep(Duration::from_millis(60));
+        assert_eq!(
+            *emits.lock().unwrap(),
+            vec!["/a".to_owned(), "/b".to_owned()]
+        );
+    }
+
+    /// `Terminal::close` sets `closing`, which ends the watcher before
+    /// it can poll or emit again.
+    #[test]
+    fn cwd_watcher_stops_when_terminal_closes() {
+        let manager = Manager::new();
+        let generation = manager.next_generation();
+        let terminal = cwd_test_terminal("cwd-close", generation, 5150);
+        install_cwd_test_terminal(&manager, terminal.clone());
+        let emits: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let poll_emits = Arc::clone(&emits);
+        let thread_terminal = Arc::clone(&terminal);
+        let handle = std::thread::spawn(move || {
+            run_cwd_watcher(
+                thread_terminal,
+                manager,
+                Duration::from_millis(20),
+                || Some("/x".to_owned()),
+                move |cwd| poll_emits.lock().unwrap().push(cwd),
+            );
+        });
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while emits.lock().unwrap().as_slice() != ["/x"] {
+            assert!(Instant::now() < deadline, "watcher never emitted");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        terminal.close();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !handle.is_finished() {
+            assert!(Instant::now() < deadline, "watcher did not stop on close");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(*emits.lock().unwrap(), vec!["/x".to_owned()]);
+    }
+
+    /// A close landing while `poll()` runs must not still emit: the
+    /// watcher re-checks `closing` / `is_current` after the poll and
+    /// before the emit. The poll closure simulates the close by
+    /// setting `closing` on its own handle to the terminal.
+    #[test]
+    fn cwd_watcher_does_not_emit_when_close_lands_during_poll() {
+        let manager = Manager::new();
+        let generation = manager.next_generation();
+        let terminal = cwd_test_terminal("cwd-mid-poll-close", generation, 6161);
+        install_cwd_test_terminal(&manager, terminal.clone());
+        let emits: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let poll_emits = Arc::clone(&emits);
+        let poll_terminal = Arc::clone(&terminal);
+        let thread_terminal = Arc::clone(&terminal);
+        let handle = std::thread::spawn(move || {
+            run_cwd_watcher(
+                thread_terminal,
+                manager,
+                Duration::from_millis(20),
+                move || {
+                    // Close lands mid-poll, before the emit re-check.
+                    poll_terminal.closing.store(true, Ordering::SeqCst);
+                    Some("/x".to_owned())
+                },
+                move |cwd| poll_emits.lock().unwrap().push(cwd),
+            );
+        });
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !handle.is_finished() {
+            assert!(Instant::now() < deadline, "watcher did not stop");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(emits.lock().unwrap().is_empty(), "closed terminal must not emit");
     }
 
     // ── F1: OSC 7 scanner ──────────────────────────────────────────────────

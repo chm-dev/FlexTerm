@@ -359,6 +359,7 @@ pub fn run() {
                 quake: Arc::new(window::quake::QuakeCtl::new()),
                 registered_shortcut: Mutex::new(quake_shortcut.clone()),
                 cwds_captured: AtomicBool::new(false),
+                file_mtimes: crate::commands::files::FileMtimeWatcher::new(),
             });
 
             // The shortcut is registered BEFORE the window is built. With
@@ -509,6 +510,8 @@ pub fn run() {
             commands::files::reveal_file_in_explorer,
             commands::files::open_path_in_explorer,
             commands::files::get_file_mtime,
+            commands::files::watch_file_mtime,
+            commands::files::unwatch_file_mtime,
             commands::shells::get_available_shells,
             commands::shells::get_custom_shells,
             commands::shells::save_shells,

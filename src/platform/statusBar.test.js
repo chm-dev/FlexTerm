@@ -14,7 +14,26 @@
 
 import { describe, it, expect } from 'vitest';
 import { Model, Actions } from 'flexlayout-react';
-import { statusBarDirtyFor } from './statusBar';
+import { statusBarDirtyFor, isFocusOnlyModelChange } from './statusBar';
+
+describe('isFocusOnlyModelChange (#55 follow-up: focusRevision signal)', () => {
+  it('is true only for SET_ACTIVE_TABSET', () => {
+    expect(isFocusOnlyModelChange({ type: Actions.SET_ACTIVE_TABSET }, Actions.SET_ACTIVE_TABSET)).toBe(true);
+  });
+
+  it('is false for structural / selection actions (those save + bump layoutRevision)', () => {
+    for (const type of [Actions.SELECT_TAB, Actions.ADD_NODE, Actions.DELETE_TAB, Actions.MOVE_NODE, Actions.MAXIMIZE_TOGGLE]) {
+      expect(isFocusOnlyModelChange({ type }, Actions.SET_ACTIVE_TABSET)).toBe(false);
+    }
+  });
+
+  it('is false for missing / malformed actions', () => {
+    expect(isFocusOnlyModelChange(null, Actions.SET_ACTIVE_TABSET)).toBe(false);
+    expect(isFocusOnlyModelChange(undefined, Actions.SET_ACTIVE_TABSET)).toBe(false);
+    expect(isFocusOnlyModelChange({}, Actions.SET_ACTIVE_TABSET)).toBe(false);
+    expect(isFocusOnlyModelChange({ type: 'SET_ACTIVE_TABSET' }, 'OTHER')).toBe(false);
+  });
+});
 
 describe('statusBarDirtyFor', () => {
   it('shows the dot only for a dirty editor', () => {
