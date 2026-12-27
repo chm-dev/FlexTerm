@@ -359,11 +359,12 @@ function CustomShellsSection() {
 
   return (
     <section className="settings-section">
-      <h3>Shells</h3>
+      <h3>Custom shells</h3>
       <div className="settings-note">
-        Custom shells appear next to the built-ins in the shell pickers. They
-        do not report their working directory, so new tabs split from them
-        start in your home folder.
+        Custom shells appear next to the built-ins in the shell pickers and
+        are always available (the enable/disable toggles above apply only to
+        built-in/detected shells). They do not report their working
+        directory, so new tabs split from them start in your home folder.
       </div>
       {profiles === null && (
         <div className="settings-row">
@@ -436,33 +437,66 @@ function CustomShellsSection() {
  * Rust first and only persists on success.
  */
 export default function SettingsModal({ open, onClose, onSavePreset, onApplyPreset }) {
-  const { settings, applyPatch, applyQuakeShortcut } = useSettings();
+  const { settings, applyPatch, applyQuakeShortcut, applyLocalPatch } = useSettings();
   const [shells, setShells] = useState([]);
+  // Issue #34: the unfiltered built-in/detected list, for the enable/disable
+  // toggles — `shells` above is already filtered, so disabled shells would
+  // be invisible (and un-re-enableable) there.
+  const [builtinShells, setBuiltinShells] = useState([]);
+  const [shellToggleError, setShellToggleError] = useState(null);
   const modalRef = useRef(null);
 
-  // Shell list for the default-shell selector (fresh on every open: shells
-  // are detected at backend startup).
+  const loadShellLists = () => {
+    window.electronAPI?.getAvailableShells?.().then((result) => {
+      if (!result?.success) return;
+      setShells(result.shells ?? []);
+      // Fall back to the picker list if the backend predates builtinShells:
+      // then every listed shell is enabled by definition.
+      setBuiltinShells(result.builtinShells ?? result.shells ?? []);
+    });
+  };
+
+  // Shell lists for the default-shell selector and the enable/disable
+  // toggles (fresh on every open: shells are detected at backend startup).
   useEffect(() => {
     if (!open) return undefined;
-    window.electronAPI?.getAvailableShells?.().then((result) => {
-      if (result?.success) setShells(result.shells ?? []);
-    });
+    loadShellLists();
     modalRef.current?.focus();
     return undefined;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
-  // F11: the Shells editor dispatches this after saving profiles — reload the
-  // default-shell dropdown so new/removed profiles show up without a reopen.
+  // F11: the Custom shells editor dispatches this after saving profiles —
+  // reload so new/removed profiles show up without a reopen. Issue #34:
+  // the enable/disable toggles dispatch it too, so TopBar/App refresh.
   useEffect(() => {
     if (!open) return undefined;
-    const handler = () => {
-      window.electronAPI?.getAvailableShells?.().then((result) => {
-        if (result?.success) setShells(result.shells ?? []);
-      });
-    };
+    const handler = loadShellLists;
     window.addEventListener('shells-changed', handler);
     return () => window.removeEventListener('shells-changed', handler);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+
+  // Issue #34: toggle one built-in/detected shell. The backend is
+  // authoritative: it dedupes, clears a `defaultShell` that becomes disabled
+  // (Auto fallback), and rejects a patch that would leave zero usable
+  // shells. On failure the optimistic context update is rolled back by
+  // re-reading the persisted settings.
+  const toggleShellEnabled = async (id, enabled) => {
+    const disabled = settings.disabledShells ?? [];
+    const next = enabled
+      ? disabled.filter((d) => d !== id)
+      : [...disabled.filter((d) => d !== id), id];
+    setShellToggleError(null);
+    const result = await applyPatch({ disabledShells: next });
+    if (!result?.ok) {
+      setShellToggleError(result?.error ?? 'Could not save shell settings');
+      const fresh = await window.electronAPI?.getSettings?.();
+      if (fresh?.success && fresh.settings) applyLocalPatch(fresh.settings);
+      return;
+    }
+    window.dispatchEvent(new Event('shells-changed'));
+  };
 
   // Escape closes — but only when no capture field is listening (its own
   // window-level capture handler stops the event before it bubbles here).
@@ -486,6 +520,7 @@ export default function SettingsModal({ open, onClose, onSavePreset, onApplyPres
       fontSize: DEFAULT_SETTINGS.fontSize,
       cursorBlink: DEFAULT_SETTINGS.cursorBlink,
       defaultShell: null,
+      disabledShells: [],
       quakeEdge: DEFAULT_SETTINGS.quakeEdge,
       quakeHeightPercent: DEFAULT_SETTINGS.quakeHeightPercent,
       shortcuts: { ...DEFAULT_SHORTCUTS },
@@ -618,6 +653,38 @@ export default function SettingsModal({ open, onClose, onSavePreset, onApplyPres
                 ))}
               </select>
             </div>
+            {/* Issue #34: hide/show built-in & detected shells in every
+                picker. Disabling never affects running terminals. The last
+                enabled built-in cannot be unchecked here; the backend
+                enforces the same rule (a usable custom shell excepted). */}
+            <div className="settings-note">
+              Built-in &amp; detected shells shown in the pickers. Unchecking a
+              shell hides it everywhere; running terminals are unaffected.
+              At least one shell must stay enabled.
+            </div>
+            {builtinShells.map((shell) => {
+              const disabled = (settings.disabledShells ?? []).includes(shell.id);
+              const enabledCount = builtinShells.filter(
+                (s) => !(settings.disabledShells ?? []).includes(s.id),
+              ).length;
+              return (
+                <div className="settings-row" key={shell.id}>
+                  <label className="settings-label" htmlFor={`settings-shell-${shell.id}`}>
+                    {shell.name}
+                  </label>
+                  <input
+                    id={`settings-shell-${shell.id}`}
+                    type="checkbox"
+                    checked={!disabled}
+                    disabled={!disabled && enabledCount <= 1}
+                    onChange={(e) => toggleShellEnabled(shell.id, e.target.checked)}
+                  />
+                </div>
+              );
+            })}
+            {shellToggleError && (
+              <div className="settings-note settings-note--error">{shellToggleError}</div>
+            )}
           </section>
 
           <CustomShellsSection />

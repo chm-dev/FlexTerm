@@ -21,6 +21,18 @@ describe('mergeSettings', () => {
     expect(prev.fontSize).toBe(14); // prev not mutated
   });
 
+  it('defaults disabledShells to [] (issue #34: all shells enabled)', () => {
+    expect(DEFAULT_SETTINGS.disabledShells).toEqual([]);
+    // A stored document from before the field existed merges onto defaults.
+    const next = mergeSettings(undefined, { fontSize: 18 });
+    expect(next.disabledShells).toEqual([]);
+    // A patch replaces the list wholesale (not merged element-wise).
+    expect(mergeSettings(DEFAULT_SETTINGS, { disabledShells: ['zsh'] }).disabledShells).toEqual([
+      'zsh',
+    ]);
+    expect(DEFAULT_SETTINGS.disabledShells).toEqual([]); // defaults untouched
+  });
+
   it('merges F12 quake keys and the editorMinimap key', () => {
     const next = mergeSettings(DEFAULT_SETTINGS, {
       editorMinimap: false,

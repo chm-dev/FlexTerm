@@ -598,13 +598,44 @@ pub fn normalize_custom(input: &[CustomShell]) -> Result<Vec<CustomShell>, Strin
     Ok(out)
 }
 
-/// F11: the picker list — built-ins (already existence-filtered by
-/// [`available`]) followed by the user profiles whose executable exists, so
-/// the TopBar and the Settings default-shell dropdown pick both up unchanged.
-/// Like the built-ins, profiles whose executable is missing are hidden rather
-/// than offered as dead entries (Electron `getAvailableShells` behaviour).
-pub fn available_with_custom(custom: &[CustomShell]) -> Vec<ShellDef> {
-    let mut out = available().to_vec();
+/// Issue #34: whether `id` is in the user's `disabledShells` list. Pure, so
+/// the picker filter and the spawn resolution share one definition.
+pub fn is_disabled(id: &str, disabled_shells: &[String]) -> bool {
+    disabled_shells.iter().any(|d| d == id)
+}
+
+/// Issue #34: keep the shells whose id is not disabled, preserving detection
+/// order exactly. Pure; [`available_with_custom`] and [`get`] filter through
+/// this so a disabled shell can never leak into a picker or a spawn.
+pub fn filter_enabled<'a>(shells: &'a [ShellDef], disabled_shells: &[String]) -> Vec<&'a ShellDef> {
+    shells
+        .iter()
+        .filter(|shell| !is_disabled(&shell.id, disabled_shells))
+        .collect()
+}
+
+/// Issue #34: is there a custom profile that would actually spawn? Used by
+/// `save_settings`'s last-shell guard: disabling every built-in is only safe
+/// when a usable custom profile remains.
+pub fn has_usable_custom(custom: &[CustomShell]) -> bool {
+    custom.iter().any(|shell| shell_exists(&shell.executable))
+}
+
+/// F11 + issue #34: the picker list — built-ins (existence-filtered by
+/// [`available`] and filtered again by `disabled_shells`) followed by the
+/// user profiles whose executable exists, so the TopBar and the Settings
+/// default-shell dropdown pick both up unchanged. Custom profiles are out of
+/// scope for #34 and are never filtered by `disabledShells`. Like the
+/// built-ins, profiles whose executable is missing are hidden rather than
+/// offered as dead entries (Electron `getAvailableShells` behaviour).
+pub fn available_with_custom(
+    custom: &[CustomShell],
+    disabled_shells: &[String],
+) -> Vec<ShellDef> {
+    let mut out: Vec<ShellDef> = filter_enabled(available(), disabled_shells)
+        .into_iter()
+        .cloned()
+        .collect();
     for shell in custom {
         // Never emit duplicate ids, even from a hand-edited config that
         // bypassed `normalize_custom` (issue #27).
@@ -624,11 +655,24 @@ pub fn available_with_custom(custom: &[CustomShell]) -> Vec<ShellDef> {
 /// `cmd` then the first available; on Unix the `$SHELL` basename when
 /// available, then the first available built-in, then the first existing
 /// custom profile. F11: `custom` holds the stored user profiles.
-pub fn get(shell_id: Option<&str>, custom: &[CustomShell]) -> Option<ShellDef> {
-    let available = available();
+/// Issue #34: a requested or default built-in that is in `disabled_shells`
+/// is treated as unavailable and falls through to the next enabled choice,
+/// so a disabled shell is never launched — even if a caller (a split
+/// inheriting a source tab's `shellId`, a stale layout, or a `defaultShell`
+/// set before the shell was disabled) still asks for it. Custom profiles
+/// ignore `disabled_shells`.
+pub fn get(
+    shell_id: Option<&str>,
+    custom: &[CustomShell],
+    disabled_shells: &[String],
+) -> Option<ShellDef> {
+    let enabled: Vec<ShellDef> = filter_enabled(available(), disabled_shells)
+        .into_iter()
+        .cloned()
+        .collect();
 
     if let Some(id) = shell_id {
-        if let Some(shell) = available.iter().find(|s| s.id == id) {
+        if let Some(shell) = enabled.iter().find(|s| s.id == id) {
             return Some(shell.clone());
         }
         if let Some(shell) = custom
@@ -640,13 +684,13 @@ pub fn get(shell_id: Option<&str>, custom: &[CustomShell]) -> Option<ShellDef> {
     }
 
     #[cfg(windows)]
-    let default = available
+    let default = enabled
         .iter()
         .find(|s| s.id == "cmd")
         .cloned()
-        .or_else(|| available.first().cloned());
+        .or_else(|| enabled.first().cloned());
     #[cfg(not(windows))]
-    let default = select_default(available, std::env::var("SHELL").ok().as_deref());
+    let default = select_default(&enabled, std::env::var("SHELL").ok().as_deref());
 
     default.or_else(|| {
         custom
@@ -1046,7 +1090,7 @@ mod tests {
             profile("custom-1", "Mine", "bash"),
             profile("custom-1", "Mine Again", "bash"),
         ];
-        let merged = available_with_custom(&custom);
+        let merged = available_with_custom(&custom, &[]);
         let mut ids: Vec<String> = merged.iter().map(|s| s.id.clone()).collect();
         let mut deduped = ids.clone();
         deduped.sort();
@@ -1059,6 +1103,76 @@ mod tests {
             "only the built-in bash should be listed"
         );
         assert!(merged.iter().any(|s| s.id == "custom-1"));
+    }
+
+    /// Issue #34: filtering drops exactly the disabled ids and preserves
+    /// detection order of the rest; an empty list keeps everything.
+    #[test]
+    fn filter_enabled_preserves_detection_order() {
+        let shells = [
+            ShellDef::new("bash", "Bash", "bash", &[], "bash"),
+            ShellDef::new("zsh", "Zsh", "zsh", &[], "zsh"),
+            ShellDef::new("fish", "Fish", "fish", &[], "fish"),
+            ShellDef::new("sh", "Sh", "sh", &[], "sh"),
+        ];
+        let disabled = vec!["zsh".to_owned(), "sh".to_owned()];
+        let ids: Vec<&str> = filter_enabled(&shells, &disabled)
+            .iter()
+            .map(|s| s.id.as_str())
+            .collect();
+        assert_eq!(ids, vec!["bash", "fish"]);
+        assert_eq!(filter_enabled(&shells, &[]).len(), 4);
+        assert!(filter_enabled(&shells, &["bash".to_owned(), "zsh".to_owned(), "fish".to_owned(), "sh".to_owned()]).is_empty());
+        assert!(is_disabled("zsh", &disabled) && !is_disabled("bash", &disabled));
+    }
+
+    /// Issue #34: `available_with_custom` never emits a disabled built-in,
+    /// keeps the enabled ones in detection order, and still appends custom
+    /// profiles (out of scope for #34) — disabling every built-in except
+    /// the first leaves exactly that built-in plus the custom profile.
+    #[test]
+    fn available_with_custom_excludes_disabled_builtins_but_keeps_customs() {
+        let all = available();
+        if all.is_empty() {
+            return; // no shells detected on this host: nothing to filter
+        }
+        // A custom profile whose executable exists by construction.
+        let custom = vec![profile("custom-1", "Mine", all[0].executable.as_str())];
+        let disabled: Vec<String> = all[1..].iter().map(|s| s.id.clone()).collect();
+        let merged = available_with_custom(&custom, &disabled);
+        let ids: Vec<&str> = merged.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, vec![all[0].id.as_str(), "custom-1"]);
+        for id in &disabled {
+            assert!(!merged.iter().any(|s| &s.id == id), "disabled {id} leaked");
+        }
+        // No disabling: the unfiltered list starts with the same built-ins.
+        let unfiltered = available_with_custom(&custom, &[]);
+        assert_eq!(
+            unfiltered[..all.len()].iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
+            all.iter().map(|s| s.id.as_str()).collect::<Vec<_>>()
+        );
+    }
+
+    /// Issue #34: `get` never returns a disabled built-in — a disabled
+    /// request falls through to an enabled shell, and disabling every
+    /// detected built-in (no customs) yields `None` rather than a disabled
+    /// spawn. Custom profiles ignore the disabled list.
+    #[test]
+    fn get_never_returns_a_disabled_builtin() {
+        let all = available();
+        if all.is_empty() {
+            return;
+        }
+        let disabled = vec![all[0].id.clone()];
+        let resolved = get(Some(all[0].id.as_str()), &[], &disabled);
+        assert_ne!(resolved.as_ref().map(|s| s.id.as_str()), Some(all[0].id.as_str()));
+        // The Auto default also skips the disabled shell.
+        let auto = get(None, &[], &disabled);
+        assert_ne!(auto.as_ref().map(|s| s.id.as_str()), Some(all[0].id.as_str()));
+
+        let all_disabled: Vec<String> = all.iter().map(|s| s.id.clone()).collect();
+        assert!(get(Some(&all[0].id), &[], &all_disabled).is_none());
+        assert!(get(None, &[], &all_disabled).is_none());
     }
 
     /// Unix injects no OSC 7 prompt hooks: the shell comes back unchanged,
