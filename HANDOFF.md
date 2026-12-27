@@ -4,24 +4,21 @@ Last updated: 2026-12-27. Health snapshot only — the board
 (https://github.com/users/chm-dev/projects/3) is the source of truth;
 see `AGENTS.md` § Board workflow for how to pick up work.
 
-## Current state — S01 / #55, awaiting user acceptance
+## Current state
 
-- **#55 "Tauri perf: push-based cwd and file-mtime tracking (remove
-  polling IPC)" is implemented on `session/s01-push-cwd-mtime` (cut from
-  `main` `0b7e70c`) — do NOT merge to `main` until the user accepts.**
-  Commits: `b5f2807` feat(tauri) backend push; `2148a1e` docs decision
-  record; `68b0557` fix backend stale mtime observation + cwd post-poll
-  guard; `99d4b99` feat(renderer) push subscriptions; `64e473f` fix
-  (renderer) focus refresh, watch cleanup leak, failed-save pending;
-  plus this docs commit. History/detail: top `PROGRESS.md` entry.
-- **What changed:** backend watchers replace polling IPC — per-terminal
-  500 ms cwd watcher (same source as `Terminal::cwd`) emitting
-  change-only `terminal-cwd-changed`, and a refcounted 3 s
-  `FileMtimeWatcher` emitting `file-mtime-changed` (plus
-  `watch_file_mtime`/`unwatch_file_mtime`; `write_text_file` re-baselines
-  on Save). Renderer: StatusBar and EditorComponent subscribe instead of
-  polling; one-shot `get_terminal_cwd`/`get_file_mtime` kept for initial
-  reads. Windows watcher path is code-reviewed only — no Windows runtime.
+- **S01 / #55 accepted and merged.** Push-based cwd + file-mtime
+  tracking (backend watchers replacing 500 ms / 3 s polling IPC;
+  `terminal-cwd-changed` / `file-mtime-changed` subscriptions) was
+  accepted by the user 2026-12-27, merged into `main` via `--no-ff`
+  with `fixes #55`, and the session branch
+  `session/s01-push-cwd-mtime` was deleted. Issue #55 is closed and
+  Done on the board. History/detail: top `PROGRESS.md` entry.
+  Windows watcher path is code-reviewed only — no Windows runtime.
+- **New issue #58 (Backlog)** — separate, NOT part of #55: pre-existing
+  PTY output transport issue under a 2M-line flood (Tauri Channel
+  fetch backlog), found during #55 acceptance testing. This is the new
+  measured issue under the #52 stop rule; perf work beyond #55 now
+  needs #58 (or another measured issue).
 - **Verification (lead-run, 2026-12-27):** `cargo test` 150 passed,
   0 failed; `cargo check --all-targets` clean; `npm test` 421 passed /
   27 files (main baseline 384/26); `npm run build:react` ✓; full
@@ -32,29 +29,15 @@ see `AGENTS.md` § Board workflow for how to pick up work.
   (idle 2.76% → 2.52%; active 34.70% → 35.40%); rAF idle/settle
   identical (62.2 fps, p95 17 ms). Raw logs:
   `/tmp/flexterm-s01-profile/logs/s01-before|after`.
-  Caveats: profile ran with `WEBKIT_DISABLE_DMABUF_RENDERER=1`
-  (llama-server held ~22 GiB VRAM); active per-minute rates are not
-  apples-to-apples (raf span 20.55 s vs 35.61 s) — compare raw deltas.
-  #52 stop rule: no further perf work without a new measured issue.
-
-## How to test
-
-1. `git checkout session/s01-push-cwd-mtime`; run the built artifacts
-   from `npm run build` (or `tauri dev`) with an isolated config — do
-   not touch the live `~/.config/com.flexterm.app/config.json`.
-2. `cd` in a terminal → status bar updates instantly; `cd` in a
-   background terminal → focused path unchanged.
-3. Edit a file externally → editor shows the modified flag; own Save →
-   no false flag; Save As / closing the editor → no stale events.
-4. Alt+arrow and click-into-component → status bar refreshes.
-5. Typing echo unchanged.
 
 ## Next steps
 
-1. User tests/accepts. On acceptance: merge `session/s01-push-cwd-mtime`
-   into `main` with `fixes #55`, board → Done. On rejection: return to
-   In progress with a comment.
-2. Then **#53** (fresh-install defaults, S, Backlog).
+- **Next roadmap session: S02 — Config & shell options (#53, #56, #34,
+  #57).** Do not start unprompted. S02 has USER WORK gates that need
+  the user's decisions first: fresh-install defaults (#53), scrollback
+  scope/behaviour (#56), and confirm script name (#57).
+- #58 (PTY flood / fetch transport) is Backlog; pick it up separately
+  only when scheduled — not part of S01/S02 config work.
 
 ## Environment / cleanup state
 
@@ -67,11 +50,8 @@ see `AGENTS.md` § Board workflow for how to pick up work.
   libayatana-appindicator3-dev libxdo-dev libssl-dev librsvg2-dev
   patchelf.
 - Cleanup: live config untouched by #55 verification; no `flexterm`
-  process left running. Untracked `experiments/tauri-profile` +
-  `layout-fixtures` (left by the lead) to be removed after handover;
-  `experiments/electron-return/app` is pre-existing. Untracked
-  `experiments/` is not part of this change.
-- Other open items: #44 stay-on-Tauri decision context in
+  process left running; extracted `experiments/` removed. Other open
+  items: #44 stay-on-Tauri decision context in
   `docs/research/electron-return/`; Wayland refused; updater/signing
   parked. Deferred: flexlayout-react 0.7.15 → 0.11.2 and @xterm/xterm
   5.5 → 6.0 (reasons in `PROGRESS.md`).

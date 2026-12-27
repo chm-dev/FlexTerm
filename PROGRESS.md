@@ -5,14 +5,18 @@ done, key decisions, and outcomes. Consult on demand when you need the why or
 the proof — do **not** read this at session start; read `HANDOFF.md` first.
 
 ---
-## 2026-12-27 — S01 / #55 push-based cwd + file-mtime tracking (complete, awaiting acceptance)
+## 2026-12-27 — S01 / #55 push-based cwd + file-mtime tracking (accepted and merged)
 
 Session S01 on branch `session/s01-push-cwd-mtime` (cut from `main`
 `0b7e70c`): `b5f2807` feat(tauri) backend push, `2148a1e` docs decision
 record, `68b0557` fix backend stale mtime observation + cwd post-poll
 guard, `99d4b99` feat(renderer) push subscriptions, `64e473f` fix
 (renderer) focus refresh, watch cleanup leak, failed-save pending,
-plus this docs commit. **Not merged; no user acceptance yet.**
+plus this docs commit. **Accepted by the user 2026-12-27 and merged
+into `main` via `--no-ff` with `fixes #55`; session branch deleted;
+board Done.** Acceptance testing found a pre-existing PTY output
+transport issue under a 2M-line flood (Tauri Channel fetch backlog) —
+filed separately as issue **#58 (Backlog)**, NOT part of #55.
 
 **Decision — backend watcher for all shells (not hooks/OSC 7 on Unix).**
 A per-terminal watcher polls the *same* source as `Terminal::cwd`
