@@ -21,6 +21,9 @@ export const DEFAULT_SETTINGS = {
   quakeEdge: 'top',
   quakeHeightPercent: 50,
   editorMinimap: true,
+  // Issue #56: default for newly created terminals only (Disabled).
+  // Missing in a stored document merges onto this default.
+  saveHistoryAuto: false,
   shortcuts: { ...DEFAULT_SHORTCUTS },
 };
 

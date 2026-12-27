@@ -10,6 +10,8 @@ import { useSettings } from '../hooks/useSettings.jsx';
 import { getTheme } from '../settings/themes.js';
 import { matchesBinding } from '../platform/shortcuts';
 import { captureScrollbackLines, parseHistoryEntry } from '../platform/scrollback';
+// #56: opt-in scrollback history — per-terminal `saveHistory` flag.
+import { effectiveSaveHistory, shouldLoadHistory, shouldSaveHistory } from '../platform/terminalHistory';
 import { isExplorerOpenablePath, openCurrentPathLabel } from '../platform/explorerPath';
 import '@xterm/xterm/css/xterm.css';
 
@@ -44,6 +46,12 @@ const SEARCH_DECORATIONS = {
 // quota and oldest-first eviction are gone — files are per terminal, uncapped
 // in count, and the backend enforces a hard per-file size safety net.
 // Best-effort — a failed write is logged, never fatal.
+//
+// #56: all of this is opt-in per terminal (`saveHistory` in the tab
+// config). OFF terminals never load, restore, or write history;
+// toggling ON captures immediately and OFF deletes the file at once
+// (see the saveHistory effect above) — the flushes and load gate on
+// the current flag through `saveHistoryRef`.
 //
 // History is stored as PLAIN TEXT only (version 3). An earlier colored design
 // (v2) stored per-line attribute runs and rebuilt them as an SGR stream; that
@@ -199,7 +207,41 @@ const restorePlainLines = (terminal, lines, terminalId) => {
 const ENABLE_WEBGL = !import.meta.env.DEV
   || (typeof window !== 'undefined' && window.__FLEXTERM_WEBGL__ === true);
 
-const TerminalComponent = ({ terminalId, shellId, initialCwd, splitDisabled, onResize, onProcessExit, onSplitTerminal, onCloseTerminal, registerFocusable, unregisterFocusable }) => {
+const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory, splitDisabled, onResize, onProcessExit, onSplitTerminal, onCloseTerminal, registerFocusable, unregisterFocusable }) => {
+  // #56: per-terminal history opt-in, read from the tab config by the
+  // factory. Reactive (prop -> ref below) so a status-bar toggle
+  // starts/stops saving without remounting this component or its PTY.
+  // The mount effect below depends only on terminalId/shellId/
+  // initialCwd and reads the latest flag through `saveHistoryRef`.
+  const saveHistory = effectiveSaveHistory({ saveHistory: initialSaveHistory });
+  const saveHistoryRef = useRef(saveHistory);
+  // Race guard: the ref is flipped *before* any toggle side effect, and
+  // every flush re-checks it synchronously before dispatching, so a
+  // flush that starts before a toggle to OFF cannot write after it.
+  // The OFF delete is immediate (not deferred), so a later ON cannot
+  // be undone by a stale delete.
+  useEffect(() => {
+    const was = saveHistoryRef.current;
+    saveHistoryRef.current = saveHistory;
+    if (was === saveHistory) return; // initial mount / unrelated re-render
+    const terminal = xtermRef.current;
+    if (saveHistory && terminal) {
+      // ON: capture the current buffer immediately (not only on the
+      // next 5 s flush) so the scrollback is saved promptly.
+      persistScrollback(terminalId, terminal);
+    } else if (!saveHistory) {
+      // OFF: stop further saves (flushes check the ref) and remove
+      // this terminal's stored file now — not deferred, so a later
+      // ON cannot be undone by a stale delete.
+      try {
+        window.electronAPI?.deleteTerminalHistory?.(terminalId).catch((e) => {
+          console.warn('Scrollback remove failed:', e);
+        });
+      } catch (e) {
+        console.warn('Scrollback remove failed:', e);
+      }
+    }
+  }, [saveHistory, terminalId]);
   const terminalRef = useRef(null);
   const xtermRef = useRef(null);
   const fitAddonRef = useRef(null);
@@ -745,8 +787,13 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, splitDisabled, onR
     // reflow, and the shell's first output — the source of the "new session
     // rendered above the restored history" bug.
     // One history load per mount, shared by the restore write below and the
-    // R12 `sinceMs` spawn handshake (attemptSpawn).
-    const historyPromise = loadScrollbackHistory(terminalId);
+    // R12 `sinceMs` spawn handshake (attemptSpawn). #56: OFF terminals
+    // never load — a pre-existing file from an older build is left
+    // untouched at startup (no restore, no destructive cleanup), and
+    // sinceMs stays 0 like the no-file case.
+    const historyPromise = shouldLoadHistory(saveHistoryRef.current)
+      ? loadScrollbackHistory(terminalId)
+      : Promise.resolve(null);
 
     // Issue #58: release one PTY ack credit after xterm has parsed the
     // slice — the write callback, not the enqueue. The backend ignores
@@ -931,6 +978,10 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, splitDisabled, onR
       scrollbackDirty = true;
     });
     const flushScrollback = () => {
+      // #56: honor the current flag at flush time (timer, pagehide,
+      // visibilitychange all land here). OFF: write nothing and keep
+      // `scrollbackDirty` set so an ON toggle's next flush captures.
+      if (!shouldSaveHistory(saveHistoryRef.current)) return;
       if (!scrollbackDirty) return;
       scrollbackDirty = false;
       persistScrollback(terminalId, terminal);

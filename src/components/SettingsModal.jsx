@@ -523,6 +523,7 @@ export default function SettingsModal({ open, onClose, onSavePreset, onApplyPres
       disabledShells: [],
       quakeEdge: DEFAULT_SETTINGS.quakeEdge,
       quakeHeightPercent: DEFAULT_SETTINGS.quakeHeightPercent,
+      saveHistoryAuto: DEFAULT_SETTINGS.saveHistoryAuto,
       shortcuts: { ...DEFAULT_SHORTCUTS },
     });
     await applyQuakeShortcut(DEFAULT_SETTINGS.quakeShortcut);
@@ -685,6 +686,31 @@ export default function SettingsModal({ open, onClose, onSavePreset, onApplyPres
             {shellToggleError && (
               <div className="settings-note settings-note--error">{shellToggleError}</div>
             )}
+          </section>
+
+          <section className="settings-section">
+            <h3>Terminal</h3>
+            <div className="settings-row">
+              <label className="settings-label" htmlFor="settings-save-history-auto">
+                Terminal saves history automatically
+              </label>
+              <select
+                id="settings-save-history-auto"
+                className="settings-select"
+                value={settings.saveHistoryAuto ? 'enabled' : 'disabled'}
+                onChange={(e) =>
+                  setField({ saveHistoryAuto: e.target.value === 'enabled' })
+                }
+              >
+                <option value="disabled">Disabled</option>
+                <option value="enabled">Enabled</option>
+              </select>
+            </div>
+            <div className="settings-note">
+              Default for newly created terminals only. Existing terminals
+              keep their own history state, toggled per terminal with the
+              HST module in the status bar.
+            </div>
           </section>
 
           <CustomShellsSection />

@@ -131,6 +131,13 @@ pub struct Settings {
     pub quake_height_percent: u32,
     /// Show the Monaco minimap (code preview) in editor tabs.
     pub editor_minimap: bool,
+    /// Issue #56: default for newly created terminals — whether their
+    /// scrollback history is saved automatically. Missing (pre-#56
+    /// documents) migrates to `false` (Disabled). Existing terminal
+    /// tabs keep their own per-tab `saveHistory` flag; this only
+    /// seeds new terminals at creation.
+    #[serde(default)]
+    pub save_history_auto: bool,
     pub shortcuts: Shortcuts,
 }
 
@@ -148,6 +155,7 @@ impl Default for Settings {
             quake_edge: DEFAULT_QUAKE_EDGE.to_owned(),
             quake_height_percent: DEFAULT_QUAKE_HEIGHT_PERCENT,
             editor_minimap: true,
+            save_history_auto: false,
             shortcuts: Shortcuts::default(),
         }
     }
@@ -262,6 +270,10 @@ impl Settings {
                 "editorMinimap" => {
                     self.editor_minimap = value.as_bool().ok_or("editorMinimap must be a boolean")?;
                 }
+                "saveHistoryAuto" => {
+                    self.save_history_auto =
+                        value.as_bool().ok_or("saveHistoryAuto must be a boolean")?;
+                }
                 "defaultShell" => {
                     match value {
                         Value::Null => self.default_shell = None,
@@ -362,6 +374,8 @@ mod tests {
         assert_eq!(s.quake_shortcut, "alt+`");
         assert_eq!(s.quake_edge, "top");
         assert_eq!(s.quake_height_percent, 50);
+        // Issue #56: history saving is opt-in, off by default.
+        assert!(!s.save_history_auto);
         assert_eq!(s.shortcuts.toggle_top_bar, "ctrl+t");
         // F23: the component-focus cycle moved to alt+arrows; the tab keys
         // now drive tab navigation within the focused tabset.
@@ -698,6 +712,37 @@ mod tests {
             .is_err());
         assert!(s
             .apply_patch(&json!({ "disabledShells": [1, 2] }).as_object().unwrap().clone())
+            .is_err());
+    }
+
+    #[test]
+    fn save_history_auto_defaults_off_and_missing_field_migrates() {
+        // Issue #56: a document stored before the field existed
+        // deserialises to Disabled, not an error.
+        let s: Settings = serde_json::from_value::<Settings>(json!({ "fontSize": 18 }))
+            .unwrap()
+            .normalize();
+        assert!(!s.save_history_auto);
+        assert!(!Settings::default().save_history_auto);
+    }
+
+    #[test]
+    fn save_history_auto_patch_round_trips_and_rejects_non_bool() {
+        let mut s = Settings::default();
+        s.apply_patch(&json!({ "saveHistoryAuto": true }).as_object().unwrap().clone())
+            .unwrap();
+        s = s.normalize();
+        assert!(s.save_history_auto);
+        // Serialisation echoes the camelCase key back.
+        let value = serde_json::to_value(&s).unwrap();
+        assert_eq!(value["saveHistoryAuto"], json!(true));
+
+        s.apply_patch(&json!({ "saveHistoryAuto": false }).as_object().unwrap().clone())
+            .unwrap();
+        assert!(!s.save_history_auto);
+
+        assert!(s
+            .apply_patch(&json!({ "saveHistoryAuto": "yes" }).as_object().unwrap().clone())
             .is_err());
     }
 

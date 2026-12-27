@@ -33,6 +33,15 @@ describe('mergeSettings', () => {
     expect(DEFAULT_SETTINGS.disabledShells).toEqual([]); // defaults untouched
   });
 
+  it('defaults saveHistoryAuto to false (#56) and merges a patch', () => {
+    expect(DEFAULT_SETTINGS.saveHistoryAuto).toBe(false);
+    // A stored document from before the field existed merges onto
+    // the Disabled default.
+    expect(mergeSettings(undefined, { fontSize: 18 }).saveHistoryAuto).toBe(false);
+    expect(mergeSettings(DEFAULT_SETTINGS, { saveHistoryAuto: true }).saveHistoryAuto).toBe(true);
+    expect(DEFAULT_SETTINGS.saveHistoryAuto).toBe(false); // defaults untouched
+  });
+
   it('merges F12 quake keys and the editorMinimap key', () => {
     const next = mergeSettings(DEFAULT_SETTINGS, {
       editorMinimap: false,
