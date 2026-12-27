@@ -9,6 +9,14 @@ import { statusBarDirtyFor } from '../platform/statusBar';
 // change; this component subscribes once and keeps a one-shot
 // `get_terminal_cwd` read for the initial value on focus.
 import { cwdFromOneShot, isCwdEventForActiveTerminal } from '../platform/cwdTracking';
+// #56: HST module — per-terminal history opt-in, focused-terminal only.
+import {
+  effectiveSaveHistory,
+  historyModuleAriaLabel,
+  historyModuleLabel,
+  historyModuleTitle,
+  historyModuleVisible,
+} from '../platform/terminalHistory';
 
 // F17: a one-line status bar at the bottom of the window. It shows the
 // path of the currently focused component — the selected tab of the
@@ -30,6 +38,11 @@ import { cwdFromOneShot, isCwdEventForActiveTerminal } from '../platform/cwdTrac
 //     immediately via `dirtyTick` rather than waiting for a poll.
 //   - anything else (spreadsheet, …): empty.
 //
+// #56: a terminal focus also shows an HST module before the path
+// module — `HST: ON` / `HST: OFF` with a green / hollow status light —
+// a clickable toggle for that terminal's per-terminal scrollback
+// history (App.jsx persists the flag in the layout immediately).
+//
 // Bug 12: the dirty ● reflects the FOCUSED component only — an editor with
 // unsaved changes shows it; a terminal, spreadsheet, or no focus never does.
 // The refresh below computes it once for every branch through
@@ -46,13 +59,18 @@ import { cwdFromOneShot, isCwdEventForActiveTerminal } from '../platform/cwdTrac
 // time (a `cd` / Save As that just landed opens the new location, not the
 // last pushed one) and opens it in the file manager (Explorer on Windows).
 
-const StatusBar = ({ model, dirtyTick, isEditorDirty, layoutRevision, focusRevision = 0 }) => {
+const StatusBar = ({ model, dirtyTick, isEditorDirty, layoutRevision, focusRevision = 0, onToggleSaveHistory }) => {
   // Raw path (cwd or filePath) — the display form is derived at render
   // time (platform/displayPath.js), and the raw form is what the
   // file-manager gate / click handler consume.
   const [path, setPath] = useState('');
   const [kind, setKind] = useState(null); // 'terminal' | 'editor' | null
   const [isDirty, setIsDirty] = useState(false);
+  // #56: focused terminal's per-terminal history flag, read
+  // synchronously from the tab config in `refresh` (same source of
+  // truth as TerminalComponent). False whenever no terminal is
+  // focused; the HST module only renders for terminal focus.
+  const [saveHistory, setSaveHistory] = useState(false);
   // Latest focused component, read by the click handler and the cwd
   // subscription. `kind` is 'terminal' or 'editor'; `id` is the
   // terminal's id for a terminal focus.
@@ -101,6 +119,8 @@ const StatusBar = ({ model, dirtyTick, isEditorDirty, layoutRevision, focusRevis
       const dirty = statusBarDirtyFor(component, isEditorDirty?.(node?.getId?.()));
       setIsDirty((prev) => (prev === dirty ? prev : dirty));
       if (component === 'editor') {
+        // #56: no HST module for editors.
+        setSaveHistory((prev) => (prev === false ? prev : false));
         // Synchronous: the tab config is the source of truth.
         const filePath = node.getConfig?.()?.filePath || '';
         activeRef.current = { kind: 'editor', id: node.getId?.(), path: filePath };
@@ -110,12 +130,17 @@ const StatusBar = ({ model, dirtyTick, isEditorDirty, layoutRevision, focusRevis
       }
       if (component !== 'terminal') {
         activeRef.current = null;
+        setSaveHistory((prev) => (prev === false ? prev : false));
         setKind((prev) => (prev === null ? prev : null));
         setPath((prev) => (prev === '' ? prev : ''));
         return;
       }
       const id = node.getId?.();
       activeRef.current = { kind: 'terminal', id, path: '' };
+      // #56: synchronous read of the per-terminal flag — the toggle
+      // re-runs refresh via layoutRevision, so this updates immediately.
+      const historyEnabled = effectiveSaveHistory(node.getConfig?.());
+      setSaveHistory((prev) => (prev === historyEnabled ? prev : historyEnabled));
       setKind((prev) => (prev === 'terminal' ? prev : 'terminal'));
       if (!id) return;
       // One-shot initial value for this focus; later `cd`s arrive via
@@ -192,8 +217,38 @@ const StatusBar = ({ model, dirtyTick, isEditorDirty, layoutRevision, focusRevis
     kind === 'editor' ? parentDirectoryPath(path) : path
   );
 
+  // #56: HST module first, before the path module (folder icon / dirty
+  // dot / pwd). Visible only for a focused terminal.
+  const showHistoryModule = historyModuleVisible(kind);
+  const handleToggleHistory = () => {
+    const id = activeRef.current?.id;
+    if (id) onToggleSaveHistory?.(id);
+  };
+
   return (
     <footer className="status-bar" aria-label="Status bar">
+      {showHistoryModule && (
+        <button
+          type="button"
+          className="status-bar__history"
+          aria-pressed={saveHistory}
+          aria-label={historyModuleAriaLabel(saveHistory)}
+          title={historyModuleTitle(saveHistory)}
+          // #56 follow-up: a mouse click must toggle without focusing
+          // the button and blurring the terminal (keystrokes would
+          // stop reaching xterm). Preventing mousedown default keeps
+          // focus in xterm; Tab/Enter/Space activation is untouched
+          // (keyboard focus still works).
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={handleToggleHistory}
+        >
+          <span
+            className={`status-bar__history-light${saveHistory ? ' status-bar__history-light--on' : ''}`}
+            aria-hidden="true"
+          />
+          {historyModuleLabel(saveHistory)}
+        </button>
+      )}
       {showFolderIcon && (
         <button
           type="button"

@@ -14,10 +14,16 @@ export const DEFAULT_SETTINGS = {
   fontSize: 14,
   cursorBlink: true,
   defaultShell: null,
+  // Issue #34: built-in/detected shell ids the user disabled. Empty = all
+  // enabled (the migration default for configs stored before the field).
+  disabledShells: [],
   quakeShortcut: 'alt+`',
   quakeEdge: 'top',
   quakeHeightPercent: 50,
   editorMinimap: true,
+  // Issue #56: default for newly created terminals only (Disabled).
+  // Missing in a stored document merges onto this default.
+  saveHistoryAuto: false,
   shortcuts: { ...DEFAULT_SHORTCUTS },
 };
 

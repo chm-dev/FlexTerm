@@ -103,8 +103,14 @@ pub fn create_terminal(
     }
 
     // F11: custom profiles resolve alongside the built-ins; a missing
-    // executable falls through to the default shell, as before.
-    let Some(shell) = shells::get(shell_id.as_deref(), &state.config.get_custom_shells()) else {
+    // executable falls through to the default shell, as before. Issue #34:
+    // a disabled built-in (explicit id or stale default) also falls through
+    // to the first enabled shell — already-running terminals are unaffected.
+    let Some(shell) = shells::get(
+        shell_id.as_deref(),
+        &state.config.get_custom_shells(),
+        &state.config.get_settings().disabled_shells,
+    ) else {
         state.terminals.close(&terminal_id);
         return err("No valid shell configuration found");
     };

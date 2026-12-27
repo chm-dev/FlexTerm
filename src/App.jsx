@@ -46,6 +46,15 @@ import { editorConfigForLayout, editorStateForLayout } from './platform/editorLa
 // when a file is opened (Open dialog / native drag-drop) so the tab mounts
 // with it and `buildLayoutJson` can persist it.
 import { languageForFileName } from './platform/editorLanguage';
+// #53: fresh-install default layout (50/50) + editor help seed; #56:
+// per-terminal `saveHistory` flag helpers for every creation path.
+import { buildDefaultLayoutJson, freshInstallEditorStates } from './platform/defaultLayout';
+import {
+  effectiveSaveHistory,
+  normalizeTerminalHistoryConfig,
+  saveHistoryForNewTerminal,
+  terminalConfigWithSaveHistory,
+} from './platform/terminalHistory';
 // File-drop (drag a text file from the OS file manager onto the layout opens
 // it in an editor): the native Tauri drag-drop handler supplies the real
 // path; these helpers classify a read failure and derive the tab name (pure,
@@ -142,7 +151,7 @@ const synthesizeMouse = (type, clientX, clientY) => {
 };
 
 const App = () => {
-  const { settings, applyLocalPatch, applyPatch } = useSettings();
+  const { settings, ready: settingsReady, applyLocalPatch, applyPatch } = useSettings();
   const layoutRef = useRef(null);
   // Latest `model`, for handlers that must not re-subscribe when the model
   // swaps (the native file-drag controller, created once below).
@@ -284,46 +293,15 @@ const App = () => {
   const [exitToasts, setExitToasts] = useState([]);
   const exitToastSeq = useRef(0);
 
-  // Default layout configuration. The seed terminal tab deliberately carries
-  // no `shellId`: the backend picks the platform default when it is absent
-  // (the detected $SHELL on Linux, cmd on Windows), so the same default
-  // layout works on both. `settings.defaultShell` still overrides at
-  // creation time in the new-tab paths below.
-  const defaultJson = {
-    global: { ...DEFAULT_GLOBAL_OPTIONS },
-      borders: [],
-      layout: {
-        type: 'row',
-        weight: 100,
-        children: [
-          {
-            type: 'tabset',
-            weight: 70,
-            children: [
-               {
-                 type: 'tab',
-                 name: 'Terminal',
-                 component: 'terminal',
-                 id: 'terminal-1'
-               }
-            ]
-          },
-          {
-            type: 'tabset',
-            weight: 30,
-            children: [
-              {
-                type: 'tab',
-                name: 'Editor',
-                component: 'editor',
-                id: 'editor-1'
-              }
-            ]
-          }
-        ]
-      }    };
-    // Don't create model fromJson here yet
-  // }); REMOVE THIS
+  // Default layout configuration (#53): built by platform/defaultLayout.js —
+  // Terminal and Editor side by side, 50% / 50%, Terminal left. The seed
+  // terminal tab deliberately carries no `shellId`: the backend picks the
+  // platform default when it is absent (the detected $SHELL on Linux, cmd
+  // on Windows), so the same default layout works on both. It does carry
+  // an explicit `saveHistory` (#56) stamped from the global default when
+  // the fallback runs (settings-ready, see loadLayout below). The
+  // editor tab's help text is seeded via `freshInstallEditorStates`
+  // there, not via the tab config.
 
   // Bug A: keep flexlayout's active tabset in sync with the component-focus
   // cycle. flexlayout updates the active tabset on mouse interaction (tab
@@ -414,6 +392,11 @@ const App = () => {
           if (!isNaN(num) && num > maxEdit) maxEdit = num;
 
         } else if (node.component === 'terminal') {
+          // #56: make the per-terminal `saveHistory` flag explicit on
+          // restore. Legacy tabs without the key become explicit OFF
+          // (never the global default), so a later global change
+          // cannot flip them; explicit booleans are preserved.
+          node.config = normalizeTerminalHistoryConfig(node.config);
           // Terminal tab names are shell-based ("cmd", "bash 2",
           // "windows powershell"), so the load-time counter must come
           // from the tab id (`terminal-<n>`), not parseInt on the
@@ -467,11 +450,19 @@ const App = () => {
     setSpreadsheetCounter(maxSpreadsheet || 1);   // Fallback to 1
   }, []);
 
+  // Wait for settings first: the fresh-install fallback stamps
+  // terminal-1's `saveHistory` from the persisted global default
+  // (#56), which is only known once `getSettings` has resolved.
+  // `ready` flips in a `finally`, so a failed load still proceeds
+  // with the renderer defaults (OFF).
   useEffect(() => {
+    if (!settingsReady) return;
+    let cancelled = false;
     const loadLayout = async () => {
       if (window.electronAPI && window.electronAPI.loadLayout) {
         try {
           const result = await window.electronAPI.loadLayout();
+          if (cancelled) return;
           if (result.success && result.layoutJson) {
             console.log('Loaded layout from store:', result.layoutJson);
             applyLayoutJson(result.layoutJson);
@@ -483,14 +474,25 @@ const App = () => {
           console.error('Error calling loadLayout:', err);
         }
       }
-      // If load failed or no saved layout, use default
+      // If load failed or no saved layout, use default (#53: 50/50 +
+      // help-seeded editor; #56: saveHistory from the global default).
       console.log('Using default layout');
-      setModel(Model.fromJson(defaultJson));
+      const editorStatesSeed = freshInstallEditorStates();
+      setEditorStates(editorStatesSeed);
+      editorStatesRef.current = editorStatesSeed;
+      setModel(Model.fromJson(buildDefaultLayoutJson(
+        DEFAULT_GLOBAL_OPTIONS,
+        saveHistoryForNewTerminal(settings),
+      )));
       setTerminalCounter(1); // Reset counters for default layout
       setEditorCounter(1);   // Reset counters for default layout
     };
     loadLayout();
-  }, []); // Empty dependency array ensures this runs only once on mount
+    return () => { cancelled = true; };
+    // Run once, when settings are ready; the closure captures the
+    // loaded settings for the fallback stamp.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settingsReady]);
 
   // Unified tab naming: fill `shellsNamesRef` (id → name) with every available
   // shell — built-ins and custom F11 profiles — so `nextTerminalTabName` can
@@ -647,17 +649,17 @@ const App = () => {
       component: 'terminal',
       id: `terminal-${newCounter}`
     };
-    const config = {};
+    // #56: new terminals take the global default — not the source
+    // terminal's flag — so every creation path initialises alike.
+    const config = { saveHistory: saveHistoryForNewTerminal(settings) };
     if (shell) config.shellId = shell;
     if (cwd) config.cwd = cwd;
-    if (Object.keys(config).length > 0) {
-      tab.config = config;
-    }
+    tab.config = config;
 
     model.doAction(
       Actions.addNode(tab, activeTabset.getId(), DockLocation.RIGHT, -1, true)
     );
-  }, [model, terminalCounter, settings.defaultShell, requestFocus]);
+  }, [model, terminalCounter, settings, requestFocus]);
 
   // F3: close the selected node in the active tabset — the same path the tab
   // context menu's "Close" uses (`handleTerminalProcessExit`). Defined before
@@ -1113,6 +1115,9 @@ const App = () => {
               terminalId={id}
               shellId={config?.shellId}
               initialCwd={config?.cwd}
+              // #56: reactive per-terminal flag; a status-bar toggle
+              // re-renders this prop without remounting (key is the id).
+              initialSaveHistory={config?.saveHistory}
               // Bug 7: disable the context-menu Split item while this
               // terminal's tabset is maximized (a split there is a no-op).
               // The factory runs on every Layout render (App re-renders on
@@ -1123,6 +1128,9 @@ const App = () => {
               onProcessExit={handleTerminalExitEvent}
               onSplitTerminal={() => addSplitTerminal(undefined, id)}
               onCloseTerminal={() => handleTerminalProcessExit(id)}
+              // #56: terminal context-menu toggle — same handler as the
+              // status-bar HST module (no duplicated persistence logic).
+              onToggleSaveHistory={handleToggleTerminalHistory}
               registerFocusable={registerFocusable}
               unregisterFocusable={unregisterFocusable}
             />
@@ -1167,6 +1175,22 @@ const App = () => {
         return <div>Unknown component: {component}</div>;
     }
   };
+  // #56: status-bar HST toggle. Flips the terminal tab's `saveHistory`
+  // config via updateNodeAttributes, which `handleModelChange` saves
+  // immediately (persisting across restarts). TerminalComponent reads
+  // the new prop reactively and starts/stops history without
+  // remounting the PTY.
+  const handleToggleTerminalHistory = (terminalId) => {
+    if (!model) return;
+    const node = model.getNodeById?.(terminalId);
+    if (!node || node.getComponent?.() !== 'terminal') return;
+    const config = terminalConfigWithSaveHistory(
+      node.getConfig?.() || {},
+      !effectiveSaveHistory(node.getConfig?.()),
+    );
+    model.doAction(Actions.updateNodeAttributes(terminalId, { config }));
+  };
+
   const handleTerminalResize = (terminalId, cols, rows) => {
     if (window.electronAPI) {
       window.electronAPI.resizeTerminal(terminalId, cols, rows);
@@ -1385,14 +1409,13 @@ const App = () => {
       component: 'terminal',
       id: `terminal-${newCounter}`
     };
-    // Honour the configured default shell (D23); no config means the backend
-    // picks the first available shell, as before.
-    const config = {};
+    // Honour the configured default shell (D23); no shellId means the
+    // backend picks the first available shell, as before. #56:
+    // saveHistory is always stamped explicitly from the global default.
+    const config = { saveHistory: saveHistoryForNewTerminal(settings) };
     if (settings.defaultShell) config.shellId = settings.defaultShell;
     if (cwd) config.cwd = cwd;
-    if (Object.keys(config).length > 0) {
-      tab.config = config;
-    }
+    tab.config = config;
 
     layoutRef.current.addTabToActiveTabSet(tab);
   };
@@ -1502,8 +1525,10 @@ const App = () => {
         component: 'terminal',
         id: `terminal-${newCounter}`,
       };
+      // #56: always stamp saveHistory from the global default.
+      json.config = { saveHistory: saveHistoryForNewTerminal(settings) };
       if (settings.defaultShell) {
-        json.config = { shellId: settings.defaultShell };
+        json.config.shellId = settings.defaultShell;
       }
     } else if (componentType === 'editor') {
       const newCounter = editorCounter + 1;
@@ -1544,7 +1569,8 @@ const App = () => {
         name: nextTerminalTabName(shell.id),
         component: 'terminal',
         id: `terminal-${newCounter}`,
-        config: { shellId: shell.id },
+        // #56: shell drags are new terminals too — global default.
+        config: terminalConfigWithSaveHistory({ shellId: shell.id }, saveHistoryForNewTerminal(settings)),
       },
       onDrop: (node) => {
         if (node?.getId?.()) requestFocus(node.getId());
@@ -1986,6 +2012,7 @@ const App = () => {
           isEditorDirty={isEditorDirty}
           layoutRevision={layoutRevision}
           focusRevision={focusRevision}
+          onToggleSaveHistory={handleToggleTerminalHistory}
         />
       </Suspense>
       {settingsOpen && (

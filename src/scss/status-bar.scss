@@ -24,6 +24,51 @@
   font-size   : 12px;
   user-select : none;
 
+  // #56: HST history toggle for the focused terminal, before the
+  // path module. The border-right is the subtle vertical separator
+  // between the history module and the path group that follows it.
+  &__history {
+    flex        : 0 0 auto;
+    display     : inline-flex;
+    align-items : center;
+    gap         : 5px;
+    padding     : 3px 8px 3px 4px;
+    margin      : 0;
+    background  : transparent;
+    border      : none;
+    border-right: 1px solid var(--border-color);
+    border-radius: 3px;
+    color       : inherit;
+    cursor      : pointer;
+    font        : inherit;
+    line-height : 1;
+
+    &:hover {
+      background: var(--hover-bg);
+    }
+
+    &:focus-visible {
+      outline        : 2px solid var(--accent-color);
+      outline-offset : -2px;
+    }
+  }
+
+  // Status light before the HST text: filled green when on, hollow
+  // with a border when off.
+  &__history-light {
+    flex       : 0 0 auto;
+    width      : 8px;
+    height     : 8px;
+    border-radius: 50%;
+    background : transparent;
+    border     : 1px solid var(--text-secondary);
+
+    &--on {
+      background: #3fb950;
+      border-color: #3fb950;
+    }
+  }
+
   // Folder icon before the path; only rendered when the path is a
   // Windows-local directory Explorer can open.
   &__open {

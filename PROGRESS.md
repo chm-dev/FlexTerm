@@ -5,6 +5,108 @@ done, key decisions, and outcomes. Consult on demand when you need the why or
 the proof — do **not** read this at session start; read `HANDOFF.md` first.
 
 ---
+## 2026-12-27 — S02 config & shell options: #53/#56/#34/#57 (accepted and merged)
+
+Session S02 on branch `session/s02-config-shell-options` (cut from
+`main` `8ca8cc5`, which already has S01/#55 and #58 merged): `8c7839f`
+feat(#34) disable built-in/detected shells, `6eb712a` chore(#57)
+`build:unpackaged`, `05db0b6` feat(#53/#56) fresh-install defaults +
+opt-in scrollback history, `eae5d53` fix(#56) HST focus follow-up,
+`2454437` feat(#56) checkbox setting + context-menu toggle (rework
+after the first handover, on the user's #56 feedback), `edba851`
+feat(#56) context-menu action labels (second user-feedback rework),
+plus docs commits. **Accepted by the user 2026-12-27 after tests were
+green and merged into `main` via `--no-ff` with `fixes #34 #53 #56 #57`;
+session branch deleted; issues closed; board Done.** The issues went
+In progress → In review at each handover (#56 back to In review after
+each rework). #53/#56 decisions recorded as exact comments on the
+issues, including the rework decisions on #56 (latest:
+https://github.com/chm-dev/FlexTerm/issues/56#issuecomment-8124142340).
+
+**#34 — disable shells.** New setting `disabledShells` (missing =
+all enabled). One centralized, order-preserving backend filter feeds
+pickers and shell actions, and spawn resolution skips disabled shells
+(disabled/default/stale falls back to an enabled one). Settings
+Shell-section checkboxes toggle membership; running terminals are
+untouched. Backend last-shell guard rejects disabling every detected
+built-in unless a usable custom profile remains; the UI is more
+conservative and cannot uncheck the last built-in even when a custom
+shell exists. Windows compile-audited only.
+
+**#57 — unpackaged build.** `npm run build:unpackaged` =
+`tauri build --no-bundle`; verified release binary produced with zero
+new bundle artifacts.
+
+**#53 — fresh-install defaults.** Default layout is a 50/50
+Terminal/Editor row; the fresh-install editor tab seeds a plaintext
+help buffer; generic new editor tabs open empty (JS welcome snippet
+removed). Existing saved layouts untouched.
+
+**#56 — opt-in terminal history.** Global `saveHistoryAuto` (default
+false in Rust + renderer; Settings shows it as a checkbox, label
+"Terminal saves history automatically"); per-terminal tab config
+`saveHistory`, inherited from the global at creation; legacy/restored
+tabs without the flag normalize to OFF. HST status-bar module for
+focused terminals only, before the current path: green filled light
+ON / hollow bordered light OFF, clickable button with a subtle
+vertical separator. The per-terminal toggle is also in the terminal right-click
+context menu as a plain item with dynamic action labels —
+`Enable scrollback saving` when OFF, `Disable scrollback saving`
+when ON (no checkmark) — same App handler as HST, so HST/menu/
+settings stay in sync. Toggling OFF deletes the terminal's history
+file; ON captures the current buffer; no load/save when OFF.
+Follow-up `eae5d53`: `onMouseDown` prevention keeps terminal focus
+on HST mouse click. Rework `2454437` (user feedback after the first
+handover): global setting changed from an Enabled/Disabled select
+to a checkbox, and the context-menu toggle was added (JS/JSX/SCSS
+only). Rework `edba851` (second user-feedback rework): the
+context-menu item switched from checkmark/checkbox semantics to
+the action labels above, via the tested `contextMenuHistoryLabel`
+helper; dead CSS removed.
+
+**Verification (lead-run, final after the second rework).**
+`npm test` **451 passed / 29 files** (one new
+`contextMenuHistoryLabel` test); full `npm run build` ✓ (deb
+9.46 MiB, AppImage 91.69 MiB); `cargo test` **166 passed** and
+`cargo check --all-targets` clean (unchanged — the rework touched
+only JS/JSX/SCSS); `build:unpackaged` verified earlier. **No live
+app was launched; live config untouched. No Windows runtime**
+(Windows compile-audited only).
+
+**Residuals / open risks.** (1) #34: UI's conservative last-built-in
+guard vs backend's usable-custom allowance — UI will not let the user
+reach the state the backend would allow. (2) #56 history toggle/state
+machine was unit-tested only in the lead's verification; the user's
+acceptance confirmed the live tests are green. (3) A save already in flight
+when toggling OFF could theoretically land after the delete, though
+future flushes are gated OFF. HST focus behaviour fixed by
+`onMouseDown` prevention.
+
+**Worker performance report.** `s02-w1-setup` (task-1): stopped by
+the user before it acted, in the earlier model-route mismatch (the
+worker ran on the fallback route while the user required glimmer);
+claimed task-1 but made no repo/board changes; lead released the
+task; grade **F** by the rubric (stopped — not a work-quality
+failure). `s02-w1-setup2` (tasks 1, 6, 13): set up branch, exact decision
+comments on #53/#56, moved all four issues to In progress; also
+handled the merge/close/push/branch delete (task-13); all
+claimed/completed, no rework; grade **A**. Lesson: an isolated
+setup task with verbatim comment text made branch/board state cheap
+to verify. `s02-w2-shell-build` (task-2): implemented #34 + #57;
+claimed/completed; tests passed; clear report; no rework; grade
+**A**. Lesson: put the shell-filter at one backend choke point so
+pickers/actions all follow. `s02-w3-defaults-history` (tasks 3, 4, 8, 10): implemented #53 +
+#56, the HST focus follow-up, the user-requested #56 rework
+(task-8, checkbox setting + context-menu toggle, implemented
+cleanly), and the action-label rework (task-10, implemented
+cleanly); all claimed/completed; one lead-found HST mouse-click
+focus gap required a follow-up commit; grade **B** (for the earlier
+HST focus follow-up). Lesson: check focus side effects of new
+status-bar controls before handover. `s02-w4-docs` (tasks 5, 7, 9, 11, 12): handover docs, In-review
+accuracy fix, the two rework handovers, and this acceptance
+documentation; all claimed/completed; grade **A**.
+
+---
 ## 2026-12-27 — #58 PTY output flood: Channel fetch queue hang (fix on branch, handed over)
 
 Adhoc single-issue session on branch `fix/58-pty-output-flood` (from

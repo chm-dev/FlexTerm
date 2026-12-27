@@ -116,6 +116,14 @@ pub struct Settings {
     pub cursor_blink: bool,
     /// `None` → backend picks the default shell (`shells::get(None)`).
     pub default_shell: Option<String>,
+    /// Issue #34: ids of built-in/detected shells the user has disabled.
+    /// Missing/empty (the default) means every detected shell is enabled, so
+    /// existing configs migrate cleanly. A disabled id is hidden from every
+    /// picker and never launched (see `shells::get`); it is inert when no
+    /// shell with that id is currently detected. Custom profiles are not
+    /// listed here — they are out of scope for #34 and always available.
+    #[serde(default)]
+    pub disabled_shells: Vec<String>,
     pub quake_shortcut: String,
     /// F12: which screen edge the quake window slides from.
     pub quake_edge: String,
@@ -123,6 +131,13 @@ pub struct Settings {
     pub quake_height_percent: u32,
     /// Show the Monaco minimap (code preview) in editor tabs.
     pub editor_minimap: bool,
+    /// Issue #56: default for newly created terminals — whether their
+    /// scrollback history is saved automatically. Missing (pre-#56
+    /// documents) migrates to `false` (Disabled). Existing terminal
+    /// tabs keep their own per-tab `saveHistory` flag; this only
+    /// seeds new terminals at creation.
+    #[serde(default)]
+    pub save_history_auto: bool,
     pub shortcuts: Shortcuts,
 }
 
@@ -135,10 +150,12 @@ impl Default for Settings {
             font_size: DEFAULT_FONT_SIZE,
             cursor_blink: true,
             default_shell: None,
+            disabled_shells: Vec::new(),
             quake_shortcut: DEFAULT_QUAKE_SHORTCUT.to_owned(),
             quake_edge: DEFAULT_QUAKE_EDGE.to_owned(),
             quake_height_percent: DEFAULT_QUAKE_HEIGHT_PERCENT,
             editor_minimap: true,
+            save_history_auto: false,
             shortcuts: Shortcuts::default(),
         }
     }
@@ -174,6 +191,27 @@ impl Settings {
         self.quake_height_percent = self
             .quake_height_percent
             .clamp(MIN_QUAKE_HEIGHT_PERCENT, MAX_QUAKE_HEIGHT_PERCENT);
+
+        // Issue #34: clean the disabled list (trim, drop empties, dedupe
+        // preserving first-seen order) and never keep a default shell that
+        // is disabled — `None` falls back to the backend default
+        // (`shells::get(None)`), which only picks enabled shells. This runs
+        // on load as well as after every patch, so a hand-edited or stale
+        // document self-heals instead of launching a disabled shell.
+        let mut seen: Vec<String> = Vec::new();
+        for id in self.disabled_shells.iter().map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()) {
+            if !seen.contains(&id) {
+                seen.push(id);
+            }
+        }
+        self.disabled_shells = seen;
+        if self
+            .default_shell
+            .as_deref()
+            .is_some_and(|id| self.disabled_shells.iter().any(|d| d == id))
+        {
+            self.default_shell = None;
+        }
 
         // F23 migration: the tab keys (`ctrl+tab` / `ctrl+shift+tab`) moved
         // from the component-focus cycle to tab navigation (tab_next /
@@ -232,12 +270,26 @@ impl Settings {
                 "editorMinimap" => {
                     self.editor_minimap = value.as_bool().ok_or("editorMinimap must be a boolean")?;
                 }
+                "saveHistoryAuto" => {
+                    self.save_history_auto =
+                        value.as_bool().ok_or("saveHistoryAuto must be a boolean")?;
+                }
                 "defaultShell" => {
                     match value {
                         Value::Null => self.default_shell = None,
                         Value::String(id) => self.default_shell = Some(id.clone()),
                         _ => return Err("defaultShell must be a string or null".to_owned()),
                     }
+                }
+                "disabledShells" => {
+                    let Value::Array(ids) = value else {
+                        return Err("disabledShells must be an array".to_owned());
+                    };
+                    let mut parsed = Vec::with_capacity(ids.len());
+                    for id in ids {
+                        parsed.push(id.as_str().ok_or("disabledShells must be an array of strings")?.to_owned());
+                    }
+                    self.disabled_shells = parsed;
                 }
                 "shortcuts" => {
                     let Value::Object(map) = value else {
@@ -322,6 +374,8 @@ mod tests {
         assert_eq!(s.quake_shortcut, "alt+`");
         assert_eq!(s.quake_edge, "top");
         assert_eq!(s.quake_height_percent, 50);
+        // Issue #56: history saving is opt-in, off by default.
+        assert!(!s.save_history_auto);
         assert_eq!(s.shortcuts.toggle_top_bar, "ctrl+t");
         // F23: the component-focus cycle moved to alt+arrows; the tab keys
         // now drive tab navigation within the focused tabset.
@@ -609,6 +663,87 @@ mod tests {
         let s: Settings = serde_json::from_value::<Settings>(stored).unwrap().normalize();
         assert_eq!(s.shortcuts.close_tab, "ctrl+w"); // defaults intact
         assert_eq!(s.shortcuts.copy_selection, "ctrl+shift+c");
+    }
+
+    #[test]
+    fn disabled_shells_default_empty_and_missing_field_migrates() {
+        // Issue #34: a document stored before the field existed deserialises
+        // to the empty (all enabled) default, not an error.
+        let s: Settings = serde_json::from_value::<Settings>(json!({ "fontSize": 18 }))
+            .unwrap()
+            .normalize();
+        assert_eq!(s.disabled_shells, Vec::<String>::new());
+        assert_eq!(Settings::default().disabled_shells, Vec::<String>::new());
+    }
+
+    #[test]
+    fn disabled_shells_patch_normalises_and_clears_a_disabled_default() {
+        let mut s = Settings::default();
+        s.apply_patch(
+            &json!({ "defaultShell": "zsh", "disabledShells": [" zsh ", "fish", "fish", "", "  "] })
+                .as_object()
+                .unwrap()
+                .clone(),
+        )
+        .unwrap();
+        s = s.normalize();
+        // Trimmed, empties dropped, duplicates removed (first-seen order).
+        assert_eq!(s.disabled_shells, vec!["zsh", "fish"]);
+        // The configured default became disabled: cleared to Auto, not kept.
+        assert_eq!(s.default_shell, None);
+
+        // A default that is *not* disabled survives a disabledShells patch.
+        let mut s = Settings::default();
+        s.apply_patch(
+            &json!({ "defaultShell": "bash", "disabledShells": ["zsh"] })
+                .as_object()
+                .unwrap()
+                .clone(),
+        )
+        .unwrap();
+        s = s.normalize();
+        assert_eq!(s.default_shell.as_deref(), Some("bash"));
+        assert_eq!(s.disabled_shells, vec!["zsh"]);
+
+        // Non-array / non-string values are rejected, not coerced.
+        let mut s = Settings::default();
+        assert!(s
+            .apply_patch(&json!({ "disabledShells": "zsh" }).as_object().unwrap().clone())
+            .is_err());
+        assert!(s
+            .apply_patch(&json!({ "disabledShells": [1, 2] }).as_object().unwrap().clone())
+            .is_err());
+    }
+
+    #[test]
+    fn save_history_auto_defaults_off_and_missing_field_migrates() {
+        // Issue #56: a document stored before the field existed
+        // deserialises to Disabled, not an error.
+        let s: Settings = serde_json::from_value::<Settings>(json!({ "fontSize": 18 }))
+            .unwrap()
+            .normalize();
+        assert!(!s.save_history_auto);
+        assert!(!Settings::default().save_history_auto);
+    }
+
+    #[test]
+    fn save_history_auto_patch_round_trips_and_rejects_non_bool() {
+        let mut s = Settings::default();
+        s.apply_patch(&json!({ "saveHistoryAuto": true }).as_object().unwrap().clone())
+            .unwrap();
+        s = s.normalize();
+        assert!(s.save_history_auto);
+        // Serialisation echoes the camelCase key back.
+        let value = serde_json::to_value(&s).unwrap();
+        assert_eq!(value["saveHistoryAuto"], json!(true));
+
+        s.apply_patch(&json!({ "saveHistoryAuto": false }).as_object().unwrap().clone())
+            .unwrap();
+        assert!(!s.save_history_auto);
+
+        assert!(s
+            .apply_patch(&json!({ "saveHistoryAuto": "yes" }).as_object().unwrap().clone())
+            .is_err());
     }
 
     #[test]

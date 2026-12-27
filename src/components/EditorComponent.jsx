@@ -46,6 +46,9 @@ import { fileBaseName } from '../platform/fileDrop.js';
 // Bug 8: `editorLanguageOptions` feeds the dropdown so every id the map can
 // produce is selectable; `languageForFileName` resolves a path's language.
 import { editorLanguageOptions, languageForFileName } from '../platform/editorLanguage.js';
+// #53: generic new-editor-tab content (empty; fresh-install help is
+// seeded separately via `initialContent`).
+import { GENERIC_EDITOR_INITIAL_CONTENT } from '../platform/editorDefaults';
 
 // Provide a no-op blob worker so Monaco can "create" workers without erroring.
 // In Electron + Vite dev mode, the real worker bundles are served as HTML (404),
@@ -72,7 +75,9 @@ loader.config({ monaco });
 // restored language (e.g. `bat` for a .bat tab) is always a selectable option.
 const EDITOR_LANGUAGES = editorLanguageOptions();
 
-const WELCOME_CONTENT = '// Welcome to FlexTerm Editor\n// Start typing your code here...\n\nfunction hello() {\n  console.log("Hello, World!");\n}\n\nhello();';
+// #53: a new editor tab opens empty (GENERIC_EDITOR_INITIAL_CONTENT).
+// The help/welcome text lives only in the fresh-install default tab
+// (platform/defaultLayout.js), seeded through `initialContent`.
 
 const EditorComponent = ({
   editorId,
@@ -98,7 +103,7 @@ const EditorComponent = ({
   // the live buffer differs from the load/save baseline, false otherwise).
   onDirtyChange
 }) => {
-  const [code, setCode] = useState(initialContent !== undefined ? initialContent : (filePath ? '' : WELCOME_CONTENT));
+  const [code, setCode] = useState(initialContent !== undefined ? initialContent : GENERIC_EDITOR_INITIAL_CONTENT);
   const [language, setLanguage] = useState(initialLanguage || 'javascript');
   // Bug 11: has the tab's initial content settled? A restored file-backed tab
   // (filePath set, no pre-read `initialContent`) starts false and defers its

@@ -11,16 +11,29 @@ use super::{err, ok};
 use crate::shells::{self, CustomShell};
 use crate::state::AppState;
 
-/// `{success:true, shells:[ShellDef]}` — the built-ins (existence-filtered,
-/// ordered) followed by the custom profiles whose executable exists, so the
-/// TopBar shell buttons and the Settings default-shell dropdown pick both up
-/// with no renderer change (plan §3.1 row 5 contract unchanged).
+/// `{success:true, shells:[ShellDef], builtinShells:[ShellDef],
+/// disabledShells:[String]}` — `shells` is the picker list: built-ins
+/// (existence-filtered, ordered, and minus the user's `disabledShells`
+/// (issue #34)) followed by the custom profiles whose executable exists, so
+/// the TopBar shell buttons and the Settings default-shell dropdown pick both
+/// up with no renderer change (plan §3.1 row 5 contract unchanged).
+/// `builtinShells` is the *unfiltered* built-in list (same order) and
+/// `disabledShells` the stored list, so the Settings enable/disable toggles
+/// can show disabled shells too — `shells` alone would hide them. Custom
+/// profiles are out of scope for #34 and appear only in `shells`.
 #[tauri::command]
 pub fn get_available_shells(state: State<'_, AppState>) -> Value {
     let custom = state.config.get_custom_shells();
-    let merged = shells::available_with_custom(&custom);
+    let disabled_shells = state.config.get_settings().disabled_shells;
+    let merged = shells::available_with_custom(&custom, &disabled_shells);
     let shells = serde_json::to_value(merged).unwrap_or_else(|_| Value::Array(vec![]));
-    ok(&[("shells", shells)])
+    let builtin = serde_json::to_value(shells::available())
+        .unwrap_or_else(|_| Value::Array(vec![]));
+    ok(&[
+        ("shells", shells),
+        ("builtinShells", builtin),
+        ("disabledShells", serde_json::to_value(disabled_shells).unwrap_or(Value::Array(vec![]))),
+    ])
 }
 
 /// F11: the raw stored profiles (`{success:true, shells:[CustomShell]}`). The

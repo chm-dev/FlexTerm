@@ -40,13 +40,28 @@ pub fn save_settings(state: State<'_, AppState>, patch: Value) -> Value {
 
     // The shell id must exist among the detected shells or the custom
     // profiles (F11), otherwise every new terminal would silently fall back
-    // to `cmd`.
+    // to `cmd`. Checked against the *unfiltered* list: a default that became
+    // disabled is cleared by `normalize` below (Auto fallback), not rejected.
     if let Some(shell) = settings.default_shell.as_deref() {
         let known = crate::shells::available().iter().any(|s| s.id == shell)
             || state.config.get_custom_shells().iter().any(|s| s.id == shell);
         if !known {
             return err(format!("unknown shell '{shell}'"));
         }
+    }
+
+    // Issue #34 last-shell guard: a patch that would disable every detected
+    // built-in is rejected (nothing is persisted) unless a usable custom
+    // profile remains, so the user can never be left with zero usable shells.
+    // Disabling shells never touches already-running terminals. A host with
+    // no detected shells at all keeps the pre-existing behaviour (there is
+    // nothing this guard could protect).
+    let detected = crate::shells::available();
+    if !detected.is_empty()
+        && crate::shells::filter_enabled(detected, &settings.disabled_shells).is_empty()
+        && !crate::shells::has_usable_custom(&state.config.get_custom_shells())
+    {
+        return err("at least one shell must remain enabled".to_owned());
     }
 
     let settings = settings.normalize();

@@ -2623,7 +2623,7 @@ mod tests {
     #[cfg(windows)]
     #[ignore = "live shell verification (machine-dependent); run with --ignored"]
     fn f16_live_cmd_emits_osc7() {
-        let shell = shells::get(Some("cmd"), &[]).expect("cmd available");
+        let shell = shells::get(Some("cmd"), &[], &[]).expect("cmd available");
         let hooked = shells::with_cwd_hook(&shell, None);
         // `/D` disables registry AutoRun (Clink on this machine), isolating the
         // hook mechanism. The app itself does not pass /D.
@@ -2647,7 +2647,7 @@ mod tests {
     #[cfg(windows)]
     #[ignore = "live shell verification (machine-dependent); run with --ignored"]
     fn f16_live_wsl_emits_osc7() {
-        let shell = shells::get(Some("wsl"), &[]).expect("wsl available");
+        let shell = shells::get(Some("wsl"), &[], &[]).expect("wsl available");
         let hooked = shells::with_cwd_hook(&shell, None);
         let out = capture_pty_output(
             &hooked.executable,
@@ -2669,7 +2669,7 @@ mod tests {
     #[cfg(windows)]
     #[ignore = "live shell verification (machine-dependent); run with --ignored"]
     fn f16_live_wsl_inherits_cwd() {
-        let shell = shells::get(Some("wsl"), &[]).expect("wsl available");
+        let shell = shells::get(Some("wsl"), &[], &[]).expect("wsl available");
         let hooked = shells::with_cwd_hook(&shell, Some("/tmp"));
         let out = capture_pty_output(
             &hooked.executable,
