@@ -4,6 +4,7 @@
 
 import { describe, it, expect } from 'vitest';
 import {
+  contextMenuHistoryLabel,
   effectiveSaveHistory,
   historyModuleAriaLabel,
   historyModuleLabel,
@@ -79,6 +80,13 @@ describe('history load/save gating', () => {
     expect(shouldSaveHistory(true)).toBe(true);
     expect(shouldLoadHistory(false)).toBe(false);
     expect(shouldSaveHistory(false)).toBe(false);
+  });
+});
+
+describe('contextMenuHistoryLabel (action semantics)', () => {
+  it('names the action the click performs: Enable when OFF, Disable when ON', () => {
+    expect(contextMenuHistoryLabel(false)).toBe('Enable scrollback saving');
+    expect(contextMenuHistoryLabel(true)).toBe('Disable scrollback saving');
   });
 });
 

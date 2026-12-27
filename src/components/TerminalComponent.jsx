@@ -11,7 +11,7 @@ import { getTheme } from '../settings/themes.js';
 import { matchesBinding } from '../platform/shortcuts';
 import { captureScrollbackLines, parseHistoryEntry } from '../platform/scrollback';
 // #56: opt-in scrollback history — per-terminal `saveHistory` flag.
-import { effectiveSaveHistory, shouldLoadHistory, shouldSaveHistory } from '../platform/terminalHistory';
+import { contextMenuHistoryLabel, effectiveSaveHistory, shouldLoadHistory, shouldSaveHistory } from '../platform/terminalHistory';
 import { isExplorerOpenablePath, openCurrentPathLabel } from '../platform/explorerPath';
 import '@xterm/xterm/css/xterm.css';
 
@@ -1200,15 +1200,15 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
             onClick={() => { closeContextMenu(); xtermRef.current?.clear(); }}>
             Clear terminal
           </button>
-          {/* #56: per-terminal history toggle — same state/persistence as
-              the status-bar HST module (App's handleToggleTerminalHistory).
-              Checked state comes from the reactive `saveHistory` prop, so
-              the menu, HST, and flushes stay in sync without remounting. */}
-          <button type="button" role="menuitemcheckbox" aria-checked={saveHistory}
-            className="terminal-context-menu-item terminal-context-menu-item--checkable"
+          {/* #56: per-terminal history toggle — action label naming
+              what the click will do (Enable when OFF, Disable when
+              ON). Same state/persistence as the status-bar HST
+              module (App's handleToggleTerminalHistory); the
+              reactive `saveHistory` prop keeps menu, HST, and
+              flushes in sync without remounting. */}
+          <button type="button" role="menuitem" className="terminal-context-menu-item"
             onClick={() => { closeContextMenu(); onToggleSaveHistory?.(terminalId); }}>
-            <span className="terminal-context-menu-check" aria-hidden="true">{saveHistory ? '✓' : ''}</span>
-            Save scrollback history
+            {contextMenuHistoryLabel(saveHistory)}
           </button>
           <div className="terminal-context-menu-separator" />
           <button type="button" role="menuitem" className="terminal-context-menu-item"

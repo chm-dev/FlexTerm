@@ -64,3 +64,9 @@ export const historyModuleTitle = (enabled) =>
   `Scrollback history ${enabled ? 'on' : 'off'} — click to turn ${enabled ? 'off' : 'on'}`;
 export const historyModuleAriaLabel = (enabled) =>
   `Scrollback history ${enabled ? 'on' : 'off'}. Activate to turn history ${enabled ? 'off' : 'on'}`;
+
+// Context-menu action label for the per-terminal history toggle: the
+// label names the action the click will perform (not the current
+// state), so it inverts with `enabled`. Plain `menuitem`, no check.
+export const contextMenuHistoryLabel = (enabled) =>
+  enabled ? 'Disable scrollback saving' : 'Enable scrollback saving';
