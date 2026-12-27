@@ -12,8 +12,8 @@ see `AGENTS.md` § Board workflow for how to pick up work.
   `8c7839f` (#34 shells), `6eb712a` (#57 `build:unpackaged`),
   `05db0b6` (#53/#56 defaults + history), `eae5d53` (#56 HST focus
   fix), plus a docs commit. **Not merged; no live app was launched;
-  live config untouched.** Issues #34/#53/#56/#57 In progress
-  (→ In review at handover); #53/#56 decisions recorded on the issues.
+  live config untouched.** Issues #34/#53/#56/#57 In review;
+   #53/#56 decisions recorded on the issues.
 - **Features.** #34: `disabledShells` setting (missing = all enabled),
   one order-preserving backend filter for pickers/actions, spawn
   falls back past disabled/stale shells, Settings Shell checkboxes;

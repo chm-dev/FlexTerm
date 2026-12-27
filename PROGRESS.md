@@ -13,8 +13,8 @@ feat(#34) disable built-in/detected shells, `6eb712a` chore(#57)
 `build:unpackaged`, `05db0b6` feat(#53/#56) fresh-install defaults +
 opt-in scrollback history, `eae5d53` fix(#56) HST focus follow-up, plus
 this docs commit. **Not merged — awaiting user acceptance.** Board: all
-four issues In progress (moved by setup worker; In review on handover
-per lead). #53/#56 decisions recorded as exact comments on the issues.
+four issues In review at handover (moved from In progress by setup
+worker). #53/#56 decisions recorded as exact comments on the issues.
 
 **#34 — disable shells.** New setting `disabledShells` (missing =
 all enabled). One centralized, order-preserving backend filter feeds
