@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "tauri dev",
     "build": "tauri build",
+    "build:unpackaged": "tauri build --no-bundle",
     "dev:react": "vite",
     "build:react": "vite build",
     "test": "vitest run",
