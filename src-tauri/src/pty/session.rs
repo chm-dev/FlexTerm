@@ -27,15 +27,15 @@
 //! `exit_code` (an ordinary exit carries its real code). A shell that closes
 //! its tty fds but keeps running is therefore reported only when it exits.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::io::{ErrorKind, Read, Write};
 #[cfg(not(windows))]
 use std::os::unix::io::{AsRawFd, FromRawFd};
 #[cfg(not(windows))]
 use std::os::unix::net::UnixStream;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender, sync_channel};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::prelude::{Engine as _, BASE64_STANDARD};
@@ -49,11 +49,38 @@ use crate::shells;
 use crate::shells::ShellDef;
 
 const READ_BUF: usize = 8 * 1024;
-/// Upper bound on one outgoing message: whatever the reader has queued is
-/// merged into a single batch up to this size, then sent immediately.
+/// Upper bound on one outgoing slice: whatever the reader has queued is
+/// merged into a batch, then sent immediately in `MAX_BATCH` slices.
 /// (Plan R1's batching, minus the idle wait that made the terminal laggy —
 /// see HANDOFF.md, "Performance: the PTY data path".)
-const MAX_BATCH: usize = 64 * 1024;
+///
+/// Issue #58: the bound is the Tauri `Channel<String>` direct-`eval`
+/// threshold, not throughput. Tauri 2.13.1 serializes a channel payload as
+/// JSON and delivers it inline via `eval` only when the serialized form is
+/// `< MAX_JSON_DIRECT_EXECUTE_THRESHOLD` (8192 bytes;
+/// `tauri-2.13.1/src/ipc/channel.rs:36`); at/above it the payload is stored
+/// in an unbounded fetch queue and round-tripped through
+/// `__TAURI_CHANNEL__|fetch`, which piles up under a 2M-line flood.
+/// A slice is serialized as `"\<seq\>:\<base64\>"`, i.e. the JSON form adds
+/// two quote bytes to the payload. Worst case for `MAX_BATCH` raw bytes:
+/// base64 is `4 * ceil(6000 / 3) = 8000` chars, plus a 20-digit `u64` seq
+/// and the `:` separator (21 bytes) plus the two quotes = 8023 < 8192.
+/// Any larger slice risks crossing the threshold for some seq length.
+const MAX_BATCH: usize = 6000;
+
+/// Issue #58: bounded ack credit window. The coalescer may have at most
+/// this many live slices in flight (sent, not yet acked by the renderer
+/// after `terminal.write`'s parse callback) before it blocks on the
+/// [`DataGate`]; the block backpressures the reader via `sync_channel(64)`
+/// and then the child on write, instead of letting the IPC fetch queue
+/// grow without bound. 16 slices ≈ 96 KiB in flight — several frames of
+/// xterm parsing headroom without a large unbounded backlog. The exit
+/// flush and reattach replay bypass the window (see [`flush`]/`reattach`),
+/// and a reader disconnect switches a live flush to bypass too (see
+/// [`DataGate::begin_drain`]); a renderer that never acks otherwise blocks
+/// the coalescer by design, with no timeout that would silently drop the
+/// bound.
+const CREDIT_WINDOW: usize = 16;
 
 /// Cap on the replay buffer, in bytes (R12): output produced while no
 /// renderer is listening — the page is reloading, a Vite HMR remount is
@@ -102,6 +129,174 @@ impl ReplayBuf {
     fn newer_than<'a>(&'a self, since_ms: u64) -> impl Iterator<Item = &'a (u64, Vec<u8>)> + 'a {
         self.chunks.iter().skip_while(move |&(ts, _)| *ts <= since_ms)
     }
+}
+
+/// Issue #58: credit gate for live PTY slices.
+///
+/// Every slice is assigned a `seq` from the process-global [`NEXT_SEQ`]
+/// counter (shared by all gates, and by bypass slices), so seqs are
+/// unique across sessions and strictly increasing in send order within a
+/// session across live, exit-flush and replay traffic. Live slices are
+/// inserted into `pending` by [`Self::acquire`] before it returns; bypass
+/// slices never enter `pending`. [`Self::acquire`] blocks while
+/// `pending.len() >= CREDIT_WINDOW` until an ack ([`Self::ack`]) frees a
+/// credit, the session closes ([`Self::close`] → `Closed`), or the
+/// reader disconnects ([`Self::begin_drain`] → `Bypass`, no credit taken).
+/// Acks may arrive out of order, so `pending` is a set, not a watermark:
+/// an ack for a seq not in the set (replay/exit bypass seqs, duplicates,
+/// acks after a reattach reset) is a harmless no-op. Because seqs are
+/// globally unique, a late ack from a previous component for a reused
+/// terminal id can never match a seq pending in the new session's gate —
+/// stale acks are no-ops by construction, not by id/generation matching.
+///
+/// Lock discipline: the gate mutex is never held across a `Channel::send`
+/// or the sinks lock — `acquire` returns the seq with the guard dropped,
+/// and `flush` takes the replay lock, then the sinks lock, only
+/// afterwards, one at a time — never nested. `Terminal::reattach` takes
+/// sinks → replay nested, so `flush` must never hold the replay lock
+/// while reaching for the sinks lock (deadlock by lock-order inversion).
+
+/// Outcome of [`DataGate::acquire`]: a credit was reserved, the gate is
+/// draining (reader gone — send without a credit), or the session is
+/// closed (stop sending).
+#[derive(Debug, PartialEq, Eq)]
+enum AcquireOutcome {
+    Granted(u64),
+    Bypass(u64),
+    Closed,
+}
+
+/// Process-global slice-seq allocator (issue #58): starts at 1, `0` is
+/// never sent, and every gate / bypass path draws from it via
+/// `fetch_add(1)`. Global uniqueness is what makes `pty_data_ack`
+/// id-only lookups safe under terminal-id reuse: a seq issued to one
+/// session can never be pending in another session's gate. `Relaxed`
+/// suffices — the counter only needs atomic uniqueness/monotonicity, not
+/// ordering against other memory. Overflow would need 2^64 slices.
+static NEXT_SEQ: AtomicU64 = AtomicU64::new(1);
+
+fn alloc_seq() -> u64 {
+    NEXT_SEQ.fetch_add(1, Ordering::Relaxed)
+}
+
+struct DataGate {
+    state: Mutex<GateState>,
+    credit: Condvar,
+}
+
+struct GateState {
+    /// Live seqs sent but not yet acked.
+    pending: HashSet<u64>,
+    /// Set by `Terminal::close`; `acquire` returns `Closed` once closed.
+    closed: bool,
+    /// Set by the reader thread just before it drops `chunk_tx`
+    /// (reader disconnect). `acquire` then returns `Bypass` instead of
+    /// blocking, so the coalescer can finish the current batch and reach
+    /// the `recv()` `Err` branch (bypass exit flush + `emit_exit`) even
+    /// when the window is full and no acks are coming. Sticky for the
+    /// life of the gate; `closed` still takes precedence over it.
+    draining: bool,
+}
+
+impl DataGate {
+    fn new() -> Self {
+        Self {
+            state: Mutex::new(GateState {
+                pending: HashSet::new(),
+                closed: false,
+                draining: false,
+            }),
+            credit: Condvar::new(),
+        }
+    }
+
+    /// Reserve a credit and allocate the next live seq, blocking while
+    /// the window is full. Returns `Granted` with the seq in `pending`
+    /// until [`Self::ack`] or [`Self::discard`] removes it; `Bypass`
+    /// (seq allocated, never in `pending`) once the reader is draining;
+    /// or `Closed` when the session is closed (caller must stop sending).
+    fn acquire(&self) -> AcquireOutcome {
+        let mut state = self.state.lock().unwrap();
+        loop {
+            if state.closed {
+                return AcquireOutcome::Closed;
+            }
+            if state.draining {
+                return AcquireOutcome::Bypass(alloc_seq());
+            }
+            if state.pending.len() < CREDIT_WINDOW {
+                let seq = alloc_seq();
+                state.pending.insert(seq);
+                return AcquireOutcome::Granted(seq);
+            }
+            state = self.credit.wait(state).unwrap();
+        }
+    }
+
+    /// Allocate the next seq without taking a credit. Used by the exit
+    /// flush and reattach replay, which must never wait for acks. The
+    /// seq still comes from the global counter, so ordering is preserved;
+    /// acks for bypass seqs are no-ops because they never enter `pending`.
+    fn next_seq_bypass(&self) -> u64 {
+        alloc_seq()
+    }
+
+    /// Release the credit held by `seq`. `true` when it freed a credit;
+    /// `false` for unknown, duplicate, bypass or stale seqs (no-op).
+    fn ack(&self, seq: u64) -> bool {
+        let mut state = self.state.lock().unwrap();
+        if state.pending.remove(&seq) {
+            self.credit.notify_one();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Drop a reserved credit without an ack — the slice was never sent
+    /// (no sinks, or the `Channel::send` failed), so no ack will arrive.
+    fn discard(&self, seq: u64) {
+        let mut state = self.state.lock().unwrap();
+        if state.pending.remove(&seq) {
+            self.credit.notify_one();
+        }
+    }
+
+    /// Wake a coalescer blocked on credit so it can exit promptly.
+    fn close(&self) {
+        let mut state = self.state.lock().unwrap();
+        state.closed = true;
+        self.credit.notify_all();
+    }
+
+    /// Reader disconnect: wake a coalescer blocked on credit so it can
+    /// finish the current batch as `Bypass` and reach the exit path
+    /// without waiting for acks that may never come. Called by the reader
+    /// thread *before* it drops `chunk_tx`, so the wake always precedes
+    /// the coalescer's `recv()` `Err`. Idempotent.
+    fn begin_drain(&self) {
+        let mut state = self.state.lock().unwrap();
+        state.draining = true;
+        self.credit.notify_all();
+    }
+
+    /// A reattach replaces the consumer: acks for slices sent to the old
+    /// page will never arrive, so drop every pending credit and wake the
+    /// coalescer. The seq counter is untouched (monotonic across
+    /// reattaches), and stale acks from the old page are no-ops because
+    /// their seqs are no longer pending.
+    fn reattach_reset(&self) {
+        let mut state = self.state.lock().unwrap();
+        state.pending.clear();
+        self.credit.notify_all();
+    }
+}
+
+/// Encode one slice as the wire payload `"<seq>:<base64>"`. The base64
+/// alphabet contains no `:`, so the renderer splits unambiguously on the
+/// first colon.
+fn encode_data_slice(seq: u64, slice: &[u8]) -> String {
+    format!("{seq}:{}", BASE64_STANDARD.encode(slice))
 }
 
 /// Upper bound on a single OSC 7 payload; anything longer aborts the scan
@@ -282,13 +477,17 @@ fn now_ms() -> u64 {
 /// remounted component can swap them without restarting the PTY (plan §3.3.2).
 #[derive(Clone)]
 pub struct Sinks {
-    /// Base64-encoded terminal output, **not** raw bytes. Tauri delivers a
-    /// raw payload (`Channel<Response>` with `Vec<u8>`) either as a JSON
-    /// array of byte literals (< 1 KiB) or through a fetch round-trip whose
-    /// response is serialized the same way (larger) — a ~320 KB numeric
-    /// literal per 64 KiB batch that V8 parses one number at a time, which
-    /// made output visibly laggy. A base64 string is a single string
-    /// literal, decoded natively on the JS side (`electronAPICompat.js`).
+    /// Terminal output as `"<seq>:<base64>"` (issue #58), **not** raw
+    /// bytes. Tauri delivers a raw payload (`Channel<Response>` with
+    /// `Vec<u8>`) either as a JSON array of byte literals (< 1 KiB) or
+    /// through a fetch round-trip whose response is serialized the same
+    /// way (larger) — a ~320 KB numeric literal per 64 KiB batch that V8
+    /// parses one number at a time, which made output visibly laggy. A
+    /// base64 string is a single string literal, decoded natively on the
+    /// JS side (`electronAPICompat.js`). The seq prefix is the ack
+    /// credit-window key: the renderer acks each seq after `terminal.write`
+    /// parses it, and slices are capped at `MAX_BATCH` so the JSON form
+    /// stays under Tauri's 8192-byte direct-`eval` threshold.
     pub data: Channel<String>,
     pub exit: Channel<ExitEvent>,
 }
@@ -335,6 +534,10 @@ pub struct Terminal {
     closing: Arc<AtomicBool>,
     /// Recent output kept for reattach replay (R12) — see `ReplayBuf`.
     replay: Arc<Mutex<ReplayBuf>>,
+    /// Issue #58: live-slice seq counter + ack credit window. Held by the
+    /// coalescer (acquire), the `pty_data_ack` command (ack), the reader
+    /// (begin_drain on exit), and `close`/`reattach` (wake/reset).
+    gate: Arc<DataGate>,
     /// F1: working directory reported by the shell via OSC 7 (see
     /// [`Osc7Scanner`]), updated by the reader thread. `None` until the
     /// shell reports one — split/new-tab then inherits nothing and spawns
@@ -361,6 +564,12 @@ impl Terminal {
     /// needs the same lock, so replayed — older — chunks can never arrive
     /// after live ones.
     pub fn reattach(&self, sinks: Sinks, since_ms: Option<u64>) {
+        // Issue #58: the new page is a fresh consumer, so acks for slices
+        // sent to the old page will never arrive. Release every pending
+        // credit (gate before sinks, as in `flush`) so a coalescer blocked
+        // on the old page's window wakes and resumes against the new sinks
+        // instead of deadlocking. The seq counter is untouched.
+        self.gate.reattach_reset();
         let mut guard = self.sinks.lock().unwrap();
         if let Some(since) = since_ms {
             // Clone out from under the replay lock before sending: sends are
@@ -372,14 +581,30 @@ impl Terminal {
                 .newer_than(since)
                 .map(|(_, payload)| payload.clone())
                 .collect();
-            for payload in replayed {
-                let encoded = BASE64_STANDARD.encode(&payload);
-                if sinks.data.send(encoded).is_err() {
-                    break; // Page is gone again; nothing more to do.
+            // Replay bypasses the credit window: it is bounded by
+            // REPLAY_MAX_BYTES (256 KiB) and must not stall behind live
+            // acks. Replay entries are already ≤ MAX_BATCH (recorded per
+            // slice by `flush`); the chunk loop is a defensive bound for
+            // any entry recorded otherwise. Bypass seqs come from the
+            // shared counter, so they stay monotonic with live seqs, and
+            // acks for them are no-ops (never in `pending`).
+            'replay: for payload in &replayed {
+                for slice in payload.chunks(MAX_BATCH) {
+                    let seq = self.gate.next_seq_bypass();
+                    if sinks.data.send(encode_data_slice(seq, slice)).is_err() {
+                        break 'replay; // Page is gone again; nothing more to do.
+                    }
                 }
             }
         }
         *guard = Some(sinks);
+    }
+
+    /// Issue #58: the renderer parsed the slice with `seq` (xterm's write
+    /// callback fired). Release one credit; unknown/duplicate/bypass seqs
+    /// are harmless no-ops, as are acks for a closed session.
+    pub fn ack_data(&self, seq: u64) {
+        self.gate.ack(seq);
     }
 
     pub fn write(&self, bytes: Vec<u8>) {
@@ -400,6 +625,12 @@ impl Terminal {
     /// session was not registered at spawn.
     pub fn close(&self) {
         self.closing.store(true, Ordering::SeqCst);
+        // Issue #58: wake a coalescer blocked on the ack credit window so
+        // it exits promptly instead of waiting for acks from a page that
+        // is going away. Done before the owner teardown; `flush` with a
+        // closed gate stops sending and the reader still drains to the
+        // (bypass) exit flush.
+        self.gate.close();
         let _ = self.tx.send(PtyCmd::Close);
         #[cfg(not(windows))]
         {
@@ -814,10 +1045,16 @@ pub fn spawn(
     // xterm.js consumes the OSC sequence, nothing is stripped here.
     let cwd_tracker: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
 
+    // Issue #58: ack credit window for live slices (see `DataGate`).
+    // Created before the reader threads so each reader can call
+    // `begin_drain()` just before dropping `chunk_tx`.
+    let gate: Arc<DataGate> = Arc::new(DataGate::new());
+
     // ── reader: master reads, forwarded to the coalescer ──────────────────
     {
         let mut scanner = Osc7Scanner::new();
         let cwd_for_reader = Arc::clone(&cwd_tracker);
+        let gate_for_reader = Arc::clone(&gate);
         #[cfg(windows)]
         {
             std::thread::Builder::new()
@@ -840,7 +1077,12 @@ pub fn spawn(
                             Err(_) => break,
                         }
                     }
-                    // chunk_tx drops here, which is the coalescer's stop signal.
+                    // Wake a coalescer blocked in `acquire()` first: it must
+                    // finish the current batch as Bypass before seeing the
+                    // disconnect, or the exit event could stall on acks.
+                    // Then chunk_tx drops, the coalescer's stop signal.
+                    gate_for_reader.begin_drain();
+                    drop(chunk_tx);
                 })
                 .map_err(|e| format!("reader thread: {e}"))?;
         }
@@ -974,6 +1216,11 @@ pub fn spawn(
                     // `reader`, `wake_rx` and `chunk_tx` drop here; the
                     // coalescer sees the disconnect and flushes any last
                     // output before emitting the exit event.
+                    // Wake a coalescer blocked in `acquire()` first (see
+                    // the Windows reader): the wake must precede the
+                    // `chunk_tx` drop below, which is the stop signal.
+                    gate_for_reader.begin_drain();
+                    drop(chunk_tx);
                 })
                 .map_err(|e| format!("reader thread: {e}"))?;
         }
@@ -989,6 +1236,7 @@ pub fn spawn(
         let closing = Arc::clone(&closing);
         let exit_code = Arc::clone(&exit_code);
         let replay = Arc::clone(&replay);
+        let gate = Arc::clone(&gate);
         std::thread::Builder::new()
             .name(format!("pty-coalescer-{id}"))
             .spawn(move || {
@@ -1015,12 +1263,14 @@ pub fn spawn(
                             // The old design waited for 50 ms of idle before
                             // flushing, which held every keystroke echo and
                             // every streaming burst in the queue (HANDOFF.md).
-                            flush(&sinks, &mut batch, &replay);
+                            flush(&sinks, &mut batch, &replay, &gate, false);
                         }
                         Err(_) => {
                             // The reader is gone: emit what is left, then the
                             // exit event, so "last output, then exit" holds.
-                            flush(&sinks, &mut batch, &replay);
+                            // Bypass the credit window — a dead page must
+                            // never stall the exit event.
+                            flush(&sinks, &mut batch, &replay, &gate, true);
                             emit_exit(&sinks, &closing, &exit_code);
                             break;
                         }
@@ -1064,6 +1314,7 @@ pub fn spawn(
         sinks,
         closing,
         replay,
+        gate,
         cwd: cwd_tracker,
         peb_eligible,
         #[cfg(not(windows))]
@@ -1071,26 +1322,68 @@ pub fn spawn(
     }))
 }
 
-fn flush(sinks: &Arc<Mutex<Option<Sinks>>>, batch: &mut Vec<u8>, replay: &Mutex<ReplayBuf>) {
+/// Send a coalesced batch, sliced at `MAX_BATCH` (issue #58). Each slice
+/// is recorded for reattach replay and sent as `"<seq>:<base64>"` in
+/// order; replay entries are therefore already ≤ `MAX_BATCH`, so
+/// reattach replay is below the 8192-byte JSON threshold by construction.
+///
+/// `bypass` skips credit acquisition (exit flush): the final flush on
+/// reader disconnect must never wait for acks. Live flushes acquire a
+/// credit *before* taking the sinks lock, and the gate guard is dropped
+/// before the send — the gate mutex is never held across `Channel::send`
+/// or the sinks lock.
+///
+/// Per slice the order is acquire (gate) → record replay → send (sinks),
+/// each lock taken and dropped in turn, never nested. Acquiring *before*
+/// recording replay matters: a flush blocked in `acquire()` must not
+/// have its unsent slice replay-recorded, or `Terminal::reattach` —
+/// which clones the replay buffer — would deliver that slice and the
+/// woken flush would deliver it again. `Terminal::reattach` takes sinks
+/// → replay nested, so `flush` likewise never holds the replay lock
+/// while reaching for the sinks lock. The buffer is cleared rather than
+/// taken so its capacity is reused.
+fn flush(
+    sinks: &Arc<Mutex<Option<Sinks>>>,
+    batch: &mut Vec<u8>,
+    replay: &Mutex<ReplayBuf>,
+    gate: &DataGate,
+    bypass: bool,
+) {
     if batch.is_empty() {
         return;
     }
-    // Record for reattach replay (R12) — including when no renderer is
-    // listening, which is the case the buffer exists for. Recorded *before*
-    // the sinks lock: `Terminal::reattach` takes the locks in the order
-    // sinks → replay, so this must never hold replay while reaching for
-    // sinks (deadlock by lock-order inversion otherwise).
-    replay.lock().unwrap().push(now_ms(), batch);
-    if let Some(sinks) = sinks.lock().unwrap().as_ref() {
-        // Base64, not raw bytes: see the `Sinks::data` comment. The buffer is
-        // cleared rather than taken so its capacity is reused by the next
-        // burst.
-        let encoded = BASE64_STANDARD.encode(batch.as_slice());
-        batch.clear();
-        let _ = sinks.data.send(encoded);
-    } else {
-        batch.clear();
+    for slice in batch.chunks(MAX_BATCH) {
+        let seq = if bypass {
+            gate.next_seq_bypass()
+        } else {
+            match gate.acquire() {
+                AcquireOutcome::Granted(seq) | AcquireOutcome::Bypass(seq) => seq,
+                AcquireOutcome::Closed => {
+                    // Closed while blocked on credit: this slice is not
+                    // replay-recorded, and `batch.clear()` below drops it
+                    // and every remaining slice — the terminal is going
+                    // away, so nothing unsent is preserved for replay.
+                    break;
+                }
+            }
+        };
+        replay.lock().unwrap().push(now_ms(), slice);
+        let sent = {
+            let guard = sinks.lock().unwrap();
+            match guard.as_ref() {
+                Some(s) => Some(s.data.send(encode_data_slice(seq, slice))),
+                None => None,
+            }
+        };
+        // No sinks or a failed send means no ack will ever arrive: drop
+        // the reserved credit instead of letting the window fill with
+        // dead slices. Bypass seqs are never pending, so this is a no-op
+        // for them.
+        if !matches!(sent, Some(Ok(()))) {
+            gate.discard(seq);
+        }
     }
+    batch.clear();
 }
 
 fn emit_exit(
@@ -1124,6 +1417,33 @@ mod tests {
             cols: 80,
             pixel_width: 0,
             pixel_height: 0,
+        }
+    }
+
+    /// Decode a `"\<seq\>:\<base64\>"` wire payload (issue #58) into its
+    /// seq and bytes. Panics on a malformed payload — tests pin the format.
+    fn decode_data_payload(json: &str) -> (u64, Vec<u8>) {
+        let payload = json.trim_matches('"');
+        let (seq, encoded) = payload.split_once(':').expect("payload must carry a seq prefix");
+        (
+            seq.parse().expect("seq must be a u64"),
+            BASE64_STANDARD.decode(encoded).expect("base64 must decode"),
+        )
+    }
+
+    /// Length of the serialized JSON form of a wire payload: the payload
+    /// plus its two JSON quotes.
+    fn json_len(payload: &str) -> usize {
+        payload.len() + 2
+    }
+
+    /// Acquire one live credit, failing the test on `Bypass`/`Closed`.
+    /// Seqs are process-global (issue #58), so tests must never assume a
+    /// particular value — only that a `Granted` seq is unique.
+    fn acquire_granted(gate: &DataGate) -> u64 {
+        match gate.acquire() {
+            AcquireOutcome::Granted(seq) => seq,
+            other => panic!("expected Granted, got {other:?}"),
         }
     }
 
@@ -1384,11 +1704,8 @@ mod tests {
 
         // The marker must arrive on the new channel ...
         let decoded = |json: &str| -> String {
-            let encoded = json.trim_matches('"');
-            BASE64_STANDARD
-                .decode(encoded)
-                .map(|b| String::from_utf8_lossy(&b).into_owned())
-                .unwrap_or_default()
+            let (_, bytes) = decode_data_payload(json);
+            String::from_utf8_lossy(&bytes).into_owned()
         };
         let deadline = Instant::now() + Duration::from_secs(15);
         let mut got_raced = false;
@@ -1445,15 +1762,442 @@ mod tests {
         })));
 
         let mut batch = b"hello pty\n".to_vec();
-        flush(&sinks, &mut batch, &Mutex::new(ReplayBuf::new()));
+        flush(&sinks, &mut batch, &Mutex::new(ReplayBuf::new()), &DataGate::new(), false);
         assert!(batch.is_empty(), "flush must reset the buffer for reuse");
 
         match rx.recv().expect("a message was sent") {
             InvokeResponseBody::Json(json) => {
-                let expected = BASE64_STANDARD.encode(b"hello pty\n");
-                assert_eq!(json, format!("\"{expected}\""));
+                // Issue #58: `"<seq>:<base64>"` (seqs are process-global,
+                // so pin the shape and bytes, not a specific seq value).
+                let (seq, bytes) = decode_data_payload(&json);
+                assert!(seq >= 1, "seq 0 is never sent");
+                assert_eq!(bytes, b"hello pty\n");
             }
             other => panic!("expected a Json body, got {other:?}"),
+        }
+    }
+
+    // ── Issue #58: slicing + ack credit window ────────────────────────────
+
+    /// The `MAX_BATCH` derivation: a full slice's serialized JSON form
+    /// (base64 + worst-case 20-digit seq + `:` + two quotes) stays below
+    /// Tauri's 8192-byte direct-`eval` threshold, for any seq.
+    #[test]
+    fn max_batch_serialized_json_stays_below_direct_execute_threshold() {
+        let full = vec![b'x'; MAX_BATCH];
+        let payload = encode_data_slice(u64::MAX, &full);
+        assert_eq!(BASE64_STANDARD.encode(&full).len(), 8000);
+        assert!(
+            json_len(&payload) < 8192,
+            "worst-case JSON form is {} bytes",
+            json_len(&payload)
+        );
+        // The smallest seq must fit too (prefix is shorter, but pin it).
+        assert!(json_len(&encode_data_slice(1, &full)) < 8192);
+        assert_eq!(CREDIT_WINDOW, 16);
+    }
+
+    /// Every live payload's JSON form is < 8192, decoded slices
+    /// concatenate to the input in order, and seqs strictly increase —
+    /// for batches crossing `MAX_BATCH` and at the old threshold size.
+    #[test]
+    fn flush_slices_batches_below_threshold_in_order_with_increasing_seqs() {
+        use tauri::ipc::InvokeResponseBody;
+
+        for size in [8192usize, 20_000, 6000, 6001] {
+            let (tx, rx) = std::sync::mpsc::channel::<InvokeResponseBody>();
+            let data = Channel::new(move |body| {
+                let _ = tx.send(body);
+                Ok(())
+            });
+            let sinks = Arc::new(Mutex::new(Some(Sinks {
+                data,
+                exit: Channel::new(|_| Ok(())),
+            })));
+            let gate = DataGate::new();
+            // Deterministic, position-sensitive content.
+            let mut input = Vec::with_capacity(size);
+            for i in 0..size {
+                input.push((i % 251) as u8);
+            }
+            let mut batch = input.clone();
+            let replay = Mutex::new(ReplayBuf::new());
+            flush(&sinks, &mut batch, &replay, &gate, false);
+            assert!(batch.is_empty());
+
+            let mut decoded = Vec::new();
+            let mut seqs = Vec::new();
+            while let Ok(InvokeResponseBody::Json(json)) = rx.try_recv() {
+                assert!(json_len(&json.trim_matches('"')) < 8192, "size {size}: {json:?}");
+                let (seq, bytes) = decode_data_payload(&json);
+                seqs.push(seq);
+                decoded.extend_from_slice(&bytes);
+            }
+            assert_eq!(decoded, input, "size {size}: decoded concatenation must equal input");
+            assert_eq!(
+                seqs.len(),
+                size.div_ceil(MAX_BATCH),
+                "size {size}: expected ceil({size}/{MAX_BATCH}) slices"
+            );
+            assert!(
+                seqs.windows(2).all(|w| w[1] > w[0]),
+                "size {size}: seqs must strictly increase: {seqs:?}"
+            );
+            assert!(
+                seqs.first().is_some_and(|&s| s >= 1),
+                "size {size}: seqs start at >= 1 (process-global counter)"
+            );
+            // Replay recorded per slice, each ≤ MAX_BATCH.
+            let replay = replay.lock().unwrap();
+            assert!(
+                replay.chunks.iter().all(|(_, c)| c.len() <= MAX_BATCH),
+                "replay entries must be sliced: {size}"
+            );
+            assert_eq!(replay.bytes, size);
+        }
+    }
+
+    /// The gate blocks at the window with no acks and resumes as acks
+    /// arrive, including out-of-order acks; unknown/duplicate acks are
+    /// no-ops.
+    #[test]
+    fn data_gate_blocks_at_window_and_resumes_on_out_of_order_acks() {
+        let gate = DataGate::new();
+        let mut seqs = Vec::new();
+        for _ in 0..CREDIT_WINDOW {
+            seqs.push(acquire_granted(&gate));
+        }
+        assert_eq!(seqs.len(), CREDIT_WINDOW);
+
+        let gate2 = Arc::new(gate);
+        let gate_thread = Arc::clone(&gate2);
+        let blocked = std::thread::spawn(move || gate_thread.acquire());
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!blocked.is_finished(), "acquire must block at the window");
+
+        // Unknown and duplicate acks free nothing.
+        assert!(!gate2.ack(u64::MAX), "unknown ack is a no-op");
+        assert!(!gate2.ack(seqs[0] + 1000), "unissued seq ack is a no-op");
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(!blocked.is_finished());
+
+        // Ack out of order (the middle seq first): exactly one credit frees.
+        assert!(gate2.ack(seqs[CREDIT_WINDOW / 2]));
+        match blocked
+            .join()
+            .expect("blocked acquire should unblock on ack")
+        {
+            AcquireOutcome::Granted(next) => {
+                assert!(next > *seqs.last().unwrap());
+            }
+            other => panic!("expected Granted after an ack, got {other:?}"),
+        }
+        assert!(!gate2.ack(seqs[CREDIT_WINDOW / 2]), "duplicate ack is a no-op");
+    }
+
+    /// `close` wakes a coalescer blocked on credit, returning `None`.
+    #[test]
+    fn data_gate_close_wakes_a_blocked_acquire() {
+        let gate = Arc::new(DataGate::new());
+        let mut held = Vec::new();
+        for _ in 0..CREDIT_WINDOW {
+            held.push(acquire_granted(&gate));
+        }
+        let gate2 = Arc::clone(&gate);
+        let blocked = std::thread::spawn(move || gate2.acquire());
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!blocked.is_finished());
+        gate.close();
+        assert_eq!(
+            blocked.join().expect("blocked acquire should return on close"),
+            AcquireOutcome::Closed
+        );
+        assert_eq!(gate.acquire(), AcquireOutcome::Closed, "a closed gate never grants credit");
+        // Acks after close are harmless (they may still release a stale
+        // credit, but must never grant one or panic).
+        let _ = gate.ack(held[0]);
+        assert_eq!(gate.acquire(), AcquireOutcome::Closed);
+    }
+
+    /// Reader disconnect (`begin_drain`) wakes a coalescer blocked on a
+    /// full window with `Bypass` — not `Closed` — and bypass seqs never
+    /// enter `pending` (acking one is a no-op). Draining is sticky, but
+    /// `close` still takes precedence over it.
+    #[test]
+    fn data_gate_begin_drain_wakes_blocked_acquire_with_bypass() {
+        let gate = Arc::new(DataGate::new());
+        for _ in 0..CREDIT_WINDOW {
+            acquire_granted(&gate);
+        }
+        let gate2 = Arc::clone(&gate);
+        let blocked = std::thread::spawn(move || gate2.acquire());
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!blocked.is_finished(), "acquire must block at the window");
+        gate.begin_drain();
+        match blocked
+            .join()
+            .expect("blocked acquire should return on drain")
+        {
+            AcquireOutcome::Bypass(seq) => {
+                assert!(
+                    !gate.ack(seq),
+                    "bypass seqs are never pending, so acking one frees nothing"
+                );
+            }
+            other => panic!("expected Bypass on drain, got {other:?}"),
+        }
+        assert!(
+            matches!(gate.acquire(), AcquireOutcome::Bypass(_)),
+            "draining is sticky: later acquires bypass without a credit"
+        );
+        gate.close();
+        assert_eq!(
+            gate.acquire(),
+            AcquireOutcome::Closed,
+            "closed takes precedence over draining"
+        );
+    }
+
+    /// A live flush blocks at the window and resumes slice-by-slice as
+    /// acks arrive (the non-acking-sink behaviour).
+    #[test]
+    fn flush_blocks_at_credit_window_and_resumes_on_ack() {
+        use std::sync::mpsc;
+        use tauri::ipc::InvokeResponseBody;
+
+        let (tx, rx) = std::sync::mpsc::channel::<InvokeResponseBody>();
+        let data = Channel::new(move |body| {
+            let _ = tx.send(body);
+            Ok(())
+        });
+        let sinks = Arc::new(Mutex::new(Some(Sinks {
+            data,
+            exit: Channel::new(|_| Ok(())),
+        })));
+        let gate = Arc::new(DataGate::new());
+        // 100 KiB -> 18 slices (6000*17 = 102000), two past the window.
+        let input = vec![b'y'; 100 * 1024];
+        let gate2 = Arc::clone(&gate);
+        let sinks2 = Arc::clone(&sinks);
+        let flush_thread = std::thread::spawn(move || {
+            let mut batch = input.clone();
+            flush(&sinks2, &mut batch, &Mutex::new(ReplayBuf::new()), &gate2, false);
+            assert!(batch.is_empty());
+        });
+
+        // Exactly CREDIT_WINDOW messages arrive without any ack. Record
+        // their seqs (process-global, so never assumed to start at 1).
+        let mut first_seqs = Vec::new();
+        for _ in 0..CREDIT_WINDOW {
+            let InvokeResponseBody::Json(json) = rx
+                .recv_timeout(Duration::from_secs(5))
+                .expect("a slice should arrive")
+            else {
+                panic!("expected a Json slice");
+            };
+            first_seqs.push(decode_data_payload(&json).0);
+        }
+        assert!(
+            matches!(rx.recv_timeout(Duration::from_millis(200)), Err(mpsc::RecvTimeoutError::Timeout)),
+            "flush must block at the credit window"
+        );
+        // One ack frees exactly one more slice; a second frees the last.
+        assert!(gate.ack(first_seqs[0]));
+        let InvokeResponseBody::Json(json) = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("acked credit should free the next slice")
+        else {
+            panic!("expected a Json slice");
+        };
+        let next_seq = decode_data_payload(&json).0;
+        assert!(next_seq > *first_seqs.last().unwrap());
+        assert!(gate.ack(first_seqs[1]));
+        let InvokeResponseBody::Json(json) = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("second ack should free the last slice")
+        else {
+            panic!("expected a Json slice");
+        };
+        assert!(decode_data_payload(&json).0 > next_seq);
+        flush_thread.join().expect("flush should finish");
+    }
+
+    /// The exit flush bypasses the window: with every credit held, a
+    /// bypass flush still sends all its slices immediately.
+    #[test]
+    fn exit_flush_bypasses_the_credit_window() {
+        use tauri::ipc::InvokeResponseBody;
+
+        let (tx, rx) = std::sync::mpsc::channel::<InvokeResponseBody>();
+        let data = Channel::new(move |body| {
+            let _ = tx.send(body);
+            Ok(())
+        });
+        let sinks = Arc::new(Mutex::new(Some(Sinks {
+            data,
+            exit: Channel::new(|_| Ok(())),
+        })));
+        let gate = DataGate::new();
+        for _ in 0..CREDIT_WINDOW {
+            acquire_granted(&gate);
+        }
+        let input = vec![b'z'; 20_000];
+        let mut batch = input.clone();
+        flush(&sinks, &mut batch, &Mutex::new(ReplayBuf::new()), &gate, true);
+        assert!(batch.is_empty(), "bypass flush must not block");
+
+        let mut decoded = Vec::new();
+        while let Ok(InvokeResponseBody::Json(json)) = rx.try_recv() {
+            assert!(json_len(&json.trim_matches('"')) < 8192);
+            decoded.extend_from_slice(&decode_data_payload(&json).1);
+        }
+        assert_eq!(decoded, input);
+    }
+
+    /// Reader disconnect with the window full and no acks: `begin_drain`
+    /// (set by the reader before it drops `chunk_tx`) must let a live
+    /// flush send its remaining slices as `Bypass` and finish, so the
+    /// coalescer reaches the `recv()` `Err` branch (bypass exit flush +
+    /// `emit_exit`) instead of stalling forever. Tested at the
+    /// gate/flush level — the reader threads are not reachable from a
+    /// unit test, so the test drives the exact flag the reader sets.
+    /// The exit-event emission itself is covered by the spawn-level
+    /// exit tests (harness acks there); here the assertion is that the
+    /// blocked flush completes with zero acks.
+    #[test]
+    fn flush_completes_without_acks_when_reader_drains() {
+        use std::sync::mpsc;
+        use tauri::ipc::InvokeResponseBody;
+
+        let (tx, rx) = std::sync::mpsc::channel::<InvokeResponseBody>();
+        let data = Channel::new(move |body| {
+            let _ = tx.send(body);
+            Ok(())
+        });
+        let sinks = Arc::new(Mutex::new(Some(Sinks {
+            data,
+            exit: Channel::new(|_| Ok(())),
+        })));
+        let gate = Arc::new(DataGate::new());
+        // 100 KiB -> 18 slices, two past the window.
+        let input = vec![b'w'; 100 * 1024];
+        let input_for_flush = input.clone();
+        let gate2 = Arc::clone(&gate);
+        let sinks2 = Arc::clone(&sinks);
+        let flush_thread = std::thread::spawn(move || {
+            let mut batch = input_for_flush;
+            flush(&sinks2, &mut batch, &Mutex::new(ReplayBuf::new()), &gate2, false);
+            assert!(batch.is_empty());
+        });
+
+        let mut decoded = Vec::new();
+        let mut seqs = Vec::new();
+        for _ in 0..CREDIT_WINDOW {
+            let InvokeResponseBody::Json(json) = rx
+                .recv_timeout(Duration::from_secs(5))
+                .expect("a slice should arrive")
+            else {
+                panic!("expected a Json slice");
+            };
+            let (seq, bytes) = decode_data_payload(&json);
+            seqs.push(seq);
+            decoded.extend_from_slice(&bytes);
+        }
+        assert!(
+            matches!(rx.recv_timeout(Duration::from_millis(200)), Err(mpsc::RecvTimeoutError::Timeout)),
+            "flush must be blocked at the credit window with no acks"
+        );
+        // Reader disconnect: no acks at all.
+        gate.begin_drain();
+        flush_thread.join().expect("flush should finish after drain, with no acks");
+
+        while let Ok(InvokeResponseBody::Json(json)) = rx.try_recv() {
+            let (seq, bytes) = decode_data_payload(&json);
+            seqs.push(seq);
+            decoded.extend_from_slice(&bytes);
+        }
+        assert_eq!(decoded, input, "every slice must arrive, in order, after drain");
+        assert_eq!(seqs.len(), input.len().div_ceil(MAX_BATCH));
+        assert!(
+            seqs.windows(2).all(|w| w[1] > w[0]),
+            "seqs must strictly increase across Granted → Bypass: {seqs:?}"
+        );
+    }
+
+    /// Reattach replay of a batch larger than `MAX_BATCH` (recorded as
+    /// one oversized entry, as a pre-slice buffer would hold it) is
+    /// chunked below the threshold, in order, with monotonic seqs — and
+    /// it releases credits held by the old page's unacked slices.
+    #[test]
+    fn reattach_replays_large_batch_below_threshold_and_releases_stale_credits() {
+        use std::sync::mpsc;
+
+        let (tx, _rx) = mpsc::channel::<PtyCmd>();
+        let (out_tx, out_rx) = mpsc::channel::<InvokeResponseBody>();
+        let terminal = Terminal {
+            id: "reattach-large".to_owned(),
+            generation: 1,
+            pid: 0,
+            killer: Mutex::new(Box::new(DummyKillerForReattach)),
+            tx,
+            sinks: Arc::new(Mutex::new(None)),
+            closing: Arc::new(AtomicBool::new(false)),
+            replay: Arc::new(Mutex::new(ReplayBuf::new())),
+            gate: Arc::new(DataGate::new()),
+            cwd: Arc::new(Mutex::new(None)),
+            peb_eligible: false,
+            #[cfg(not(windows))]
+            job: None,
+        };
+
+        // Hold the whole window with unacked live seqs, as a dead page
+        // would leave behind.
+        let mut held = Vec::new();
+        for _ in 0..CREDIT_WINDOW {
+            held.push(acquire_granted(&terminal.gate));
+        }
+        let input = vec![b'q'; 20_000];
+        terminal.replay.lock().unwrap().push(100, &input);
+
+        let data = Channel::new(move |body| {
+            let _ = out_tx.send(body);
+            Ok(())
+        });
+        terminal.reattach(
+            Sinks {
+                data,
+                exit: Channel::new(|_| Ok(())),
+            },
+            Some(0),
+        );
+
+        let mut decoded = Vec::new();
+        let mut seqs = Vec::new();
+        while let Ok(InvokeResponseBody::Json(json)) = out_rx.try_recv() {
+            assert!(json_len(&json.trim_matches('"')) < 8192, "replay payload too large");
+            let (seq, bytes) = decode_data_payload(&json);
+            seqs.push(seq);
+            decoded.extend_from_slice(&bytes);
+        }
+        assert_eq!(decoded, input, "replay must preserve order and content");
+        assert_eq!(seqs.len(), input.len().div_ceil(MAX_BATCH));
+        assert!(seqs.windows(2).all(|w| w[1] > w[0]));
+        // Stale acks from the old page are no-ops; the window is free.
+        assert!(!terminal.gate.ack(held[0]), "stale ack after reset is a no-op");
+        assert!(
+            matches!(terminal.gate.acquire(), AcquireOutcome::Granted(_)),
+            "the window is free after reattach"
+        );
+    }
+
+    #[derive(Debug)]
+    struct DummyKillerForReattach;
+    impl ChildKiller for DummyKillerForReattach {
+        fn kill(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+        fn clone_killer(&self) -> Box<dyn ChildKiller + Send + Sync> {
+            Box::new(DummyKillerForReattach)
         }
     }
 
@@ -1487,6 +2231,7 @@ mod tests {
             sinks: Arc::new(Mutex::new(None)),
             closing: Arc::new(AtomicBool::new(false)),
             replay: Arc::new(Mutex::new(ReplayBuf::new())),
+            gate: Arc::new(DataGate::new()),
             cwd: Arc::new(Mutex::new(None)),
             peb_eligible: false,
             #[cfg(not(windows))]
@@ -1513,8 +2258,7 @@ mod tests {
 
         let mut got: Vec<String> = Vec::new();
         while let Ok(InvokeResponseBody::Json(json)) = out_rx.try_recv() {
-            let encoded = json.trim_matches('"');
-            let bytes = BASE64_STANDARD.decode(encoded).unwrap_or_default();
+            let (_, bytes) = decode_data_payload(&json);
             got.push(String::from_utf8_lossy(&bytes).into_owned());
         }
         assert_eq!(got, vec!["new-1\n".to_owned()]);
@@ -1578,6 +2322,7 @@ mod tests {
             sinks: Arc::new(Mutex::new(None)),
             closing: Arc::new(AtomicBool::new(false)),
             replay: Arc::new(Mutex::new(ReplayBuf::new())),
+            gate: Arc::new(DataGate::new()),
             cwd: Arc::new(Mutex::new(None)),
             peb_eligible: false,
             #[cfg(not(windows))]
@@ -1946,7 +2691,10 @@ mod tests {
     /// before exit), so one ordered event stream pins the observable order.
     #[cfg(not(windows))]
     enum TestEvent {
-        Data(Vec<u8>),
+        /// `(seq, bytes)` — the harness acks `seq` in `pump`, standing in
+        /// for the renderer's `terminal.write` parse callback (issue #58);
+        /// without acks a flood would fill the credit window and stall.
+        Data(u64, Vec<u8>),
         Exit(Option<i32>),
     }
 
@@ -1991,9 +2739,13 @@ mod tests {
             let data_tx = tx.clone();
             let data = Channel::new(move |body| {
                 if let InvokeResponseBody::Json(json) = body {
-                    let encoded = json.trim_matches('"');
-                    if let Ok(bytes) = BASE64_STANDARD.decode(encoded) {
-                        let _ = data_tx.send(TestEvent::Data(bytes));
+                    let payload = json.trim_matches('"');
+                    if let Some((seq, encoded)) = payload.split_once(':') {
+                        if let (Ok(seq), Ok(bytes)) =
+                            (seq.parse::<u64>(), BASE64_STANDARD.decode(encoded))
+                        {
+                            let _ = data_tx.send(TestEvent::Data(seq, bytes));
+                        }
                     }
                 }
                 Ok(())
@@ -2040,7 +2792,12 @@ mod tests {
         fn pump(&mut self, timeout: Duration) {
             if let Ok(event) = self.rx.recv_timeout(timeout) {
                 match event {
-                    TestEvent::Data(bytes) => self.output.extend_from_slice(&bytes),
+                    TestEvent::Data(seq, bytes) => {
+                        // Stand in for the renderer's write-parse callback:
+                        // acking here keeps the credit window open on floods.
+                        self.terminal.ack_data(seq);
+                        self.output.extend_from_slice(&bytes);
+                    }
                     TestEvent::Exit(code) => {
                         self.exited = true;
                         self.exit_code = code;

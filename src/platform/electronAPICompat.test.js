@@ -73,19 +73,19 @@ describe('terminal-data dispatch is keyed by terminal id (#1)', () => {
     const api = await loadApi();
     const seenA = [];
     const seenB = [];
-    api.onTerminalData('terminal-1', (id, data) => seenA.push([id, data]));
-    api.onTerminalData('terminal-2', (id, data) => seenB.push([id, data]));
+    api.onTerminalData('terminal-1', (id, data, seq) => seenA.push([id, data, seq]));
+    api.onTerminalData('terminal-2', (id, data, seq) => seenB.push([id, data, seq]));
 
     await api.createTerminal('terminal-1', 'cmd');
     await api.createTerminal('terminal-2', 'cmd');
 
-    dataChannel(0).onmessage('aGk=');
-    expect(seenA).toEqual([['terminal-1', new Uint8Array([104, 105])]]);
+    dataChannel(0).onmessage('1:aGk=');
+    expect(seenA).toEqual([['terminal-1', new Uint8Array([104, 105]), 1]]);
     expect(seenB).toEqual([]);
 
-    dataChannel(1).onmessage('aGk=');
+    dataChannel(1).onmessage('1:aGk=');
     expect(seenA).toHaveLength(1);
-    expect(seenB).toEqual([['terminal-2', new Uint8Array([104, 105])]]);
+    expect(seenB).toEqual([['terminal-2', new Uint8Array([104, 105]), 1]]);
   });
 
   it('returns the callback from onTerminalData for removal', async () => {
@@ -105,8 +105,8 @@ describe('terminal-data dispatch is keyed by terminal id (#1)', () => {
 
     await api.createTerminal('terminal-1', 'cmd');
     await api.createTerminal('terminal-2', 'cmd');
-    dataChannel(0).onmessage('aGk=');
-    dataChannel(1).onmessage('aGk=');
+    dataChannel(0).onmessage('1:aGk=');
+    dataChannel(1).onmessage('1:aGk=');
     expect(cbA).not.toHaveBeenCalled();
     expect(cbB).toHaveBeenCalledTimes(1);
   });
@@ -119,7 +119,7 @@ describe('terminal-data dispatch is keyed by terminal id (#1)', () => {
     api.removeListener('terminal-data', cb);
 
     await api.createTerminal('terminal-1', 'cmd');
-    dataChannel(0).onmessage('aGk=');
+    dataChannel(0).onmessage('1:aGk=');
     expect(cb).not.toHaveBeenCalled();
   });
 
@@ -130,14 +130,14 @@ describe('terminal-data dispatch is keyed by terminal id (#1)', () => {
     api.removeAllListeners('terminal-data');
 
     await api.createTerminal('terminal-1', 'cmd');
-    dataChannel(0).onmessage('aGk=');
+    dataChannel(0).onmessage('1:aGk=');
     expect(cb).not.toHaveBeenCalled();
   });
 
   it('dispatch to an unregistered terminal id is a no-op', async () => {
     const api = await loadApi();
     await api.createTerminal('terminal-1', 'cmd');
-    expect(() => dataChannel(0).onmessage('aGk=')).not.toThrow();
+    expect(() => dataChannel(0).onmessage('1:aGk=')).not.toThrow();
   });
 
   it('terminal-exit still broadcasts to all exit listeners', async () => {
@@ -191,7 +191,41 @@ describe('push subscriptions (#55)', () => {
     emitEvent('file-mtime-changed', { path: '/tmp/a.txt', mtimeMs: 1700000000002 });
     expect(cb).toHaveBeenCalledTimes(1);
   });
+});
 
+describe('PTY data seq prefix + ack credit (#58)', () => {
+  it('splits the seq from base64 and passes it to listeners', async () => {
+    const api = await loadApi();
+    const seen = [];
+    api.onTerminalData('terminal-1', (id, data, seq) => seen.push([id, data, seq]));
+    await api.createTerminal('terminal-1', 'cmd');
+    dataChannel(0).onmessage('42:aGk=');
+    expect(seen).toEqual([['terminal-1', new Uint8Array([104, 105]), 42]]);
+  });
+
+  it('decodes a bare base64 payload with a null seq (no ack key)', async () => {
+    const api = await loadApi();
+    const seen = [];
+    api.onTerminalData('terminal-1', (id, data, seq) => seen.push([id, data, seq]));
+    await api.createTerminal('terminal-1', 'cmd');
+    dataChannel(0).onmessage('aGk=');
+    expect(seen).toEqual([['terminal-1', new Uint8Array([104, 105]), null]]);
+  });
+
+  it('ackTerminalData invokes pty_data_ack with the terminal id and seq', async () => {
+    const api = await loadApi();
+    api.ackTerminalData('terminal-1', 42);
+    expect(invoke).toHaveBeenCalledWith('pty_data_ack', { terminalId: 'terminal-1', seq: 42 });
+  });
+
+  it('ackTerminalData with a null seq is a no-op', async () => {
+    const api = await loadApi();
+    api.ackTerminalData('terminal-1', null);
+    expect(invoke).not.toHaveBeenCalled();
+  });
+});
+
+describe('push subscriptions (#55) (continued)', () => {
   it('the two push channels are independent', async () => {
     const api = await loadApi();
     const cwdCb = vi.fn();
