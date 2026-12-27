@@ -5,6 +5,83 @@ done, key decisions, and outcomes. Consult on demand when you need the why or
 the proof — do **not** read this at session start; read `HANDOFF.md` first.
 
 ---
+## 2026-12-27 — S02 config & shell options: #53/#56/#34/#57 (on branch, awaiting user acceptance)
+
+Session S02 on branch `session/s02-config-shell-options` (cut from
+`main` `8ca8cc5`, which already has S01/#55 and #58 merged): `8c7839f`
+feat(#34) disable built-in/detected shells, `6eb712a` chore(#57)
+`build:unpackaged`, `05db0b6` feat(#53/#56) fresh-install defaults +
+opt-in scrollback history, `eae5d53` fix(#56) HST focus follow-up, plus
+this docs commit. **Not merged — awaiting user acceptance.** Board: all
+four issues In progress (moved by setup worker; In review on handover
+per lead). #53/#56 decisions recorded as exact comments on the issues.
+
+**#34 — disable shells.** New setting `disabledShells` (missing =
+all enabled). One centralized, order-preserving backend filter feeds
+pickers and shell actions, and spawn resolution skips disabled shells
+(disabled/default/stale falls back to an enabled one). Settings
+Shell-section checkboxes toggle membership; running terminals are
+untouched. Backend last-shell guard rejects disabling every detected
+built-in unless a usable custom profile remains; the UI is more
+conservative and cannot uncheck the last built-in even when a custom
+shell exists. Windows compile-audited only.
+
+**#57 — unpackaged build.** `npm run build:unpackaged` =
+`tauri build --no-bundle`; verified release binary produced with zero
+new bundle artifacts.
+
+**#53 — fresh-install defaults.** Default layout is a 50/50
+Terminal/Editor row; the fresh-install editor tab seeds a plaintext
+help buffer; generic new editor tabs open empty (JS welcome snippet
+removed). Existing saved layouts untouched.
+
+**#56 — opt-in terminal history.** Global `saveHistoryAuto` (default
+false/Disabled in Rust + renderer + Settings, label "Terminal saves
+history automatically", Enabled/Disabled); per-terminal tab config
+`saveHistory`, inherited from the global at creation; legacy/restored
+tabs without the flag normalize to OFF. HST status-bar module for
+focused terminals only, before the current path: green filled light
+ON / hollow bordered light OFF, clickable button with a subtle
+vertical separator. Toggling OFF deletes the terminal's history file;
+ON captures the current buffer; no load/save when OFF. Follow-up
+`eae5d53`: `onMouseDown` prevention keeps terminal focus on HST
+mouse click.
+
+**Verification (lead-run).** `npm test` **450 passed / 29 files**
+(after the final follow-up); `cargo test` **166 passed** (Rust
+unchanged by the follow-up); `cargo check --all-targets` clean; full
+`npm run build` ✓ after the final follow-up (deb 9.46 MiB, AppImage
+91.69 MiB); `build:unpackaged` verified earlier. **No live app was
+launched; live config untouched. No Windows runtime** (Windows
+compile-audited only).
+
+**Residuals / open risks.** (1) #34: UI's conservative last-built-in
+guard vs backend's usable-custom allowance — UI will not let the user
+reach the state the backend would allow. (2) #56 history toggle/state
+machine is unit-tested only, not live-verified — user will test at
+acceptance. (3) A save already in flight when toggling OFF could
+theoretically land after the delete, though future flushes are gated
+OFF. HST focus behaviour fixed by `onMouseDown` prevention.
+
+**Worker performance report.** `s02-w1-setup` (task-1): stopped by
+the user before it acted, in the earlier model-route mismatch (the
+worker ran on the fallback route while the user required glimmer);
+claimed task-1 but made no repo/board changes; lead released the
+task; grade **F** by the rubric (stopped — not a work-quality
+failure). `s02-w1-setup2` (task-1): set up branch, exact decision
+comments on #53/#56, moved all four issues to In progress;
+claimed/completed, no rework; grade **A**. Lesson: an isolated
+setup task with verbatim comment text made branch/board state cheap
+to verify. `s02-w2-shell-build` (task-2): implemented #34 + #57;
+claimed/completed; tests passed; clear report; no rework; grade
+**A**. Lesson: put the shell-filter at one backend choke point so
+pickers/actions all follow. `s02-w3-defaults-history` (tasks 3 + 4):
+implemented #53 + #56 and the HST focus follow-up; both
+claimed/completed; one lead-found HST mouse-click focus gap required
+a follow-up commit; grade **B**. Lesson: check focus side effects of
+new status-bar controls before handover.
+
+---
 ## 2026-12-27 — #58 PTY output flood: Channel fetch queue hang (fix on branch, handed over)
 
 Adhoc single-issue session on branch `fix/58-pty-output-flood` (from
