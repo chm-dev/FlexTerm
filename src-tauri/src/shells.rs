@@ -194,8 +194,51 @@ pub fn resolve_executable(executable: &str) -> String {
         .and_then(|path_var| {
             find_executable_in_path(executable, &path_var.to_string_lossy())
         })
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_else(|| executable.to_owned())
+    .map(|p| p.to_string_lossy().into_owned())
+    .unwrap_or_else(|| executable.to_owned())
+}
+
+/// Unix: prepend the conventional user private-bin dirs (`$HOME/bin` then
+/// `$HOME/.local/bin`, in the order `~/.profile` adds them) to `current_path`,
+/// returning the augmented value — or `None` when nothing would change.
+///
+/// FlexTerm spawns interactive **non-login** shells, so `~/.profile` never
+/// runs and the app's inherited desktop-session `PATH` often lacks these
+/// dirs. Tools installed per-user (e.g. `oh-my-posh` in `~/.local/bin`, whose
+/// `~/.bashrc` `eval "$(oh-my-posh init …)"` then fails with
+/// `oh-my-posh: command not found`) only resolve in login shells / system
+/// terminals. Only existing directories are added, and a dir already on the
+/// path is never duplicated. Pure: `exists` is injected so tests do not
+/// touch the filesystem.
+#[cfg(not(windows))]
+pub fn with_user_bin_dirs(
+    home: &Path,
+    current_path: &std::ffi::OsStr,
+    exists: &dyn Fn(&Path) -> bool,
+) -> Option<std::ffi::OsString> {
+    let mut parts: Vec<std::path::PathBuf> = std::env::split_paths(current_path).collect();
+    let original = parts.clone();
+    for dir in [home.join("bin"), home.join(".local/bin")] {
+        if exists(&dir) && !parts.iter().any(|p| p == &dir) {
+            parts.insert(0, dir);
+        }
+    }
+    if parts == original {
+        return None;
+    }
+    std::env::join_paths(parts).ok()
+}
+
+/// Unix: [`with_user_bin_dirs`] against the live `HOME`/`PATH`, checking
+/// `is_dir`. `None` when `HOME` is unset/empty or no dir needs adding.
+#[cfg(not(windows))]
+pub fn augment_user_bin_path() -> Option<std::ffi::OsString> {
+    let home = std::env::var_os("HOME")?;
+    if home.is_empty() {
+        return None;
+    }
+    let current = std::env::var_os("PATH").unwrap_or_default();
+    with_user_bin_dirs(Path::new(&home), &current, &|dir| dir.is_dir())
 }
 
 /// F1/F16: cwd-tracking hooks. Each built-in shell gets a spawn-time hook
@@ -859,6 +902,55 @@ mod tests {
             assert!(shell.args.is_empty());
             assert!(shell.env.is_empty());
         }
+    }
+
+    /// User-bin PATH augmentation (non-login shells): both `$HOME/bin` and
+    /// `$HOME/.local/bin` are prepended, `.local/bin` first — the order
+    /// `~/.profile` leaves them in — ahead of the inherited path.
+    #[cfg(not(windows))]
+    #[test]
+    fn with_user_bin_dirs_prepends_both_dirs_local_bin_first() {
+        let home = Path::new("/home/user");
+        let out = with_user_bin_dirs(
+            home,
+            std::ffi::OsStr::new("/usr/local/bin:/usr/bin:/bin"),
+            &|_| true,
+        )
+        .unwrap();
+        assert_eq!(
+            out,
+            std::ffi::OsString::from(
+                "/home/user/.local/bin:/home/user/bin:/usr/local/bin:/usr/bin:/bin"
+            )
+        );
+    }
+
+    /// Only existing dirs are added; a dir already on the path is not
+    /// duplicated, and when nothing changes the result is `None`.
+    #[cfg(not(windows))]
+    #[test]
+    fn with_user_bin_dirs_skips_missing_and_already_present() {
+        let home = Path::new("/home/user");
+        // Only `$HOME/.local/bin` exists.
+        let out = with_user_bin_dirs(
+            home,
+            std::ffi::OsStr::new("/usr/bin"),
+            &|dir| dir == Path::new("/home/user/.local/bin"),
+        )
+        .unwrap();
+        assert_eq!(out, std::ffi::OsString::from("/home/user/.local/bin:/usr/bin"));
+
+        // Both already present (in either order): no change.
+        let none = with_user_bin_dirs(
+            home,
+            std::ffi::OsStr::new("/home/user/.local/bin:/home/user/bin:/usr/bin"),
+            &|_| true,
+        );
+        assert!(none.is_none());
+
+        // Neither exists: no change.
+        let none = with_user_bin_dirs(home, std::ffi::OsStr::new("/usr/bin"), &|_| false);
+        assert!(none.is_none());
     }
 
     /// `/etc/shells`: comments, blank lines, `nologin`/`false` and

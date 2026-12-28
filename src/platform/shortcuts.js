@@ -8,7 +8,7 @@
 // literals.
 
 export const SHORTCUT_ACTIONS = [
-  { id: 'toggleTopBar', label: 'Toggle top bar' },
+  { id: 'toggleTopBar', label: 'Toggle launch panel' },
   { id: 'focusNext', label: 'Focus next component' },
   { id: 'focusPrevious', label: 'Focus previous component' },
   // F23: cycle tabs within the focused tabset (scoped, not global). These

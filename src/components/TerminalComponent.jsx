@@ -5,6 +5,7 @@ import { WebglAddon } from '@xterm/addon-webgl';
 import { SearchAddon } from '@xterm/addon-search';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { openUrl } from '@tauri-apps/plugin-opener';
+import { Copy, Eraser, FolderOpen, History, Search, SplitSquareHorizontal, X } from 'lucide-react';
 import TerminalSearch from './TerminalSearch.jsx';
 import { useSettings } from '../hooks/useSettings.jsx';
 import { getTheme } from '../settings/themes.js';
@@ -1176,6 +1177,7 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
             disabled={!!splitDisabled}
             title={splitDisabled ? 'Split is disabled while this tabset is maximized' : undefined}
             onClick={() => { closeContextMenu(); onSplitTerminal?.(); }}>
+            <SplitSquareHorizontal size={13} strokeWidth={1.8} aria-hidden="true" />
             Split
           </button>
           <div className="terminal-context-menu-separator" />
@@ -1183,21 +1185,25 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
             disabled={!contextMenu.canOpenInExplorer}
             title={contextMenu.canOpenInExplorer ? undefined : 'Current path is not available in the file manager'}
             onClick={() => { closeContextMenu(); openCurrentPathInExplorer(); }}>
+            <FolderOpen size={13} strokeWidth={1.8} aria-hidden="true" />
             {openCurrentPathLabel()}
           </button>
           <div className="terminal-context-menu-separator" />
           <button type="button" role="menuitem" className="terminal-context-menu-item"
             disabled={!contextMenu.hasSelection}
             onClick={() => { closeContextMenu(); copySelection(); }}>
+            <Copy size={13} strokeWidth={1.8} aria-hidden="true" />
             Copy
           </button>
           <div className="terminal-context-menu-separator" />
           <button type="button" role="menuitem" className="terminal-context-menu-item"
             onClick={() => { closeContextMenu(); openSearchRef.current?.(); }}>
+            <Search size={13} strokeWidth={1.8} aria-hidden="true" />
             Search in terminal
           </button>
           <button type="button" role="menuitem" className="terminal-context-menu-item"
             onClick={() => { closeContextMenu(); xtermRef.current?.clear(); }}>
+            <Eraser size={13} strokeWidth={1.8} aria-hidden="true" />
             Clear terminal
           </button>
           {/* #56: per-terminal history toggle — action label naming
@@ -1208,11 +1214,13 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
               flushes in sync without remounting. */}
           <button type="button" role="menuitem" className="terminal-context-menu-item"
             onClick={() => { closeContextMenu(); onToggleSaveHistory?.(terminalId); }}>
+            <History size={13} strokeWidth={1.8} aria-hidden="true" />
             {contextMenuHistoryLabel(saveHistory)}
           </button>
           <div className="terminal-context-menu-separator" />
           <button type="button" role="menuitem" className="terminal-context-menu-item"
             onClick={() => { closeContextMenu(); onCloseTerminal?.(); }}>
+            <X size={13} strokeWidth={1.8} aria-hidden="true" />
             Close tab
           </button>
         </div>

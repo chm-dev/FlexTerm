@@ -1,4 +1,5 @@
 import React from 'react';
+import { ChevronDown, ChevronUp, X } from 'lucide-react';
 
 /**
  * Monaco-style find widget for the terminal.
@@ -127,9 +128,7 @@ const TerminalSearch = ({
         onMouseDown={keepFocus}
         onClick={onPrev}
       >
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-          <path d="M8 5L3.5 9.5L4.9 10.9L8 7.8L11.1 10.9L12.5 9.5L8 5Z" fill="currentColor" />
-        </svg>
+        <ChevronUp size={15} strokeWidth={1.9} aria-hidden="true" />
       </button>
       <button
         type="button"
@@ -139,9 +138,7 @@ const TerminalSearch = ({
         onMouseDown={keepFocus}
         onClick={onNext}
       >
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-          <path d="M8 11L12.5 6.5L11.1 5.1L8 8.2L4.9 5.1L3.5 6.5L8 11Z" fill="currentColor" />
-        </svg>
+        <ChevronDown size={15} strokeWidth={1.9} aria-hidden="true" />
       </button>
       <button
         type="button"
@@ -151,9 +148,7 @@ const TerminalSearch = ({
         onMouseDown={keepFocus}
         onClick={onClose}
       >
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-          <path d="M8 6.6L4 2.6L2.6 4L6.6 8L2.6 12L4 13.4L8 9.4L12 13.4L13.4 12L9.4 8L13.4 4L12 2.6L8 6.6Z" fill="currentColor" />
-        </svg>
+        <X size={15} strokeWidth={1.9} aria-hidden="true" />
       </button>
     </div>
   );

@@ -893,6 +893,15 @@ pub fn spawn(
             cmd.env("SHELL", selected);
         }
     }
+    // Unix: non-login shells never run `~/.profile`, so the inherited
+    // desktop-session `PATH` may lack `$HOME/.local/bin` / `$HOME/bin`
+    // (e.g. a per-user `oh-my-posh` install that `~/.bashrc` inits). Prepend
+    // those dirs when present — before `shell.env`, so a profile can still
+    // override `PATH`. Windows shells use the inherited registry `PATH`.
+    #[cfg(not(windows))]
+    if let Some(path) = shells::augment_user_bin_path() {
+        cmd.env("PATH", path);
+    }
     for (key, value) in &shell.env {
         cmd.env(key, value);
     }

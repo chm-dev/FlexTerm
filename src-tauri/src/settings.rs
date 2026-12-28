@@ -20,10 +20,10 @@ pub const SCHEMA_VERSION: u32 = 1;
 /// parser the plugin uses (`globalShortcuts.js:17`).
 pub const DEFAULT_QUAKE_SHORTCUT: &str = "alt+`";
 
-/// Matches the Electron app's xterm default
-/// (`TerminalComponent.jsx` font stack).
+/// POV redesign default: the bundled Geist Mono variable face (fallbacks keep
+/// the terminal legible if a build ever ships without the font).
 pub const DEFAULT_FONT_FAMILY: &str =
-    "\"FiraCode Nerd Font\",Consolas, \"Courier New\", monospace";
+    "\"Geist Mono Variable\", \"Geist Mono\", ui-monospace, monospace";
 
 /// Terminal colour preset ids. Kept in sync with `src/settings/themes.js`
 /// (the renderer refuses to render an unknown id, the backend refuses to

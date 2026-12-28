@@ -1,4 +1,8 @@
 import './platform/electronAPICompat.js';
+// POV redesign: local, offline-safe typography (no network fonts at runtime).
+import '@fontsource-variable/geist/wght.css';
+import '@fontsource-variable/geist-mono/wght.css';
+import '@fontsource-variable/geist-mono/wght-italic.css';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App.jsx';

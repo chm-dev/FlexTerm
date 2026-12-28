@@ -1,117 +1,152 @@
-import React, { useState, useEffect } from 'react';
-import ShellButton from './ShellButton.jsx';
+import React, { useEffect } from 'react';
+import { FileCode2, Settings, SquareTerminal, Table2, X } from 'lucide-react';
+import BrandGlyph from './BrandGlyph.jsx';
 
-// Native-DnD rewrite (phase 1): the component/shell buttons no longer use
-// HTML5 `draggable`/`onDragStart`. They report mousedown to App, which gates a
-// FlexLayout mouse-based drag (App's startDeferredDrag) and falls back to
-// click-to-add when the pointer never moves. The counter/name/shell logic that
-// used to live in handleDragStart moved to App (buildComponentDragJson /
-// buildShellDragJson), so this component no longer needs the counters or the
-// add/edit/spreadsheet callbacks.
-const TopBar = ({ onComponentMouseDown, onShellMouseDown, onAddSplitTerminal, onOpenSettings, containerRef }) => {
-  const [availableShells, setAvailableShells] = useState([]);
+// The top bar is the launch panel for the workspace — not a command bar.
+//
+// It is a transient overlay shown by Ctrl+T, which also focuses it so the
+// single-key chords (T/E/S/D/P/O) are live. Cards and shell chips keep the
+// original click-to-add / drag-to-place contract with App. The command
+// palette has its own shortcut and the panel deliberately does not duplicate
+// it; the gear opens Settings, as the original top bar's gear did.
+const COMPONENT_TYPES = [
+  { type: 'terminal', name: 'Terminal', description: 'Shell session', icon: SquareTerminal, key: 'T' },
+  { type: 'editor', name: 'Editor', description: 'Code & text', icon: FileCode2, key: 'E' },
+  { type: 'spreadsheet', name: 'Spreadsheet', description: 'Tables & data', icon: Table2, key: 'S' },
+];
 
-  // F20: Ctrl+T shows *and* focuses the top bar. The root is focusable
-  // (tabIndex -1, so it is not in the Tab order but can hold focus
-  // programmatically); focusing it on mount establishes the "top bar focused"
-  // context that enables the single-key chords (App.jsx `handleKeyDown`).
-  // Focus stays here until the user clicks/tabs elsewhere, at which point the
-  // chords stand down. `containerRef` is owned by App (it also uses it to test
-  // whether the chord context is active).
+const TopBar = ({
+  shells = [],
+  onComponentMouseDown,
+  onAddComponent,
+  onShellMouseDown,
+  onAddShell,
+  onOpenSettings,
+  onClose,
+  onDismiss,
+  containerRef,
+}) => {
+  // Ctrl+T shows and focuses the panel (App owns visibility). Focusing the
+  // root establishes the chord context that App's key handler reads.
   useEffect(() => {
     containerRef?.current?.focus();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [containerRef]);
 
+  // A press anywhere outside the panel dismisses the launcher. A drag that
+  // starts on a card or shell chip begins inside the panel, so it is never
+  // dismissed here; App clears the launcher when a drag lands.
   useEffect(() => {
-    const loadShells = async () => {
-      if (window.electronAPI && window.electronAPI.getAvailableShells) {
-        try {
-          const result = await window.electronAPI.getAvailableShells();
-          if (result.success && result.shells) {
-            setAvailableShells(result.shells);
-          }
-        } catch (error) {
-          console.error('Failed to load available shells:', error);
-        }
-      }
+    const onPointerDown = (event) => {
+      if (!containerRef?.current?.contains(event.target)) onDismiss?.();
     };
-    loadShells();
-    // F11: the Settings "Shells" editor dispatches this after saving profiles,
-    // so new/removed custom shells show up without an app restart.
-    window.addEventListener('shells-changed', loadShells);
-    return () => window.removeEventListener('shells-changed', loadShells);
-  }, []);
+    document.addEventListener('mousedown', onPointerDown);
+    return () => document.removeEventListener('mousedown', onPointerDown);
+  }, [containerRef, onDismiss]);
 
-  // `name` is the button label (stays lowercase). The tab display name is
-  // derived in App (buildComponentDragJson) via the unified layout-derived
-  // naming convention.
-  const componentTypes = [
-    {
-      type: 'terminal',
-      name: 'terminal',
-      icon: '🖥️',
-      description: 'Terminal Component'
-    },
-    {
-      type: 'editor',
-      name: 'editor', 
-      icon: '📝',
-      description: 'Monaco Editor Component'
-    },
-    {
-      type: 'spreadsheet',
-      name: 'spreadsheet',
-      icon: '📊',
-      description: 'Spreadsheet Component'
-    }
-  ];
+  const activateWithKeyboard = (event, action) => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    event.preventDefault();
+    event.stopPropagation();
+    action?.();
+  };
 
-  // Floating rounded center bar: rendered as an absolutely-positioned
-  // overlay (see `.top-bar` in app.scss) so the layout fills the whole
-  // window underneath it. All items/interactions are unchanged from the
-  // former full-width bar, except the closing ✕, which was removed.
   return (
-    <div className="top-bar" ref={containerRef} tabIndex={-1}>
-      <div className="top-bar-left">
-         <div className="component-buttons">
-           {componentTypes.map((component) => (
-             <div
-               key={component.type}
-               className="component-button"
-               onMouseDown={(e) => onComponentMouseDown(component.type, e)}
-               title={`Click to add or drag to place ${component.description}`}
-             >
-               <span className="component-icon">{component.icon}</span>
-               <span className="component-name">{component.name}</span>
-             </div>
-           ))}
-           {/* F19: the SPLIT button was removed from the top bar. The split
-               feature itself stays - Ctrl+Shift+D shortcut, the terminal
-               context menu and the command palette all still split; the
-               `onAddSplitTerminal` prop is kept for callers/tests. */}
-         </div>
+    <div
+      className="top-bar"
+      ref={containerRef}
+      tabIndex={-1}
+      role="dialog"
+      aria-modal="false"
+      aria-label="Launch panel"
+      // Clicking dead space in the panel must not blur the root: the chord
+      // context in App keys off focus staying inside the launcher.
+      onMouseDown={(event) => {
+        if (!event.target.closest?.('button, input, select, a')) event.preventDefault();
+      }}
+      onBlur={(event) => {
+        const next = event.relatedTarget;
+        if (!next || !event.currentTarget.contains(next)) onDismiss?.();
+      }}
+    >
+      <div className="top-bar__panel">
+        <div className="top-bar__head">
+          <div className="top-bar__identity">
+            <span className="brand-mark-wrap">
+              <BrandGlyph size={24} />
+              <span className="brand-live-dot" aria-hidden="true" />
+            </span>
+            <span className="top-bar__name">FlexTerm</span>
+          </div>
 
-          <div className="shell-buttons">
-            {availableShells.map((shell) => (
-              <ShellButton
+          <button
+            type="button"
+            className="top-bar__close"
+            onClick={onClose}
+            title="Close (Esc)"
+            aria-label="Close launch panel"
+          >
+            <X size={15} strokeWidth={1.9} aria-hidden="true" />
+          </button>
+        </div>
+
+        <div className="top-bar__grid">
+          {COMPONENT_TYPES.map((component) => {
+            const Icon = component.icon;
+            return (
+              <button
+                key={component.type}
+                type="button"
+                className={`top-bar__card top-bar__card--${component.type}`}
+                onMouseDown={(event) => onComponentMouseDown?.(component.type, event)}
+                onKeyDown={(event) => {
+                  activateWithKeyboard(event, () => onAddComponent?.(component.type));
+                }}
+                title={`${component.description} — click to add, or drag to place`}
+                aria-label={`Add ${component.name}: ${component.description}. Click to add, or drag to place.`}
+              >
+                <span className="top-bar__card-glyph" aria-hidden="true">
+                  <Icon size={16} strokeWidth={1.8} />
+                </span>
+                <span className="top-bar__card-name">{component.name}</span>
+                <kbd className="top-bar__card-key" aria-hidden="true">{component.key}</kbd>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="top-bar__rail">
+          <div className="top-bar__shells">
+            <span className="top-bar__label">Shells</span>
+            {shells.length === 0 && (
+              <span className="top-bar__shell-empty">No shells detected</span>
+            )}
+            {shells.map((shell) => (
+              <button
                 key={shell.id}
-                shell={shell}
-                onMouseDown={(e) => onShellMouseDown(shell, e)}
-              />
+                type="button"
+                className="top-bar__shell-chip"
+                onMouseDown={(event) => onShellMouseDown?.(shell, event)}
+                onKeyDown={(event) => {
+                  activateWithKeyboard(event, () => onAddShell?.(shell));
+                }}
+                title={`${shell.name} — click to open, or drag to split`}
+              >
+                <SquareTerminal size={13} strokeWidth={1.8} aria-hidden="true" />
+                <span>{shell.name}</span>
+              </button>
             ))}
           </div>
-      </div>
 
-      <div className="top-bar-right">
-        <button
-          className="settings-button"
-          onClick={onOpenSettings}
-          title="Settings (Ctrl+,)"
-          aria-label="Open settings"
-        >
-          ⚙
-        </button>
+          <button
+            type="button"
+            className="top-bar__icon-button"
+            onClick={onOpenSettings}
+            title="Settings (Ctrl+,)"
+            aria-label="Open settings"
+          >
+            <Settings size={15} strokeWidth={1.8} aria-hidden="true" />
+          </button>
+        </div>
       </div>
     </div>
   );

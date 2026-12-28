@@ -1,113 +1,130 @@
-// F17 (first slice): one-line status bar under the layout. Kept out of
-// app.scss like shell-button.scss — imported by StatusBar.jsx.
-.app {
-  // The layout must be allowed to shrink below its content height so the
-  // bar takes exactly its fixed height instead of squeezing the window.
-  .layout-container {
-    min-height: 0;
-  }
-}
-
+// One quiet line under the workspace: focused path, history light, and a
+// small piece of context on the right. Monospaced because it is all machine
+// state; low contrast because it is reference, not action.
 .status-bar {
-  flex        : 0 0 auto;
-  display     : flex;
-  align-items : center;
-  gap         : 6px;
-  height      : 24px;
-  line-height : 24px;
-  padding     : 0 8px;
-  overflow    : hidden;
-  white-space : nowrap;
-  background  : var(--panel-bg);
-  color       : var(--text-secondary);
-  border-top  : 1px solid var(--border-color);
-  font-size   : 12px;
-  user-select : none;
+  flex: 0 0 auto;
+  height: 29px;
+  padding: 0 11px 0 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+  white-space: nowrap;
+  background: var(--ink-1);
+  border-top: 1px solid var(--line);
+  color: var(--text-tertiary);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1;
+  letter-spacing: 0.01em;
+  user-select: none;
 
-  // #56: HST history toggle for the focused terminal, before the
-  // path module. The border-right is the subtle vertical separator
-  // between the history module and the path group that follows it.
   &__history {
-    flex        : 0 0 auto;
-    display     : inline-flex;
-    align-items : center;
-    gap         : 5px;
-    padding     : 3px 8px 3px 4px;
-    margin      : 0;
-    background  : transparent;
-    border      : none;
-    border-right: 1px solid var(--border-color);
-    border-radius: 3px;
-    color       : inherit;
-    cursor      : pointer;
-    font        : inherit;
-    line-height : 1;
+    flex: 0 0 auto;
+    height: 22px;
+    margin: 0 2px 0 0;
+    padding: 0 7px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    background: transparent;
+    border: none;
+    border-radius: 6px;
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: 9.5px;
+    letter-spacing: 0.035em;
+    cursor: pointer;
 
     &:hover {
-      background: var(--hover-bg);
+      background: var(--ink-3);
+      color: var(--text-primary);
     }
 
     &:focus-visible {
-      outline        : 2px solid var(--accent-color);
-      outline-offset : -2px;
+      outline: 1px solid var(--accent-2-border);
+      outline-offset: -1px;
     }
   }
 
-  // Status light before the HST text: filled green when on, hollow
-  // with a border when off.
   &__history-light {
-    flex       : 0 0 auto;
-    width      : 8px;
-    height     : 8px;
+    flex: 0 0 auto;
+    width: 5px;
+    height: 5px;
     border-radius: 50%;
-    background : transparent;
-    border     : 1px solid var(--text-secondary);
+    background: transparent;
+    border: 1px solid var(--text-tertiary);
 
     &--on {
-      background: #3fb950;
-      border-color: #3fb950;
+      background: var(--accent);
+      border-color: var(--accent);
+      box-shadow: 0 0 0 2px var(--accent-soft);
     }
   }
 
-  // Folder icon before the path; only rendered when the path is a
-  // Windows-local directory Explorer can open.
   &__open {
-    flex       : 0 0 auto;
-    display    : inline-flex;
+    flex: 0 0 auto;
+    width: 22px;
+    height: 22px;
+    margin: 0;
+    padding: 0;
+    display: inline-flex;
     align-items: center;
     justify-content: center;
-    padding    : 3px;
-    margin     : 0;
-    background : transparent;
-    border     : none;
-    border-radius: 3px;
-    color      : inherit;
-    cursor     : pointer;
+    background: transparent;
+    border: none;
+    border-radius: 6px;
+    color: var(--text-tertiary);
     line-height: 1;
+    cursor: pointer;
 
     &:hover {
-      background: var(--hover-bg);
+      background: var(--ink-3);
+      color: var(--text-secondary);
     }
 
     &:focus-visible {
-      outline        : 2px solid var(--accent-color);
-      outline-offset : -2px;
+      outline: 1px solid var(--accent-2-border);
+      outline-offset: -1px;
     }
   }
 
-  // Dirty marker for a file-backed editor tab — same blue ● the tab
-  // title shows (app.scss `.editor-tab-dirty-dot`), between the folder
-  // icon and the path, mirroring the tab's indicator-before-name order.
   &__dirty {
-    flex       : 0 0 auto;
-    color      : #4fc1ff;
+    flex: 0 0 auto;
+    color: var(--accent);
+    font-size: 8px;
     line-height: 1;
   }
 
   &__pwd {
-    flex       : 1 1 auto;
-    min-width  : 0;
-    overflow   : hidden;
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
     text-overflow: ellipsis;
+    color: var(--text-secondary);
+  }
+
+  &__spacer {
+    flex: 1 1 auto;
+    min-width: 8px;
+  }
+
+  &__meta {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--text-tertiary);
+    font-size: 9px;
+    letter-spacing: 0.035em;
+    text-transform: uppercase;
+  }
+
+  &__meta-dot {
+    width: 2px;
+    height: 2px;
+    border-radius: 50%;
+    background: var(--text-tertiary);
+    opacity: 0.55;
   }
 }

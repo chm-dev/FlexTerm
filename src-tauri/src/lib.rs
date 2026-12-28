@@ -17,7 +17,6 @@ use tauri::{
     WindowEvent, image::Image, menu::{Menu, MenuItem}, tray::{
         MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent,
     },
-    window::Color,
 };
 
 use crate::state::AppState;
@@ -408,7 +407,13 @@ pub fn run() {
             )
             .title("FlexTerm")
             .decorations(false)
-            .transparent(false)
+            // Let the CSS bottom inset and radii reveal the desktop through
+            // the window. An opaque window/webview background is deliberately
+            // not set.
+            .transparent(true)
+            // Tauri's Windows workaround for the white redirection-bitmap
+            // flash that transparent windows otherwise show on every show().
+            .no_redirection_bitmap(true)
             .shadow(false)
             .skip_taskbar(true)
             // The window must not be movable or resizable by system means.
@@ -423,14 +428,13 @@ pub fn run() {
             // a system drag.
             .resizable(false)
             .visible(false)
-            .focused(true)
+            .focused(true);
             // The native drag-drop handler is left ENABLED (the default): it
             // supplies real file paths for OS file drops via `tauri://drag-drop`
             // (WebView2's HTML5 DnD gives none — empty `text/uri-list`, no
             // `File.path`). The top-bar drag is mouse-based (phase 1), so the
             // HTML5 DnD this replaces no longer matters; only Monaco's
             // drop-into-editor (HTML5) is lost, which is acceptable.
-            .background_color(Color(0x1a, 0x18, 0x1a, 0xff));
             if webgl_flag {
                 window_builder =
                     window_builder.initialization_script("window.__FLEXTERM_WEBGL__ = true;");
