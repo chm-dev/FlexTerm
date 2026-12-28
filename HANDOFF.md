@@ -6,8 +6,7 @@ see `AGENTS.md` § Board workflow for how to pick up work.
 
 ## Current state
 
-- **Open from terminal — implemented on `feature/terminal-open-file-cli`
-  (uncommitted, awaiting user test acceptance; no commit before then).**
+- **Open from terminal — merged to `main` (`f4935eb`, `--no-ff`).**
   Three surfaces into the existing `openFilePathInEditor` funnel:
   (1) CLI `flexterm <file>[:line]` / `<dir>` — new `src-tauri/src/cli.rs`
   parses args (stat disambiguates file vs directory; `--editor`,
@@ -100,13 +99,14 @@ see `AGENTS.md` § Board workflow for how to pick up work.
 
 ## Next steps
 
-- User test acceptance of `feature/terminal-open-file-cli`; on
-  acceptance, commit (then merge per board workflow — no issue was
-  attached to this work yet).
 - Live-check the three surfaces with the built binary: Ctrl+click a
   path, `flexterm src/main.rs:42` from a FlexTerm terminal, `ft notes.md`,
-  `flexterm <dir>`; check fish/zsh once installed, and all Windows
-  hooks + transparent window on Windows.
+  `flexterm <dir>`, and `flexterm file` from an *external* terminal
+  (should land in the active tabset); check fish/zsh once installed, and
+  all Windows hooks + transparent window on Windows.
+- A stray uncommitted `src/scss/status-bar.scss` one-liner
+  (`--ink-1` → `--line`) is left in the working tree — decide whether
+  it belongs in a future change.
 - Still intentionally open: spreadsheet formula bar/name box (the
   `A1:NaN` artifact remains avoided rather than fixed); the custom colour
   input is the browser's native picker.

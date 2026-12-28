@@ -5,7 +5,7 @@ done, key decisions, and outcomes. Consult on demand when you need the why or
 the proof — do **not** read this at session start; read `HANDOFF.md` first.
 
 ---
-## 2026-12-28 — Open files from the terminal: CLI + Ctrl+click + `ft` (branch `feature/terminal-open-file-cli`, uncommitted, awaiting acceptance)
+## 2026-12-28 — Open files from the terminal: CLI + Ctrl+click + `ft` (merged to `main` as `f4935eb`)
 
 Three surfaces, one funnel (`App.jsx` `openFilePathInEditor`, now with
 `{line}` support; `EditorComponent` reveals the line once Monaco is ready):
@@ -52,12 +52,14 @@ including real-Model checks that CENTER lands in the target tabset and
 RIGHT creates a second tabset.
 
 Verification: `npm test -- --run` 467 passed / 31 files; `cargo test`
-178 passed (168 + 6 CLI + 4 shells); `npm run build` exit 0 (deb 9.71 MiB
-+ AppImage 91.93 MiB). Live smoke: bash `--rcfile` and sh `$ENV` hooks
+179 passed (168 + 7 CLI + 4 shells); `npm run build` exit 0 (deb 9.70 MiB
++ AppImage 91.94 MiB). Live smoke: bash `--rcfile` and sh `$ENV` hooks
 fire `ft` correctly. **Not yet live-checked:** Ctrl+click, CLI forwarding,
-fish/zsh hooks (not installed here), all Windows hooks (cfg(windows) is
-compile-unchecked on Linux). No board issue was attached; handover awaits
-user test acceptance before commit.
+`ft` inside a real FlexTerm terminal, fish/zsh hooks (not installed here),
+all Windows hooks (cfg(windows) is compile-unchecked on Linux). Merged
+with `--no-ff` as `f4935eb` on user acceptance. No board issue was
+attached. A stray unrelated `src/scss/status-bar.scss` one-liner
+(`--ink-1` → `--line`) was left uncommitted on purpose.
 
 ## 2026-12-28 — POV Quiet Studio merged to `main`
 
