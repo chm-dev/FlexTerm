@@ -5,6 +5,18 @@ done, key decisions, and outcomes. Consult on demand when you need the why or
 the proof — do **not** read this at session start; read `HANDOFF.md` first.
 
 ---
+## 2026-12-28 — POV Quiet Studio merged to `main`
+
+Merged `pov/visual-redesign-deepseek2` (4 commits: `7d785ee`,
+`0b60ce9`, `de21d99`, `cb3b875`) into `main` as merge commit `052ec98`
+(`--no-ff`, no conflicts). The two fixes HANDOFF still listed as
+uncommitted (active-tab-pill hairline, oh-my-posh user-bin PATH) were in
+fact already in `cb3b875`. Verified on the merged tree before pushing:
+`npm test -- --run` 451 passed / 29 files, `cargo test` 168 passed,
+`npm run build` exit 0 (deb 9.69 MiB + AppImage 91.90 MiB). Windows
+transparent-window runtime check still outstanding. The feature branch
+is left in place on origin; no board item was attached to it.
+
 ## 2026-12-28 — Active tab pill looked 1px low (tab-strip hairline)
 
 **Symptom:** active tab pill appeared to have more margin above than below,
