@@ -337,7 +337,9 @@ beneath never moves.
 - Hover/press colour transitions are 100–140 ms.
 - `prefers-reduced-motion: reduce` collapses animations and transitions to
   negligible durations.
-- The glow does not animate; it is a static aura.
+- The halo around the launch panel grows in over 750 ms (linear) from 38%
+  scale / 0.55 opacity to full size (0.92 opacity), starting with the
+  panel's appearance.
 
 ## 9. What is mocked or simplified
 
