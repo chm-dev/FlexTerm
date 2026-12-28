@@ -6,6 +6,27 @@ see `AGENTS.md` § Board workflow for how to pick up work.
 
 ## Current state
 
+- **Open from terminal — implemented on `feature/terminal-open-file-cli`
+  (uncommitted, awaiting user test acceptance; no commit before then).**
+  Three surfaces into the existing `openFilePathInEditor` funnel:
+  (1) CLI `flexterm <file>[:line]` / `<dir>` — new `src-tauri/src/cli.rs`
+  parses args (stat disambiguates file vs directory; `--editor`,
+  `--terminal`/`--cwd`, `--shell` flags) and queues requests in a
+  process-global queue; second launches forward via the single-instance
+  plugin, first launches queue from `setup` argv; `App.jsx` drains via
+  `take_pending_opens_cmd` on mount + `flexterm-open-requests` event.
+  (2) Ctrl+click file paths in terminal output — `src/platform/terminalFileLinks.js`
+  + custom `registerLinkProvider`, plus OSC 8 `file://` via `linkHandler`
+  (`rg --hyperlink`); resolved against the source terminal's cwd; context
+  menu "Open selection in editor" as fallback. (3) `ft` shortcut —
+  `FLEXTERM_BIN` set on every spawn; injected into Windows built-in cwd
+  hooks and Unix built-ins (bash `--rcfile`, fish `--init-command`,
+  sh `$ENV`, zsh `ZDOTDIR` redirect). Editor reveals `:line` once
+  Monaco is ready. Opens typed inside a FlexTerm terminal land in the
+  **next tabset** (cyclically; a new tabset is split off when only one
+  exists) via `src/platform/nextTabset.js`; CLI launches from other
+  terminals (no inherited `FLEXTERM_BIN` marker) and Ctrl+O / drag-drop /
+  launch panel use the active / last-active tabset.
 - **POV Quiet Studio — merged to `main`.** Merge commit `052ec98`
   (`--no-ff`) brings in `pov/visual-redesign-deepseek2` (4 commits, based
   on `7d785ee`): launch-panel return, spreadsheet pass, transparent-shell
@@ -62,41 +83,33 @@ see `AGENTS.md` § Board workflow for how to pick up work.
 
 ## Verification
 
-- `npm test -- --run` — **451 passed**, 29 files.
-- `cargo test --manifest-path src-tauri/Cargo.toml` — **168 passed** (incl.
-  2 new user-bin PATH tests).
-- `npm run build` (full, deb + AppImage) — passed on the merged `main`
-  tree (exit 0; deb 9.69 MiB + AppImage 91.90 MiB). Live-app check of a
-  new terminal with the rebuilt binary still pending.
-- Tauri Pilot live checks against the isolated dev app (`XDG_CONFIG_HOME`
-  `/tmp/flexterm-pov-config`, identifier `com.flexterm.povtest`, 2560 × 720)
-  covered the launch panel and the sheet: no console errors, no canvas CSS
-  filter, toolbar fits/More opens, colour picker applies red exactly,
-  default/typed text contrast, selected header labels and bottom-bar
-  contrast. See `docs/pov-visual-redesign.md` §11.
-- Final shell check on Linux: workspace rect `[0, 0, 2560, 712]`, computed
-  margin `0 0 8px`, radii `0 0 8px 8px`, frame/root backgrounds transparent;
-  the Tauri window reports depth 32 and a root capture shows the desktop
-  through the bottom inset and rounded corners. The Windows-specific
-  transparency path is compile-checked on Linux only and still needs a
-  Windows runtime check.
-- User live config was not touched. No `flexterm` process left running.
+- `npm test -- --run` — **467 passed**, 31 files.
+- `cargo test --manifest-path src-tauri/Cargo.toml` — **178 passed**
+  (incl. 6 new CLI parser + 4 shell-hook tests).
+- `npm run build` (full, deb + AppImage) — passed on
+  `feature/terminal-open-file-cli` (exit 0; deb 9.71 MiB + AppImage
+  91.93 MiB).
+- Live smoke: generated bash `--rcfile` and sh `$ENV` hooks fire `ft`
+  correctly (`FLEXTERM_BIN=/bin/echo`). fish/zsh not installed here, so
+  their hooks are doc-verified only; all Windows hooks are
+  compile-unchecked on Linux.
+- **Not yet live-checked:** Ctrl+click links, CLI forwarding
+  (`flexterm file:line` from a second launch), `ft` inside a real
+  FlexTerm terminal, transparent window on Windows. User live config was
+  not touched. No `flexterm` process left running.
 
 ## Next steps
 
-- Verify transparent-window behaviour and the no-flash path on Windows;
-  live-app check of a new terminal with the merged build is also still
-  pending.
+- User test acceptance of `feature/terminal-open-file-cli`; on
+  acceptance, commit (then merge per board workflow — no issue was
+  attached to this work yet).
+- Live-check the three surfaces with the built binary: Ctrl+click a
+  path, `flexterm src/main.rs:42` from a FlexTerm terminal, `ft notes.md`,
+  `flexterm <dir>`; check fish/zsh once installed, and all Windows
+  hooks + transparent window on Windows.
 - Still intentionally open: spreadsheet formula bar/name box (the
   `A1:NaN` artifact remains avoided rather than fixed); the custom colour
   input is the browser's native picker.
-- If more colour coverage is wanted, check workbook features that draw their
-  own canvas colours (conditional formatting, charts, data bars) and header
-  labels at non-100 % zoom; these were not exercised in this pass.
-- The POV screenshot set in `docs/pov-screenshots/` predates the final
-  flush/transparent window-shell polish; the geometry in
-  `docs/pov-visual-redesign.md` §4/§11 is authoritative. Refresh the captures
-  if the document images need to match the final shell.
 
 ## Environment / cleanup
 

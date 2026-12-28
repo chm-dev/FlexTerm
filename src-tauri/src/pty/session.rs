@@ -862,7 +862,28 @@ pub fn spawn(
     // can inherit the directory; `inherited_cwd` (a split's source dir) is
     // baked into the WSL hook as a `cd`. Custom shells are used verbatim (no
     // hook, F11). Unix (#27): no hook is added — cwd is read from /proc.
-    let shell = shells::with_cwd_hook(shell, cwd);
+    let mut shell = shells::with_cwd_hook(shell, cwd);
+    // `ft` shortcut (Unix built-ins only): bash via a `--rcfile` that
+    // sources the user's `.bashrc`, fish via `--init-command` after its
+    // config loads. `sh`/`zsh` go through env below. Custom shells keep
+    // their args verbatim (F11, as for cwd hooks).
+    #[cfg(not(windows))]
+    match shell.id.as_str() {
+        // Only the default interactive spawn (empty args): a `-c` command
+        // must run verbatim, not be replaced by a startup hook.
+        "bash" if shell.args.is_empty() => {
+            if let Some(rc) = shells::prepare_bash_hook_file(log_dir) {
+                shell.args = vec!["--rcfile".to_owned(), rc.to_string_lossy().into_owned()];
+            }
+        }
+        "fish" if shell.args.is_empty() => {
+            shell.args = vec![
+                "--init-command".to_owned(),
+                shells::FT_FISH_INIT.to_owned(),
+            ];
+        }
+        _ => {}
+    }
     let mut cmd = CommandBuilder::new(&shell.executable);
     cmd.args(&shell.args);
     // F16 (Windows): a Linux cwd (WSL inheritance) is not a valid CreateProcess
@@ -883,6 +904,42 @@ pub fn spawn(
     }
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
+    // `ft` shortcut: the absolute path of this binary, so injected shell
+    // functions can invoke it even when the install dir is not on PATH
+    // (Windows NSIS). Set before `shell.env`, so a profile can override it.
+    if let Ok(exe) = std::env::current_exe() {
+        // WSL's `ft` needs the Windows path in `/mnt/<drive>/…` form.
+        #[cfg(windows)]
+        let wsl_path = if shell.id == "wsl" {
+            shells::windows_path_to_wsl(&exe.to_string_lossy())
+        } else {
+            None
+        };
+        cmd.env("FLEXTERM_BIN", exe);
+        #[cfg(windows)]
+        if let Some(wsl_path) = wsl_path {
+            cmd.env("FLEXTERM_BIN_WSL", wsl_path);
+        }
+    }
+    // `ft` shortcut (Unix): `sh` reads `$ENV` on interactive entry; `zsh`
+    // reads `$ZDOTDIR` startup files — a redirect dir whose `.zshrc`
+    // sources the user's real one. Both set before `shell.env`.
+    #[cfg(not(windows))]
+    match shell.id.as_str() {
+        "sh" => {
+            if let Some(hook) = shells::prepare_sh_hook_file(log_dir) {
+                cmd.env("ENV", hook);
+            }
+        }
+        "zsh" => {
+            if let Some(home) = std::env::var_os("HOME").filter(|h| !h.is_empty()) {
+                if let Some(dotdir) = shells::prepare_zsh_dotdir(log_dir, std::path::Path::new(&home)) {
+                    cmd.env("ZDOTDIR", dotdir);
+                }
+            }
+        }
+        _ => {}
+    }
     // Issue #27: advertise the selected shell to the shell (and its children)
     // as `SHELL`, resolved to an absolute path (bare executables through
     // PATH). Set before `shell.env`, so a profile can still override it.

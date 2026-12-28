@@ -5,6 +5,60 @@ done, key decisions, and outcomes. Consult on demand when you need the why or
 the proof — do **not** read this at session start; read `HANDOFF.md` first.
 
 ---
+## 2026-12-28 — Open files from the terminal: CLI + Ctrl+click + `ft` (branch `feature/terminal-open-file-cli`, uncommitted, awaiting acceptance)
+
+Three surfaces, one funnel (`App.jsx` `openFilePathInEditor`, now with
+`{line}` support; `EditorComponent` reveals the line once Monaco is ready):
+
+- **CLI:** new `src-tauri/src/cli.rs` — pure `parse_cli_args` (positional
+  file → editor, directory → terminal, by stat; `--editor`/`-e`,
+  `--terminal`/`-t`/`--cwd`/`-C`, `--shell`/`-s`, `--flag=value`,
+  `:line`/`:line:col` stripping with drive-colon guard, relative paths
+  resolved against the launching cwd, `.` segments normalised). Requests
+  queue in a process-global `OnceLock` (the single-instance callback runs
+  before `AppState` exists); second launches forward via the existing
+  single-instance plugin and ping `flexterm-open-requests`, first launches
+  queue from `setup` argv. `App.jsx` drains via `take_pending_opens_cmd`
+  on mount and on the event; `addNewTerminal(shellId, explicitCwd)` takes
+  an explicit cwd. Requests show/focus the window (never toggle-hide).
+- **Ctrl+click:** `src/platform/terminalFileLinks.js` (pure, 9 tests) +
+  a custom `registerLinkProvider` in `TerminalComponent` for plain-text
+  paths and a `linkHandler` (`allowNonHttpProtocols`) for OSC 8
+  `file://` links (`rg --hyperlink`); both Ctrl/Cmd-gated, resolved
+  against the source terminal's live `getTerminalCwd`. Context-menu
+  "Open selection in editor" is the fallback. No backend change.
+- **`ft` shortcut:** `FLEXTERM_BIN` (absolute `current_exe`) set on every
+  spawn in `pty/session.rs`. Windows built-ins get `ft` inside the
+  existing cwd hooks (pwsh/wps function, cmd `doskey`, WSL bash function
+  via `FLEXTERM_BIN_WSL` + `windows_path_to_wsl`). Unix built-ins:
+  bash `--rcfile` (sources real `.bashrc`), fish `--init-command`,
+  sh `$ENV`, zsh `ZDOTDIR` redirect (symlinked startup files + wrapper
+  `.zshrc`); only when args are empty (a `bash -c` invocation runs
+  verbatim — caught by the `sinks_swapped_mid_spawn` test). Custom
+  shells get the env var only. User accepted global definition too, so
+  no rc-file installer was built.
+
+Placement follow-up (same branch): tabs opened *from inside FlexTerm*
+(Ctrl+click / context-menu selection, and CLI typed in a FlexTerm-spawned
+shell) go to the **next tabset** after the source tabset, cyclically, via
+`src/platform/nextTabset.js` + `App.jsx` `addTabToNextTabset`
+(`ADD_NODE` CENTER into the next tabset; RIGHT off the only tabset to
+split a new one). With a single tabset a new one is created. CLI opens
+typed in any *other* terminal land in the active / last-active tabset:
+the single-instance callback stamps `from_inside` when the launch
+inherits the `FLEXTERM_BIN` spawn marker. Ctrl+O / drag-drop /
+launch-panel opens keep active-tabset behaviour. 7 new tests,
+including real-Model checks that CENTER lands in the target tabset and
+RIGHT creates a second tabset.
+
+Verification: `npm test -- --run` 467 passed / 31 files; `cargo test`
+178 passed (168 + 6 CLI + 4 shells); `npm run build` exit 0 (deb 9.71 MiB
++ AppImage 91.93 MiB). Live smoke: bash `--rcfile` and sh `$ENV` hooks
+fire `ft` correctly. **Not yet live-checked:** Ctrl+click, CLI forwarding,
+fish/zsh hooks (not installed here), all Windows hooks (cfg(windows) is
+compile-unchecked on Linux). No board issue was attached; handover awaits
+user test acceptance before commit.
+
 ## 2026-12-28 — POV Quiet Studio merged to `main`
 
 Merged `pov/visual-redesign-deepseek2` (4 commits: `7d785ee`,

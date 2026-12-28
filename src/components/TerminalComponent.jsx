@@ -14,6 +14,8 @@ import { captureScrollbackLines, parseHistoryEntry } from '../platform/scrollbac
 // #56: opt-in scrollback history — per-terminal `saveHistory` flag.
 import { contextMenuHistoryLabel, effectiveSaveHistory, shouldLoadHistory, shouldSaveHistory } from '../platform/terminalHistory';
 import { isExplorerOpenablePath, openCurrentPathLabel } from '../platform/explorerPath';
+import { findFileLinks, parseFileLinkText, resolveFileLinkPath } from '../platform/terminalFileLinks';
+import { parseFileDropPath } from '../platform/fileDrop';
 import '@xterm/xterm/css/xterm.css';
 
 // Highlight colours for the search decorations. These mirror the editor's
@@ -208,7 +210,7 @@ const restorePlainLines = (terminal, lines, terminalId) => {
 const ENABLE_WEBGL = !import.meta.env.DEV
   || (typeof window !== 'undefined' && window.__FLEXTERM_WEBGL__ === true);
 
-const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory, splitDisabled, onResize, onProcessExit, onSplitTerminal, onCloseTerminal, onToggleSaveHistory, registerFocusable, unregisterFocusable }) => {
+const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory, splitDisabled, onResize, onProcessExit, onSplitTerminal, onCloseTerminal, onToggleSaveHistory, onOpenFilePath, registerFocusable, unregisterFocusable }) => {
   // #56: per-terminal history opt-in, read from the tab config by the
   // factory. Reactive (prop -> ref below) so a status-bar toggle
   // starts/stops saving without remounting this component or its PTY.
@@ -302,7 +304,7 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
     // Flip near the screen edges: clamp so the menu stays fully visible.
     // Sizes approximate the rendered menu (7 items + separators).
     const menuWidth = 210;
-    const menuHeight = 310;
+    const menuHeight = 340;
     const x = Math.max(4, Math.min(event.clientX, window.innerWidth - menuWidth - 4));
     const y = Math.max(4, Math.min(event.clientY, window.innerHeight - menuHeight - 4));
     setContextMenu({
@@ -375,6 +377,17 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
     }
   };
 
+  // Open the first file link in the current selection (first line only)
+  // in the editor — the backup for paths the hover link provider missed
+  // (wrapped lines, odd quoting). Same resolution as Ctrl+click.
+  const openSelectionInEditor = () => {
+    const selection = xtermRef.current?.getSelection();
+    if (!selection) return;
+    const firstLine = selection.split(/\r?\n/).find((l) => l.trim()) || '';
+    const match = findFileLinks(firstLine)[0];
+    if (match) void openTerminalFileLink({ path: match.path, line: match.line });
+  };
+
   // F3 paste: the web clipboard API hangs in this WebView2
   // (`navigator.clipboard.readText()` never settles), so read the OS
   // clipboard through the Rust `read_clipboard_text` command and feed xterm's
@@ -443,6 +456,14 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
   useEffect(() => {
     onProcessExitRef.current = onProcessExit;
   }, [onProcessExit]);
+
+  // File-link activation (mount-once effect below) reads the latest
+  // onOpenFilePath through this ref, so a fresh App callback never
+  // remounts the terminal.
+  const onOpenFilePathRef = useRef(onOpenFilePath);
+  useEffect(() => {
+    onOpenFilePathRef.current = onOpenFilePath;
+  }, [onOpenFilePath]);
 
   // ---------------------------------------------------------------------------
   // Terminal search (Monaco-style find widget)
@@ -656,6 +677,26 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
     }
   }, [settings.theme, settings.fontFamily, settings.fontSize, settings.cursorBlink]);
 
+  // Ctrl+click file link (plain-text provider or OSC 8 `file://`): resolve
+  // the parsed path against THIS terminal's live cwd (same source as the
+  // context-menu Explorer item) and hand the absolute path to App's
+  // openFilePathInEditor funnel. Relative paths with no known cwd are
+  // dropped silently — resolving them against the app process would open
+  // the wrong file.
+  const openTerminalFileLink = async (parsed) => {
+    if (!parsed || !onOpenFilePathRef.current) return;
+    let cwd = null;
+    try {
+      const res = await window.electronAPI?.getTerminalCwd(terminalId);
+      cwd = res?.success ? (res.cwd ?? null) : null;
+    } catch {
+      cwd = null;
+    }
+    const absolute = resolveFileLinkPath(parsed, cwd);
+    if (!absolute) return;
+    onOpenFilePathRef.current(absolute, parsed.line ?? null, terminalId);
+  };
+
   useEffect(() => {
     if (!terminalRef.current) return;
 
@@ -672,7 +713,21 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
       fontSize: settings.fontSize,
       cursorBlink: settings.cursorBlink,
       allowProposedApi: true,
-      scrollback: SCROLLBACK_LINES
+      scrollback: SCROLLBACK_LINES,
+      // OSC 8 hyperlinks (e.g. `rg --hyperlink`): the core only surfaces
+      // non-HTTP URIs when allowNonHttpProtocols is set. Only `file://`
+      // URIs are routed to the editor, Ctrl/Cmd-gated like every other
+      // link here; everything else (including http OSC 8) is ignored —
+      // WebLinksAddon owns plain-text URLs.
+      linkHandler: {
+        allowNonHttpProtocols: true,
+        activate: (event, uri) => {
+          if (!uri.startsWith('file:')) return;
+          if (!event.ctrlKey && !event.metaKey) return;
+          const path = parseFileDropPath(uri);
+          if (path) void openTerminalFileLink({ path, line: null });
+        },
+      },
     });
 
     const fitAddon = new FitAddon();
@@ -719,6 +774,31 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
       openUrl(uri).catch((err) => console.warn('Failed to open link:', err));
     });
     terminal.loadAddon(webLinksAddon);
+
+    // Plain-text file paths (Ctrl+click → editor). `provideLinks` runs on
+    // hover only, so no IPC happens until activation; the cwd is fetched
+    // then, against this terminal. Range mapping follows xterm's
+    // convention (start x is 0-based index + 1, end x is the exclusive
+    // index, y is 1-based) — see WebLinkProvider's LinkComputer.
+    const fileLinkProvider = {
+      provideLinks(bufferLineNumber, callback) {
+        const bufferLine = terminal.buffer.active.getLine(bufferLineNumber - 1);
+        if (!bufferLine) return callback(undefined);
+        const links = findFileLinks(bufferLine.translateToString(true)).map((match) => ({
+          range: {
+            start: { x: match.start + 1, y: bufferLineNumber },
+            end: { x: match.end, y: bufferLineNumber },
+          },
+          text: match.text,
+          activate: (event) => {
+            if (!event.ctrlKey && !event.metaKey) return;
+            void openTerminalFileLink({ path: match.path, line: match.line });
+          },
+        }));
+        callback(links.length ? links : undefined);
+      },
+    };
+    const fileLinkDisposable = terminal.registerLinkProvider(fileLinkProvider);
 
     // Debounced resize handler using refs to avoid stale closures
     let resizeTimeout;
@@ -1091,6 +1171,11 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
         console.warn('Error clearing search decorations:', e);
       }
       searchAddonRef.current = null;
+      try {
+        fileLinkDisposable.dispose();
+      } catch (e) {
+        console.warn('Error disposing file link provider:', e);
+      }
 
       if (terminal) {
         console.log('Disposing terminal instance:', terminalId);
@@ -1194,6 +1279,12 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
             onClick={() => { closeContextMenu(); copySelection(); }}>
             <Copy size={13} strokeWidth={1.8} aria-hidden="true" />
             Copy
+          </button>
+          <button type="button" role="menuitem" className="terminal-context-menu-item"
+            disabled={!contextMenu.hasSelection}
+            onClick={() => { closeContextMenu(); openSelectionInEditor(); }}>
+            <FolderOpen size={13} strokeWidth={1.8} aria-hidden="true" />
+            Open selection in editor
           </button>
           <div className="terminal-context-menu-separator" />
           <button type="button" role="menuitem" className="terminal-context-menu-item"
