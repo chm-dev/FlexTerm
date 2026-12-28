@@ -6,6 +6,17 @@ see `AGENTS.md` § Board workflow for how to pick up work.
 
 ## Current state
 
+- **Scrollbars (uncommitted, awaiting user acceptance).** Terminal
+  viewport uses a `.terminal-container` prefix so xterm.css (lazy
+  chunk, loaded later, equal specificity) no longer wins `right: 0`;
+  offsets extend by `--terminal-inset` minus a 1px focus-outline
+  clearance (full-inset extension painted over the outline) — the
+  scrollbar abuts the outline and is hidden unless `:focus-within`;
+  editor Monaco sliders match the terminal tokens (7px, pill,
+  borderless) and `overviewRulerBorder: false` removes the ruler
+  border that only painted on click. `npm run build` passed; the
+  ruler + outline fixes were **live-verified via tauri-pilot**
+  (pixel / geometry sampling).
 - **Open from terminal — merged to `main` (`f4935eb`, `--no-ff`).**
   Three surfaces into the existing `openFilePathInEditor` funnel:
   (1) CLI `flexterm <file>[:line]` / `<dir>` — new `src-tauri/src/cli.rs`
@@ -82,23 +93,19 @@ see `AGENTS.md` § Board workflow for how to pick up work.
 
 ## Verification
 
-- `npm test -- --run` — **467 passed**, 31 files.
-- `cargo test --manifest-path src-tauri/Cargo.toml` — **178 passed**
-  (incl. 6 new CLI parser + 4 shell-hook tests).
-- `npm run build` (full, deb + AppImage) — passed on
-  `feature/terminal-open-file-cli` (exit 0; deb 9.71 MiB + AppImage
-  91.93 MiB).
-- Live smoke: generated bash `--rcfile` and sh `$ENV` hooks fire `ft`
-  correctly (`FLEXTERM_BIN=/bin/echo`). fish/zsh not installed here, so
-  their hooks are doc-verified only; all Windows hooks are
-  compile-unchecked on Linux.
-- **Not yet live-checked:** Ctrl+click links, CLI forwarding
-  (`flexterm file:line` from a second launch), `ft` inside a real
-  FlexTerm terminal, transparent window on Windows. User live config was
-  not touched. No `flexterm` process left running.
+- `npm test -- --run` — **467 passed**, 31 files; `cargo test` — **178
+  passed**; `npm run build` (deb + AppImage) passed (exit 0). Live smoke:
+  bash `--rcfile` / sh `$ENV` hooks fire `ft` correctly; fish/zsh and
+  Windows hooks are doc/compile-unchecked on Linux.
+- **Not yet live-checked:** Ctrl+click links, CLI forwarding, `ft` inside
+  a real terminal, transparent window on Windows, scrollbar fix.
+  Production config untouched; no `flexterm` process left running.
 
 ## Next steps
 
+- Live-check the terminal scrollbar fix: flush to the right border and
+  only while focused (editor slider/ruler border already live-verified).
+  Then commit on acceptance (do not commit before).
 - Live-check the three surfaces with the built binary: Ctrl+click a
   path, `flexterm src/main.rs:42` from a FlexTerm terminal, `ft notes.md`,
   `flexterm <dir>`, and `flexterm file` from an *external* terminal
@@ -114,9 +121,5 @@ see `AGENTS.md` § Board workflow for how to pick up work.
 ## Environment / cleanup
 
 - Linux Mint 27 / Ubuntu 26.04, glibc 2.43, X11/Cinnamon, RTX 3090.
-- Only `/tmp` test configs/files were used; the production
-  `~/.config/com.flexterm.app` config was untouched. The `/tmp` photo-session
-  config and demo files are disposable.
-- Build outputs: `build/` assets and `src-tauri/target/release/flexterm`.
-  The pre-existing `src-tauri/target/release/bundle/` directory was not
-  touched by this unpackaged build.
+- Only `/tmp` test configs/files were used; production config untouched.
+  Build outputs: `build/` and `src-tauri/target/release/flexterm`.

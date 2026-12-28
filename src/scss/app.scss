@@ -67,6 +67,12 @@
   // The padded inset ring around xterm content. 12px reads as breathing
   // room without throwing away terminal real estate.
   --terminal-inset: 12px;
+  // The xterm viewport is extended into the inset by the inset, stopping
+  // one focus-outline width short on top/right/bottom: the outline is
+  // painted as part of .terminal-container's box, so a viewport reaching
+  // the container edge would paint over it (the scrollbar then abuts the
+  // visible outline instead of covering it — and it is only visible while
+  // focused, when the outline is drawn).
   --terminal-scrollbar-top-offset: calc(0px - var(--terminal-inset) + var(--focus-outline-width));
   --terminal-scrollbar-right-offset: calc(0px - var(--terminal-inset) + var(--focus-outline-width));
   --terminal-scrollbar-bottom-offset: calc(0px - var(--terminal-inset) + var(--focus-outline-width));
@@ -617,19 +623,52 @@ select:focus-visible {
   height: 100%;
 }
 
-.xterm {
+.terminal-container .xterm {
   width: 100%;
   height: 100%;
 
+  // The .terminal-container prefix is load-bearing: xterm.css ships in the
+  // lazy TerminalComponent chunk, loads after this file, and declares the
+  // same .xterm .xterm-viewport rule. At equal specificity its right: 0 /
+  // top: 0 would win and the viewport would stay inset by --terminal-inset.
   .xterm-viewport {
     top: var(--terminal-scrollbar-top-offset);
     right: var(--terminal-scrollbar-right-offset);
     bottom: var(--terminal-scrollbar-bottom-offset);
     left: var(--terminal-scrollbar-left-offset);
 
-    &::-webkit-scrollbar-thumb {
-      background: rgba(255, 255, 255, 0.12);
+    &::-webkit-scrollbar {
+      width: var(--scrollbar-width);
+      border: none;
     }
+
+    &::-webkit-scrollbar-track {
+      background: var(--scrollbar-track-bg);
+      border: none;
+    }
+
+    &::-webkit-scrollbar-thumb {
+      background: var(--scrollbar-thumb-bg);
+      border: none;
+      border-radius: var(--scrollbar-thumb-radius);
+
+      &:hover {
+        background: var(--scrollbar-thumb-hover-bg);
+      }
+    }
+  }
+}
+
+// Show the native scrollbar only while this terminal is focused/active
+// (:focus-within, the same state that draws the focus outline). Scrolling
+// itself is unchanged — only the scrollbar gutter is hidden.
+.terminal-container:not(:focus-within) .xterm-viewport {
+  scrollbar-width: none;
+
+  &::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
   }
 }
 
@@ -798,6 +837,37 @@ select:focus-visible {
     flex: 1 1 auto;
     min-height: 0;
     overflow: hidden;
+  }
+
+  // Monaco's scrollbar is a custom slider, not a native scrollbar, so the
+  // global ::-webkit-scrollbar rules never reach it. Match the terminal
+  // viewport exactly: same thumb colours, fully rounded pill thumb, and no
+  // border or shadow on the track or thumb. The theme colours in
+  // EditorComponent carry the same hex values; these overrides pin the
+  // radius/border that Monaco's base CSS leaves square.
+  .monaco-scrollable-element > .scrollbar {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+
+    > .slider {
+      background: var(--scrollbar-thumb-bg);
+      border: none;
+      border-radius: var(--scrollbar-thumb-radius);
+      box-shadow: none;
+
+      &:hover {
+        background: var(--scrollbar-thumb-hover-bg);
+      }
+
+      &.active {
+        background: var(--scrollbar-thumb-hover-bg);
+      }
+    }
+  }
+
+  .monaco-scrollable-element > .shadow {
+    display: none;
   }
 
   .editor-floating-controls {

@@ -651,9 +651,16 @@ const EditorComponent = ({
         'editorSuggestWidget.background': '#101012',
         'editorSuggestWidget.border': '#ffffff12',
         'editorSuggestWidget.selectedBackground': '#1c1c1f',
-        'scrollbarSlider.background': '#ffffff14',
-        'scrollbarSlider.hoverBackground': '#ffffff22',
-        'scrollbarSlider.activeBackground': '#ffffff2e',
+        // Scrollbar: exactly the terminal viewport's tokens
+        // (--scrollbar-thumb-bg / -hover-bg: white at 0.11 / 0.2, 7px, pill —
+        // see app.scss). The CSS override there pins the radius and borderless
+        // track/thumb that Monaco's base CSS leaves square; keep these hex
+        // values in sync with those variables.
+        'scrollbar.background': '#00000000',
+        'scrollbar.shadow': '#00000000',
+        'scrollbarSlider.background': '#ffffff1c',
+        'scrollbarSlider.hoverBackground': '#ffffff33',
+        'scrollbarSlider.activeBackground': '#ffffff33',
       }
     });
     
@@ -809,7 +816,16 @@ const EditorComponent = ({
               lineNumbersMinChars: 3,
               padding: { top: 14, bottom: 18 },
               guides: { indentation: false, bracketPairs: false },
-              scrollbar: { verticalScrollbarSize: 8, horizontalScrollbarSize: 8, useShadows: false }
+              // 7px matches --scrollbar-width/height (terminal viewport);
+              // no arrows and no shadows, so the scrollbar area is
+              // borderless like the terminal's.
+              scrollbar: { verticalScrollbarSize: 7, horizontalScrollbarSize: 7, arrowSize: 0, useShadows: false },
+              // The decorations overview ruler (same 7px strip as the
+              // scrollbar) strokes a 1px border at its left/top edges
+              // when focused — the "border around the scrollbar" that
+              // only appears after clicking. Decorations (cursor/find
+              // ticks) still draw; only the border is off.
+              overviewRulerBorder: false
             }}
           />
         ) : (

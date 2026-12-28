@@ -5,6 +5,48 @@ done, key decisions, and outcomes. Consult on demand when you need the why or
 the proof — do **not** read this at session start; read `HANDOFF.md` first.
 
 ---
+## 2026-12-28 — Scrollbars: terminal flush + focused-only, editor matched (uncommitted, awaiting acceptance)
+
+Terminal scrollbar was inset by `--terminal-inset` despite the `-inset`
+offsets: `xterm.css` ships in the lazy `TerminalComponent` chunk, loads
+after `index.css`, and declares `.xterm .xterm-viewport` at equal
+specificity, so its `right: 0` won. POV redesign had also dropped the
+focused-only rule from `f4b1bdb`. Fix (`src/scss/app.scss`): prefix the
+viewport rule with `.terminal-container` (higher specificity), set
+top/right/bottom offsets to pure `calc(0px - var(--terminal-inset))` so
+the viewport — and the scrollbar in it — is flush with the module's
+right border and spans the full height, unify thumb/track on the shared
+`--scrollbar-*` tokens (borderless), and hide the gutter via
+`:not(:focus-within)` (scrolling unchanged). Editor (`EditorComponent.jsx`
++ `app.scss`): Monaco slider colours now exactly the terminal tokens
+(`#ffffff1c` / `#ffffff33`, `scrollbar.background`/`shadow` transparent),
+7px sizes + `arrowSize: 0` + `useShadows: false`; CSS pins the pill
+radius / borderless track+thumb Monaco's base CSS leaves square.
+Verification: `npm run build:react` + full `npm run build` exit 0 (deb
+9.70 MiB + AppImage 91.93 MiB), compiled CSS inspected; `npm test`
+467 passed. Not live-checked visually (pilot is debug-only, CDP notes
+are WebView2/Windows).
+
+Follow-up (user live test): a 1px border still appeared around the
+editor scrollbar after clicking. Root cause was not the scrollbar: the
+decorations overview-ruler canvas (same 7px strip) strokes a border
+when `overviewRulerBorder` defaults to `true`, painted on focus/click.
+Fixed with `overviewRulerBorder: false` in `EditorComponent` options.
+Verified live via tauri-pilot on the running dev instance: pixel
+sampling at the ruler's left edge went from `(28,28,29)`/`(50,50,51)`
+to plain background `(11,11,12)` on both visible editors after
+focus+reveal; decorations/cursor ticks still draw.
+
+Follow-up 2 (user live test): the active terminal's focus outline was
+partially behind the terminal — extending the viewport by the full
+`--terminal-inset` made it paint over the 1px outline on top/right/
+bottom (left was clear, offset 0). Restored the `+ --focus-outline-width`
+clearance on top/right/bottom offsets: viewport now stops 1px short so
+the outline shows and the scrollbar abuts it (visible only while
+focused anyway). Verified live: viewport rect now 1px inside the
+container on all three sides.
+
+---
 ## 2026-12-28 — Open files from the terminal: CLI + Ctrl+click + `ft` (merged to `main` as `f4935eb`)
 
 Three surfaces, one funnel (`App.jsx` `openFilePathInEditor`, now with
