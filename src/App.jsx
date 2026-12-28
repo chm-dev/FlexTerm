@@ -20,6 +20,9 @@ import {
   nextGenericTabName,
   capitalizeGenericTabName,
 } from './platform/tabNaming';
+// Terminal-originated opens (CLI / Ctrl+click) land in the *next*
+// tabset, not the focused one — see the module note.
+import { nextTabsetId, sourceTabsetId } from './platform/nextTabset';
 // Bug A: active-tabset sync decision (pure, unit-tested) — see the module note.
 import { resolveFocusTabsetSync } from './platform/focusTabset';
 // #55 follow-up: SET_ACTIVE_TABSET is focus-only (no save / no
@@ -782,6 +785,30 @@ const App = () => {
     }
   }, [model]);
 
+  // Placement for tabs opened *from a terminal* (CLI `flexterm <file>` /
+  // `ft`, Ctrl+click file links): the next tabset after the source
+  // terminal's (or the active tabset for CLI, which has no source
+  // terminal), cyclically; with a single tabset, split a new one off
+  // to the right. Ctrl+O / drag-drop / launch-panel opens keep the
+  // active-tabset behaviour and never call this.
+  const addTabToNextTabset = (tab, sourceTerminalId) => {
+    if (!model) {
+      layoutRef.current?.addTabToActiveTabSet(tab);
+      return;
+    }
+    const targetId = nextTabsetId(model, sourceTerminalId);
+    if (targetId) {
+      model.doAction(Actions.addNode(tab, targetId, DockLocation.CENTER, -1, true));
+      return;
+    }
+    const sourceId = sourceTabsetId(model, sourceTerminalId);
+    if (sourceId) {
+      model.doAction(Actions.addNode(tab, sourceId, DockLocation.RIGHT, -1, true));
+      return;
+    }
+    layoutRef.current?.addTabToActiveTabSet(tab);
+  };
+
   // Open a file (by absolute path) in a new file-backed editor tab. Shared by
   // the F9 Open dialog and the native drag-drop file path (phase 2). Reads via
   // readTextFile (backend 20 MiB cap; invalid UTF-8 = binary → failure); on
@@ -789,8 +816,10 @@ const App = () => {
   // carries `filePath` so the binding survives layout save/restore, the tab is
   // named after the file, helpText is the full path (tab tooltip), and the
   // Monaco content stays out of the layout JSON (R10). EditorComponent skips
-  // its own mount read when content is given.
-  const openFilePathInEditor = useCallback(async (path) => {
+  // its own mount read when content is given. `nextTabset` / a
+  // `sourceTerminalId` place the tab in the next tabset instead of the
+  // active one (terminal-originated opens only).
+  const openFilePathInEditor = useCallback(async (path, { line, sourceTerminalId, nextTabset } = {}) => {
     if (!path) return;
     const res = await window.electronAPI.readTextFile(path);
     if (!res?.success) {
@@ -812,12 +841,15 @@ const App = () => {
         // fallback) so the tab mounts with it instead of the 'javascript'
         // default and `buildLayoutJson` can persist it as config.editorLanguage.
         language: languageForFileName(path) || 'plaintext',
+        // CLI / Ctrl+click `:line` reveal: consumed once by
+        // EditorComponent when Monaco becomes ready.
+        pendingRevealLine: Number.isInteger(line) && line > 0 ? line : null,
       },
     };
     setEditorStates(nextStates);
     editorStatesRef.current = nextStates;
 
-    layoutRef.current?.addTabToActiveTabSet({
+    const editorTab = {
       type: 'tab',
       name: fileBaseName(path),
       component: 'editor',
@@ -829,8 +861,13 @@ const App = () => {
       // file-backed tabs (overrides the global `tabEnableRename`).
       enableRename: false,
       config: { filePath: path },
-    });
-  }, [editorCounter, requestFocus]);
+    };
+    if (nextTabset || sourceTerminalId) {
+      addTabToNextTabset(editorTab, sourceTerminalId);
+    } else {
+      layoutRef.current?.addTabToActiveTabSet(editorTab);
+    }
+  }, [editorCounter, requestFocus, model]);
 
   // F9: open a file in a new editor tab bound to its path. Native open
   // dialog (tauri-plugin-dialog); the read + tab creation live in
@@ -1189,6 +1226,9 @@ const App = () => {
               // #56: terminal context-menu toggle — same handler as the
               // status-bar HST module (no duplicated persistence logic).
               onToggleSaveHistory={handleToggleTerminalHistory}
+              // Ctrl+click file paths / OSC 8 file:// links in the output;
+              // lands in the next tabset after this terminal's tabset.
+              onOpenFilePath={(path, line, sourceTerminalId) => openFilePathInEditor(path, { line: line ?? null, sourceTerminalId })}
               registerFocusable={registerFocusable}
               unregisterFocusable={unregisterFocusable}
             />
@@ -1204,6 +1244,7 @@ const App = () => {
               unregisterFocusable={unregisterFocusable}
               initialContent={editorStates[id]?.content}
               initialLanguage={editorStates[id]?.language}
+              initialRevealLine={editorStates[id]?.pendingRevealLine ?? null}
               onContentChange={handleEditorContentChange}
               onLanguageChange={handleEditorLanguageChange}
               filePath={config?.filePath}
@@ -1463,10 +1504,13 @@ const App = () => {
     setExitToasts((prev) => [...prev.slice(-(MAX_TOASTS - 1)), toast]);
   };
 
-  const addNewTerminal = async (shellId = null) => {
+  const addNewTerminal = async (shellId = null, explicitCwd = null, { nextTabset = false } = {}) => {
     // F1: inherit the active terminal's cwd when it reports one (see
-    // addSplitTerminal); null → home, the pre-F1 behaviour.
-    const cwd = await getActiveTerminalCwd();
+    // addSplitTerminal); null → home, the pre-F1 behaviour. An explicit
+    // cwd (CLI `flexterm <dir>` / `--cwd`) wins over inheritance.
+    // `nextTabset` (CLI only) places the tab in the next tabset instead
+    // of the active one; see addTabToNextTabset.
+    const cwd = explicitCwd || (await getActiveTerminalCwd());
     const newCounter = terminalCounter + 1;
     setTerminalCounter(newCounter);
     // F21: focus the new terminal once it is ready.
@@ -1487,7 +1531,11 @@ const App = () => {
     if (cwd) config.cwd = cwd;
     tab.config = config;
 
-    layoutRef.current.addTabToActiveTabSet(tab);
+    if (nextTabset) {
+      addTabToNextTabset(tab, null);
+    } else {
+      layoutRef.current.addTabToActiveTabSet(tab);
+    }
   };
 
   const addNewEditor = () => {
@@ -1521,6 +1569,51 @@ const App = () => {
       id: `spreadsheet-${newCounter}`
     });
   };
+
+  // CLI (`flexterm <file>[:line]` / `<dir>`): the backend queues open
+  // requests from first-launch argv and from second launches forwarded
+  // by the single-instance plugin (src-tauri/src/cli.rs). Drain once on
+  // mount (covers first launch) and again on each `flexterm-open-requests`
+  // ping; `takePendingOpens` is idempotent, so the two drains never
+  // double-open. Handlers go through refs so the mount-once effect always
+  // calls the freshest `openFilePathInEditor` / `addNewTerminal`.
+  const handlePendingOpensRef = useRef(null);
+  handlePendingOpensRef.current = async () => {
+    let res;
+    try {
+      res = await window.electronAPI.takePendingOpens();
+    } catch (e) {
+      console.warn('CLI: takePendingOpens failed:', e);
+      return;
+    }
+    for (const request of res?.requests ?? []) {
+      // Placement: typed inside a FlexTerm-spawned shell (`fromInside`,
+      // detected via the inherited FLEXTERM_BIN marker) → next tabset;
+      // typed in any other terminal → the active / last-active tabset.
+      const nextTabset = request.fromInside === true;
+      if (request.kind === 'file') {
+        await openFilePathInEditor(request.path, { line: request.line ?? null, nextTabset });
+      } else if (request.kind === 'terminal') {
+        await addNewTerminal(request.shell ?? null, request.cwd, { nextTabset });
+      } else if (request.kind === 'error') {
+        showToast('flexterm', request.message);
+      }
+    }
+  };
+  useEffect(() => {
+    let cancelled = false;
+    let unlisten;
+    const drain = () => { if (!cancelled) handlePendingOpensRef.current?.(); };
+    drain();
+    listen('flexterm-open-requests', drain).then((fn) => {
+      if (cancelled) fn();
+      else unlisten = fn;
+    });
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, []);
 
   // Top-bar launch actions. A successful add/placement dismisses the
   // launcher; the new (or dropped) component takes focus as usual.

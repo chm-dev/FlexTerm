@@ -112,6 +112,9 @@ const EditorComponent = ({
   initialContent,
   onContentChange,
   initialLanguage,
+  // CLI / Ctrl+click `:line` reveal: 1-based line to center once Monaco
+  // is ready (App.jsx seeds it from openFilePathInEditor's `line`).
+  initialRevealLine,
   onLanguageChange,
   // F9: file-backed tab — path bound at open time (tab config `filePath`);
   // content lives in the file, not the layout JSON (R10).
@@ -751,6 +754,23 @@ const EditorComponent = ({
       };
     }
   }, [editorId, registerFocusable, unregisterFocusable, isEditorReady]);
+
+  // CLI / Ctrl+click `:line` reveal: once, when Monaco is ready, center
+  // the requested line and park the cursor there. Guarded by a ref so
+  // later re-renders never re-reveal (and a restored tab without a
+  // pending line is untouched).
+  const revealLineDoneRef = useRef(false);
+  useEffect(() => {
+    if (revealLineDoneRef.current || !isEditorReady || !editorRef.current) return;
+    if (!Number.isInteger(initialRevealLine) || initialRevealLine <= 0) return;
+    revealLineDoneRef.current = true;
+    try {
+      editorRef.current.revealLineInCenter(initialRevealLine);
+      editorRef.current.setPosition({ lineNumber: initialRevealLine, column: 1 });
+    } catch (e) {
+      console.warn('Editor: reveal line failed:', e);
+    }
+  }, [isEditorReady, initialRevealLine]);
 
   // Bug 8: the option list lives in `EDITOR_LANGUAGES` (module scope, built
   // from `editorLanguageOptions()`) so it is computed once and always contains

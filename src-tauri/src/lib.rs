@@ -1,3 +1,4 @@
+mod cli;
 mod commands;
 mod config;
 mod history;
@@ -254,12 +255,34 @@ pub fn run() {
                 .path()
                 .app_config_dir()
                 .unwrap_or_else(|_| std::env::temp_dir());
-            let toggle = args.iter().any(|a| a == "--toggle");
+            // `flexterm <file>[:line]` / `<dir>`: queue open requests for
+            // the renderer (see cli.rs). A launch carrying requests shows
+            // and focuses the window — never toggles it hidden. Inside vs
+            // outside: FlexTerm sets `FLEXTERM_BIN` on every shell it
+            // spawns, so a launch inheriting it was typed inside a
+            // FlexTerm terminal (next-tabset placement); any other
+            // terminal is outside (active tabset).
+            let from_inside = std::env::var_os("FLEXTERM_BIN")
+                .map(|v| !v.is_empty())
+                .unwrap_or(false);
+            let requests = cli::parse_cli_args(&args, &cwd, from_inside);
+            let has_requests = !requests.is_empty();
+            if has_requests {
+                cli::queue_open_requests(requests);
+                let _ = app.emit(cli::OPEN_REQUESTS_EVENT, ());
+            }
+            let toggle = !has_requests && args.iter().any(|a| a == "--toggle");
             log::line(
                 &config_dir,
                 &format!(
                     "single-instance: second launch (args={args:?}, cwd={cwd}) -> {}",
-                    if toggle { "toggling main window" } else { "focusing main window" }
+                    if has_requests {
+                        "opening files/terminals"
+                    } else if toggle {
+                        "toggling main window"
+                    } else {
+                        "focusing main window"
+                    }
                 ),
             );
 
@@ -307,6 +330,19 @@ pub fn run() {
                 || std::env::var("FLEXTERM_WEBGL")
                     .map(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
                     .unwrap_or(false);
+            // First launch with `flexterm <file>[:line]` / `<dir>`: queue
+            // the requests for the renderer to drain on mount (see cli.rs),
+            // and show the window even under `--hidden` — a requested file
+            // must be visible.
+            let cwd = std::env::current_dir()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            // First launch has no running instance to be "inside" of.
+            let open_requests = cli::parse_cli_args(&argv, &cwd, false);
+            let has_open_requests = !open_requests.is_empty();
+            if has_open_requests {
+                cli::queue_open_requests(open_requests);
+            }
             log::line(
                 &config_dir,
                 &format!("startup: hidden={hidden}, webgl={webgl_flag}, args={argv:?}"),
@@ -466,7 +502,7 @@ pub fn run() {
             // hidden skip-taskbar window with a dead shortcut is unreachable
             // (the reason the Windows path is fatal at all), so a failed
             // registration force-shows even an explicit `--hidden` start.
-            if !hidden || force_visible {
+            if !hidden || force_visible || has_open_requests {
                 let _ = window.show();
                 let _ = window.set_focus();
                 // Linux (task-3): also send the EWMH activation, because
@@ -530,6 +566,7 @@ pub fn run() {
             commands::settings::set_quake_shortcut,
             commands::settings::adjust_quake_height,
             commands::window::window_control,
+            cli::take_pending_opens_cmd,
         ]);
 
     // Debug-only automation bridge (tauri-pilot): a named-pipe JSON-RPC server

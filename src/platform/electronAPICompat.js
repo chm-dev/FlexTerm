@@ -159,6 +159,11 @@ window.electronAPI = {
   onFileMtimeChanged(cb) {
     return listen('file-mtime-changed', (event) => cb(event.payload));
   },
+  // CLI (`flexterm <file>[:line]` / `<dir>`): drain the backend's pending
+  // open-request queue. Resolves to `{success:true, requests:[...]}`
+  // (empty when nothing is queued); App.jsx drains once on mount and again
+  // whenever the `flexterm-open-requests` event fires.
+  takePendingOpens: () => invoke('take_pending_opens_cmd'),
   // Keyed by terminal id (see `terminalDataListeners` above). Returns the
   // callback so the caller can pass it back to `removeListener` on unmount.
   onTerminalData(terminalId, cb) {

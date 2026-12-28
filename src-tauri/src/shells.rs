@@ -14,6 +14,8 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
+#[cfg(not(windows))]
+use std::path::PathBuf;
 use std::sync::OnceLock;
 
 #[cfg(windows)]
@@ -247,6 +249,12 @@ pub fn augment_user_bin_path() -> Option<std::ffi::OsString> {
 /// inherit it. Custom shells (`custom-N`) get no hook (F11): their cwd stays
 /// unknown and splits from them fall back to home.
 ///
+/// The same hooks also define the `ft` shortcut (`flexterm <file>[:line]`
+/// via `$FLEXTERM_BIN`, set by `pty/session.rs` on every spawn) — only in
+/// FlexTerm-spawned shells, never in the user's rc files. Unix built-ins
+/// get their own startup mechanisms (see the `ft` helpers below); the
+/// `with_cwd_hook` Unix arm stays a no-op for cwd, as before.
+///
 /// - **pwsh/wps** (F1): a `-Command` preamble wraps the `prompt` function so
 ///   every prompt render writes an OSC 7 file URI. The wrapper *chains* to the
 ///   user's prompt (profile or built-in default) — it never replaces it — and
@@ -275,6 +283,7 @@ const CWD_HOOK: &str = concat!(
     "} catch {}; ",
     "if ($__fc_orig) { & $__fc_orig } else { \"PS $(Get-Location)> \" } ",
     "} ",
+    "function global:ft { & $env:FLEXTERM_BIN @args } ",
 );
 
 /// F16: cmd.exe prompt template that opens with an OSC 7 file URI. `$e` is
@@ -284,14 +293,14 @@ const CWD_HOOK: &str = concat!(
 /// `cmd /k` (the built-in's base args are `["/k"]`).
 #[cfg(windows)]
 const CMD_CWD_HOOK: &str =
-    "if defined PROMPT (prompt $e]7;file:///$p$e\\%PROMPT%) else (prompt $e]7;file:///$p$e\\$p$g)";
+    "if defined PROMPT (prompt $e]7;file:///$p$e\\%PROMPT%) else (prompt $e]7;file:///$p$e\\$p$g) & doskey ft=flexterm $*";
 
 /// F16: bash hook for WSL. Defines `__fc_osc7` (prints an OSC 7 file URI for
 /// `$PWD`), exports the function and `PROMPT_COMMAND` so the `exec -l bash`
 /// login shell imports both from the environment and fires the hook on every
 /// prompt. `\033`/`\007` are literal — bash's printf interprets them.
 #[cfg(windows)]
-const WSL_CWD_HOOK: &str = r#"__fc_osc7() { printf '\033]7;file://%s\007' "$PWD"; }; export -f __fc_osc7; PROMPT_COMMAND=__fc_osc7; export PROMPT_COMMAND; exec -l bash"#;
+const WSL_CWD_HOOK: &str = r#"__fc_osc7() { printf '\033]7;file://%s\007' "$PWD"; }; export -f __fc_osc7; PROMPT_COMMAND=__fc_osc7; export PROMPT_COMMAND; ft() { [ -n "${FLEXTERM_BIN_WSL:-}" ] && "$FLEXTERM_BIN_WSL" "$@"; }; export -f ft; exec -l bash"#;
 
 /// F16: a Linux cwd is safe to embed in the WSL spawn command (single-quoted)
 /// when it is absolute, bounded, and free of characters that could break out
@@ -355,6 +364,97 @@ pub fn with_cwd_hook(shell: &ShellDef, inherited_cwd: Option<&str>) -> ShellDef 
         let _ = inherited_cwd;
         shell.clone()
     }
+}
+
+/// Convert a Windows path to its WSL `/mnt/<drive>/…` form, for the WSL
+/// `ft` definition (`$FLEXTERM_BIN_WSL`). `None` for UNC / relative paths.
+/// Pure so it stays unit-testable on Linux (like `explorer_param_path`).
+#[cfg(any(windows, test))]
+pub fn windows_path_to_wsl(path: &str) -> Option<String> {
+    let bytes = path.as_bytes();
+    if bytes.len() < 3 || !bytes[0].is_ascii_alphabetic() || bytes[1] != b':' {
+        return None;
+    }
+    let rest = &path[2..];
+    if !rest.starts_with('\\') && !rest.starts_with('/') {
+        return None;
+    }
+    let drive = (bytes[0] as char).to_ascii_lowercase();
+    let tail = rest.trim_start_matches(['\\', '/']).replace('\\', "/");
+    Some(format!("/mnt/{drive}/{tail}"))
+}
+
+/// `ft` definition for fish's `--init-command` (runs after `config.fish`
+/// loads, before interactive input). `$FLEXTERM_BIN` is the spawn env var
+/// `pty/session.rs` sets on every shell.
+#[cfg(not(windows))]
+pub const FT_FISH_INIT: &str = "function ft; \"$FLEXTERM_BIN\" $argv; end";
+
+/// `ft` hook file for bash: read via `--rcfile` instead of `~/.bashrc`,
+/// so it sources the user's real `.bashrc` first, then defines `ft`.
+/// Written once into the app config dir by `prepare_bash_hook_file`.
+#[cfg(not(windows))]
+pub fn bash_hook_content() -> &'static str {
+    "if [ -f \"$HOME/.bashrc\" ]; then\n  . \"$HOME/.bashrc\"\nfi\nft() { \"$FLEXTERM_BIN\" \"$@\"; }\n"
+}
+
+/// `ft` hook file for `sh` (dash): read via the `ENV` variable on entry
+/// to an interactive shell. Written once by `prepare_sh_hook_file`.
+#[cfg(not(windows))]
+pub fn sh_hook_content() -> &'static str {
+    "ft() { \"$FLEXTERM_BIN\" \"$@\"; }\n"
+}
+
+/// `ft` wrapper `.zshrc` for the `ZDOTDIR` redirect: sources the user's
+/// real `.zshrc` (via `$HOME`), then defines `ft`. The other startup
+/// files are symlinked into the dotdir by `prepare_zsh_dotdir` so
+/// `$ZDOTDIR` redirection does not hide them.
+#[cfg(not(windows))]
+fn zsh_hook_content() -> &'static str {
+    "if [ -f \"$HOME/.zshrc\" ]; then\n  source \"$HOME/.zshrc\"\nfi\nft() { \"$FLEXTERM_BIN\" \"$@\"; }\n"
+}
+
+/// Write `content` to `dir/file_name` when missing or changed; returns
+/// the path on success. Shared by the bash / sh hook files.
+#[cfg(not(windows))]
+fn prepare_hook_file(dir: &Path, file_name: &str, content: &str) -> Option<PathBuf> {
+    let path = dir.join(file_name);
+    let current = std::fs::read_to_string(&path).ok();
+    if current.as_deref() != Some(content) {
+        std::fs::write(&path, content).ok()?;
+    }
+    Some(path)
+}
+
+/// Prepare the bash `--rcfile` hook file in the app config dir.
+#[cfg(not(windows))]
+pub fn prepare_bash_hook_file(dir: &Path) -> Option<PathBuf> {
+    prepare_hook_file(dir, "flexterm-bashrc.sh", bash_hook_content())
+}
+
+/// Prepare the `sh` `$ENV` hook file in the app config dir.
+#[cfg(not(windows))]
+pub fn prepare_sh_hook_file(dir: &Path) -> Option<PathBuf> {
+    prepare_hook_file(dir, "flexterm-sh-hook", sh_hook_content())
+}
+
+/// Prepare the `ZDOTDIR` redirect for zsh: symlinks the user's
+/// `.zshenv` / `.zprofile` / `.zlogin` into `dir/flexterm-zsh` (so the
+/// redirect hides nothing) and writes a `.zshrc` wrapper that sources
+/// the real one and defines `ft`. `None` when there is no home dir.
+#[cfg(not(windows))]
+pub fn prepare_zsh_dotdir(dir: &Path, home: &Path) -> Option<PathBuf> {
+    let dotdir = dir.join("flexterm-zsh");
+    std::fs::create_dir_all(&dotdir).ok()?;
+    for name in [".zshenv", ".zprofile", ".zlogin"] {
+        let target = home.join(name);
+        let link = dotdir.join(name);
+        if target.exists() && !link.exists() {
+            let _ = std::os::unix::fs::symlink(&target, &link);
+        }
+    }
+    let _ = prepare_hook_file(&dotdir, ".zshrc", zsh_hook_content());
+    Some(dotdir)
 }
 
 /// Unix: `path.basename`-like shell id (`/bin/bash` → `bash`). `None` when the
@@ -883,6 +983,67 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// `ft` shortcut hooks: contents forward `$FLEXTERM_BIN` verbatim and
+    /// bash / zsh chain to the user's real startup file first.
+    #[cfg(not(windows))]
+    #[test]
+    fn ft_hook_contents_forward_flexterm_bin() {
+        assert!(bash_hook_content().contains(". \"$HOME/.bashrc\""));
+        assert!(bash_hook_content().contains("ft() { \"$FLEXTERM_BIN\" \"$@\"; }"));
+        assert_eq!(sh_hook_content(), "ft() { \"$FLEXTERM_BIN\" \"$@\"; }\n");
+        assert!(FT_FISH_INIT.contains("function ft"));
+        assert!(FT_FISH_INIT.contains("\"$FLEXTERM_BIN\" $argv"));
+        assert!(zsh_hook_content().contains("source \"$HOME/.zshrc\""));
+        assert!(zsh_hook_content().contains("ft() { \"$FLEXTERM_BIN\" \"$@\"; }"));
+    }
+
+    /// Hook files are written once into the app config dir and reused
+    /// when unchanged.
+    #[cfg(not(windows))]
+    #[test]
+    fn prepare_hook_files_write_once() {
+        let dir = unique_temp_dir("ft-hooks");
+        let bash = prepare_bash_hook_file(&dir).unwrap();
+        assert_eq!(std::fs::read_to_string(&bash).unwrap(), bash_hook_content());
+        assert_eq!(prepare_bash_hook_file(&dir).unwrap(), bash);
+        let sh = prepare_sh_hook_file(&dir).unwrap();
+        assert_eq!(std::fs::read_to_string(&sh).unwrap(), sh_hook_content());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The zsh `ZDOTDIR` redirect symlinks the user's startup files and
+    /// writes a wrapper `.zshrc`.
+    #[cfg(not(windows))]
+    #[test]
+    fn prepare_zsh_dotdir_symlinks_and_wraps() {
+        let dir = unique_temp_dir("ft-zsh");
+        let home = dir.join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join(".zshrc"), "echo hi\n").unwrap();
+        std::fs::write(home.join(".zshenv"), "export X=1\n").unwrap();
+        let dotdir = prepare_zsh_dotdir(&dir, &home).unwrap();
+        assert!(dotdir.join(".zshenv").exists());
+        assert_eq!(
+            std::fs::read_to_string(dotdir.join(".zshrc")).unwrap(),
+            zsh_hook_content()
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn windows_path_to_wsl_converts_drive_paths() {
+        assert_eq!(
+            windows_path_to_wsl(r"C:\Users\u\flexterm.exe").as_deref(),
+            Some("/mnt/c/Users/u/flexterm.exe")
+        );
+        assert_eq!(
+            windows_path_to_wsl("D:/tools/flexterm.exe").as_deref(),
+            Some("/mnt/d/tools/flexterm.exe")
+        );
+        assert_eq!(windows_path_to_wsl(r"\\server\share\flexterm.exe"), None);
+        assert_eq!(windows_path_to_wsl("relative.exe"), None);
     }
 
     /// Unix defaults mirror `DEFAULT_SHELLS_UNIX` (`shellConfig.js:48-85`):
