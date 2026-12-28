@@ -44,13 +44,30 @@ see `AGENTS.md` § Board workflow for how to pick up work.
   background, plus `no_redirection_bitmap(true)` on Windows to avoid the
   known transparent-window white flash. The workspace shadow is
   `0 2px 4px`, small enough for the 8 px bottom inset.
+- **Active tab pill 1px bias fixed (uncommitted).** The tab-strip hairline
+  was an inset shadow over the strip's last pixel row (3px dark gap below
+  the active pill vs 4px above); `src/scss/flex_theme.scss` now uses a
+  real `border-bottom`, centring the pill in the 33px container (now
+  25px tall → exact 4px/4px). `.flexlayout__splitter` also uses the
+  shared `var(--line)` instead of its local 0.02 override.
+  Live-measured via tauri-pilot; `npm run build` passed.
+- **oh-my-posh `command not found` fixed (uncommitted).** Unix `spawn()`
+  now prepends existing `$HOME/.local/bin` / `$HOME/bin` to the child's
+  `PATH` before `shell.env` (helper `with_user_bin_dirs` /
+  `augment_user_bin_path` in `src-tauri/src/shells.rs`): non-login shells
+  never run `~/.profile`, so the inherited desktop `PATH` lacked
+  `~/.local/bin` and `~/.bashrc`'s `oh-my-posh init` failed. See
+  PROGRESS.md 2026-12-28 (oh-my-posh).
 
 ## Verification
 
 - `npm test -- --run` — **451 passed**, 29 files.
-- `cargo test --manifest-path src-tauri/Cargo.toml` — **166 passed**.
+- `cargo test --manifest-path src-tauri/Cargo.toml` — **168 passed** (incl.
+  2 new user-bin PATH tests).
 - `npm run build:unpackaged` — passed after the final shadow tweak; release
   binary at `src-tauri/target/release/flexterm`; no new bundle artifacts.
+- `npm run build` (full, deb + AppImage) — passed after the oh-my-posh fix.
+  Live-app check of a new terminal with the rebuilt binary still pending.
 - Tauri Pilot live checks against the isolated dev app (`XDG_CONFIG_HOME`
   `/tmp/flexterm-pov-config`, identifier `com.flexterm.povtest`, 2560 × 720)
   covered the launch panel and the sheet: no console errors, no canvas CSS

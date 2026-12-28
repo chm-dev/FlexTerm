@@ -5,6 +5,63 @@ done, key decisions, and outcomes. Consult on demand when you need the why or
 the proof — do **not** read this at session start; read `HANDOFF.md` first.
 
 ---
+## 2026-12-28 — Active tab pill looked 1px low (tab-strip hairline)
+
+**Symptom:** active tab pill appeared to have more margin above than below,
+only on the active tab.
+
+**Root cause:** the pill box was already centred (live tauri-pilot
+measurement: 26px pill at top 4 / bottom 30 in a 34px strip, children
+centred on 17). The asymmetry was the strip's bottom hairline: an
+`inset 0 -1px 0` box-shadow painted over the strip's last pixel row, so
+the visible dark gap below the filled active pill was 3px against 4px
+above. Unselected pills are transparent, so only the active one showed
+the box. Confirmed in the user's screenshot pixels (pill rows 4–29,
+hairline row 33).
+
+**Fix (uncommitted, `src/scss/flex_theme.scss` only):** `.flexlayout__tabset_tabbar_outer`
+now uses a real `border-bottom: 1px solid var(--line)` instead of the
+inset shadow + `border-bottom: 0`. The hairline sits inside the 34px
+box, so the tab container (33px) centres the pill at 3.5px / 3.5px.
+Live re-measure confirmed outer 34px / container 33px / pill top 3.5.
+`npm run build` (deb + AppImage) passed. Awaiting user acceptance.
+Follow-up (same file): tab pill height 26px → 25px (`tab_top_mixin` +
+`.flexlayout__tab_button`; now exact 4px/4px gaps in the 33px container)
+and `.flexlayout__splitter` dropped its local `--line: rgba(255,255,255,0.02)`
+override so its `background: var(--line)` uses the shared hairline.
+Verified in compiled CSS via `build:react`. Further user-directed tweaks
+(same files): shared `--line` set to `#0F0F10` (was translucent white, so
+all hairlines — strip border, splitter gutter, chrome edges — now use the
+near-black value), and `.flexlayout__tab_button` border-radius 8px → 5px
+and transition 120ms → 850ms (mirrored in `tab_top_mixin`). The
+`.flexlayout__tab_button--selected` gradient/border/shadow rule was
+already in effect; its source formatting was normalized to the
+user-specified form (compiled output unchanged).
+
+## 2026-12-28 — oh-my-posh `command not found` in FlexTerm terminals (Linux)
+
+**Symptom:** `oh-my-posh: command not found` at shell start, FlexTerm only;
+system terminals fine.
+
+**Root cause:** `oh-my-posh` lives in `~/.local/bin`, a dir only
+`~/.profile` adds to `PATH`. FlexTerm spawns interactive **non-login**
+shells (issue #27, no `-l`), and the app inherits the desktop-session
+`PATH` (no `~/.local/bin`), so `~/.bashrc`'s
+`eval "$(oh-my-posh init bash …)"` failed. System terminals spawn login
+shells, so `~/.profile` ran first. Reproduced with
+`env PATH=<system-only> bash -i -c …` (error twice) vs login/augmented
+PATH (resolves, version 33.4.4).
+
+**Fix (uncommitted, on `pov/visual-redesign-deepseek2`):** Unix `spawn()`
+prepends existing `$HOME/.local/bin` then `$HOME/bin` to the child's
+`PATH` — the order `~/.profile` leaves them in — only when present and
+not already there, before `shell.env` (profiles can still override).
+New pure helper `with_user_bin_dirs` + `augment_user_bin_path` in
+`src-tauri/src/shells.rs` with 2 unit tests. No login-shell semantics
+change. Verification: `cargo test` 168 passed; `npm run build` (deb +
+AppImage) succeeded. Live-app check with the rebuilt binary still
+pending user acceptance.
+
 ## 2026-12-28 — POV Quiet Studio: launch panel + spreadsheet + transparent shell
 
 Branch `pov/visual-redesign-deepseek2` on top of `7d785ee` (the earlier

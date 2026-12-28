@@ -97,16 +97,16 @@ $font-family: 'Geist Variable', 'Geist', -apple-system, BlinkMacSystemFont, 'Seg
 @mixin tab_button_leading_mixin {}
 
 @mixin tab_top_mixin {
-  height: 26px;
+  height: 25px;
   margin: 0 2px;
   padding: 0 6px 0 8px;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: 5px;
   gap: 6px;
   font-size: 12.5px;
   font-weight: 500;
   line-height: 1;
-  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+  transition: background-color 850ms ease, border-color 850ms ease, color 850ms ease;
 }
 
 @mixin tabset_header_mixin {
@@ -146,8 +146,12 @@ $font-family: 'Geist Variable', 'Geist', -apple-system, BlinkMacSystemFont, 'Seg
 .flexlayout__tabset_tabbar_outer {
   background: transparent !important;
   padding: 0 2px;
-  box-shadow: inset 0 -1px 0 var(--line);
-  border-bottom: 0 !important;
+  // Real border, not an inset shadow: the hairline then sits inside the
+  // 34px strip's box, so the tab container centres the 26px pill in the
+  // remaining 33px (3.5px / 3.5px). The old inset shadow was painted over
+  // the strip's last pixel row, leaving only 3px of dark gap below the
+  // active pill against 4px above.
+  border-bottom: 1px solid var(--line);
 }
 
 .flexlayout__tabset_tabbar_inner_tab_container {
@@ -166,7 +170,7 @@ $font-family: 'Geist Variable', 'Geist', -apple-system, BlinkMacSystemFont, 'Seg
 .flexlayout__tab_button {
   background: transparent !important;
   border: 1px solid transparent !important;
-  border-radius: 8px !important;
+  border-radius: 5px !important;
   color: var(--text-tertiary) !important;
   font-family: var(--font-ui) !important;
   font-size: 12.5px !important;
@@ -175,9 +179,9 @@ $font-family: 'Geist Variable', 'Geist', -apple-system, BlinkMacSystemFont, 'Seg
   letter-spacing: -0.005em;
   gap: 6px !important;
   padding: 0 6px 0 8px !important;
-  height: 26px;
+  height: 25px;
   margin: 0 2px !important;
-  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+  transition: background-color 850ms ease, border-color 850ms ease, color 850ms ease;
 
   @media (hover: hover) {
     &:hover {
@@ -189,10 +193,8 @@ $font-family: 'Geist Variable', 'Geist', -apple-system, BlinkMacSystemFont, 'Seg
 
   &--selected,
   &--selected:hover {
-    background:
-      linear-gradient(135deg, rgba(201, 244, 90, 0.085), rgba(122, 162, 255, 0.105)),
-      var(--ink-3) !important;
-    border-color: rgba(255, 255, 255, 0.10) !important;
+    background: linear-gradient(135deg, rgba(201, 244, 90, 0.085), rgba(122, 162, 255, 0.105)), var(--ink-3) !important;
+    border-color: rgba(255, 255, 255, 0.1) !important;
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
     color: var(--text-primary) !important;
   }
@@ -278,9 +280,6 @@ $font-family: 'Geist Variable', 'Geist', -apple-system, BlinkMacSystemFont, 'Seg
 
 // A 6px ink gutter between panes is the divider; hover brightens it a touch.
 .flexlayout__splitter {
-  // The gutter is a whisper, not a frame. Override the shared hairline only
-  // inside the splitter so the rest of the chrome keeps its edge contrast.
-  --line: rgba(255, 255, 255, 0.02);
   background: var(--line);
   transition: background-color 140ms ease;
 
