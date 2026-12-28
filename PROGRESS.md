@@ -5,6 +5,88 @@ done, key decisions, and outcomes. Consult on demand when you need the why or
 the proof — do **not** read this at session start; read `HANDOFF.md` first.
 
 ---
+## 2026-12-28 — POV Quiet Studio: launch panel + spreadsheet + transparent shell
+
+Branch `pov/visual-redesign-deepseek2` on top of `7d785ee` (the earlier
+command-deck cut). This pass is a user-directed visual prototype. The user
+accepted the handover and asked for it to be committed and the branch
+published; it is committed and pushed to `origin`.
+
+**Launch panel.** Removed the command pill and command deck and restored the
+top bar's actual job: a hidden-by-default, 600 × ~144 px floating launch
+panel opened with `Ctrl+T`. Cards for Terminal / Editor / Spreadsheet, shell
+chips, Settings and close; click/drag creation, focus restore, outside/focus
+dismissal and `T/E/S/D/P/O` chords are wired in `App.jsx`. The palette entry
+is **Toggle launch panel**. `CommandLauncher.jsx` and the old command-deck
+chrome were removed. Docs and `01`–`06` captures were refreshed for the
+returned panel.
+
+**Spreadsheet theme and toolbar.** The default sheet now follows Quiet
+Studio: native ink-dark cells, header rail and empty grid (cell field
+`#303032`), hairline grid lines, Geist 11 pt default cell font and Geist
+Mono 10 px header labels. Restored a compact 34 px formatting strip
+(undo/redo, number format, font size, bold/italic/underline, font/fill
+colour, border, merge, horizontal alignment; alignment folds into More at the
+606 px pane). Fixed bottom-bar contrast: zoom percentage/controls, sheet
+tabs and add-sheet icons. Selected/hover header overlays are translucent so
+canvas labels stay readable; freeze handles are a hairline. The formula
+bar/name box remains hidden (avoids the restored-sheet `A1:NaN` artifact).
+
+**Colour-formatting research and fix.** Root cause: a global rule on
+`.fortune-sheet-canvas` applied
+`invert(1) hue-rotate(180deg) contrast(0.67) brightness(1.18) grayscale(1)`
+to the whole rendered sheet. Cell data stored colours correctly, but
+`grayscale(1)` destroyed hue and the remaining filter chain shifted
+luminance: red fills arrived gray/white. Removing grayscale alone was not
+enough (pure red `#ff0000` still measured ~`rgb(251, 165, 166)`; white became
+dark gray). No global filter can both provide the dark default grid and
+preserve arbitrary chosen colours.
+
+Replaced the filter with native dark rendering in
+`SpreadsheetComponent.jsx`: `defaultStyle` sets the dark default grid/grid
+lines; `beforeRenderCell` fills default-white cells dark and styles default
+text; `afterRenderColumnHeaderCell`/`afterRenderRowHeaderCell` repaint the
+dark index rail. Explicit `bg`/`fc` is untouched. FortuneSheet freezes cells
+under Immer, so the hook cannot add a missing `fc`; default text is instead
+themed through a scoped `fillText` shim that only swaps default black during
+a cell render, and defaults to the right light/dark contrast for the
+effective fill. `afterRenderCell` clears the per-canvas override. The fill/
+font colour popup's custom section is themed with the rest of the sheet;
+palette swatches remain true colours.
+
+**Verification.** `npm test -- --run` 451 passed / 29 files;
+`cargo test --manifest-path src-tauri/Cargo.toml` 166 passed;
+`npm run build:unpackaged` passed and produced
+`src-tauri/target/release/flexterm`; no new bundle artifacts. Live dev checks
+in the isolated `/tmp` config used Tauri Pilot + X11 `import`; toolbar red
+fill stored `bg: '#f00f00'` and rendered exactly `rgb(240, 15, 0)`, typed text
+on it auto-selected dark, and text on the unstyled grid stayed light. Also
+checked no CSS filter remains, header labels on selected columns/rows, the
+More menu at 606 px, bottom-bar contrast and the themed picker. The user's
+live config was untouched.
+
+**Final shell polish (same pass).** `.workspace-frame` is flush to the top
+and sides: `margin: 0 0 8px`, `border-radius: 0 0 8px 8px`, and its own fill
+and border are removed. `html`/`body`/`#root` and `.app` are transparent. The
+window builder now uses `transparent(true)` and no opaque window/webview
+background; Windows also gets `no_redirection_bitmap(true)` to prevent the
+known transparent-window white flash. The shadow was reduced from
+`0 22px 60px` to `0 2px 4px` so it fits inside the 8 px bottom inset.
+Linux live check: workspace rect `[0, 0, 2560, 712]`, Tauri window depth 32,
+desktop visible through the bottom inset/rounded corners in a root capture;
+the unused `tauri::window::Color` import was removed. `npm run
+build:unpackaged` was rerun after the shadow tweak and passed; the final
+binary contains the small shadow. Windows runtime transparency remains for
+the user's Windows check.
+
+**Not exercised / residual.** Header-label scaling at non-100 % zoom and
+canvas colours drawn by features such as conditional formatting or charts
+were not tested. The formula bar/name box is still a follow-up. The POV
+screenshot set in `docs/pov-screenshots/` predates the final flush/transparent
+shell; `docs/pov-visual-redesign.md` §4/§11 records the authoritative
+geometry.
+
+---
 ## 2026-12-27 — S02 config & shell options: #53/#56/#34/#57 (accepted and merged)
 
 Session S02 on branch `session/s02-config-shell-options` (cut from

@@ -69,7 +69,7 @@ const COMMAND_META = {
   'toggle-top-bar': {
     group: 'Workspace',
     icon: PanelTop,
-    description: 'Focus, show, or hide the command bar.',
+    description: 'Show or hide the launch panel for adding panels and shells.',
     shortcut: ['Ctrl', 'T'],
   },
   quit: {
@@ -317,7 +317,7 @@ const CommandPalette = ({ open, onClose, commands }) => {
                   <span className="command-preview__key">Context</span>
                   <span className="command-preview__value command-preview__muted">
                     {activeMeta.chord
-                      ? 'Command bar focused'
+                      ? 'Launch panel focused'
                       : activeMeta.group === 'Tabs'
                         ? 'Current workspace'
                         : 'Anywhere'}

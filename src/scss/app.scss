@@ -3,7 +3,7 @@
 // One ink palette, hairline borders, Geist + Geist Mono, and a two-tone
 // signal system: acid-lime for live/active state, electric blue for
 // interaction. The UI stays ink-dark; colour is deliberate and small.
-// The layout is a dark studio: a floating command capsule, one framed
+// The layout is a dark studio: a floating launch panel, one framed
 // workspace, and a quiet status line. Chrome earns its pixels.
 
 :root {
@@ -41,6 +41,12 @@
 
   --danger: #ff8179;
   --warning: #e6b36a;
+
+  // Content-type accents for the launch panel's glyphs. These are not chrome
+  // signals; they only distinguish Terminal / Editor / Spreadsheet at a glance.
+  --type-terminal: #7aa2ff;
+  --type-editor: #e6b36a;
+  --type-spreadsheet: #b497ff;
 
   --font-ui: 'Geist Variable', 'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --font-mono: 'Geist Mono Variable', 'Geist Mono', 'Cascadia Code', ui-monospace, monospace;
@@ -102,11 +108,11 @@ body,
 #root {
   width: 100%;
   height: 100%;
+  background: transparent;
 }
 
 body {
   margin: 0;
-  background: var(--ink-0);
   color: var(--text-primary);
   font-family: var(--font-ui);
   font-size: 13px;
@@ -166,7 +172,7 @@ select:focus-visible {
 .app {
   width: 100vw;
   height: 100vh;
-  background: var(--ink-0);
+  background: transparent;
   color: var(--text-primary);
   font-family: var(--font-ui);
   overflow: hidden;
@@ -175,20 +181,19 @@ select:focus-visible {
   position: relative;
 }
 
-// The workspace is a single framed object rather than a full-bleed grid.
-// Corners + a hairline give the app a composed silhouette on large displays.
+// The workspace is flush to the window top and sides, with an 8px bottom
+// inset. Only the bottom corners are rounded; the native window is
+// transparent so the desktop shows through the bottom inset and radii.
 .workspace-frame {
   position: relative;
   flex: 1 1 auto;
   min-height: 0;
-  margin: 10px;
+  margin: 0 0 8px;
   display: flex;
   flex-direction: column;
-  background: var(--ink-1);
-  border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: 0 0 8px 8px;
   overflow: hidden;
-  box-shadow: 0 22px 60px rgba(0, 0, 0, 0.28);
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.25);
 }
 
 .layout-container {
@@ -200,24 +205,26 @@ select:focus-visible {
 }
 
 // ------------------------------------------------------------
-// Top bar — floating command capsule
+// Top bar — the floating launch panel
 // ------------------------------------------------------------
 //
-// The bar is a single centered capsule *over* the workspace, not a header band.
-// It reserves no layout height at all: the frame underneath runs to the top
-// edge, and only the capsule itself catches pointer events. The empty space
-// around it is click-through. Panel creation stays in the command palette +
-// launcher chords, so the top edge is expressive rather than a toolbar.
+// The original purpose returns: the top bar is the workspace's launch pad,
+// not a command surface. It is a transient overlay, hidden until Ctrl+T, so
+// the workspace card fills the window and no layout row is ever reserved.
+//
+// The previous cut's colourful glow is kept, but it now frames a calm launch
+// panel instead of a collapsed command button. The panel is deliberately a
+// little smaller and quieter than the workbench reference: three compact add
+// cards, a short shell row, one settings control and a close button.
 
 .top-bar {
   position: absolute;
   top: 0;
   left: 0;
   right: 0;
-  height: 48px;
-  padding: 4px 12px;
+  padding: 8px 12px 0;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: center;
   background: transparent;
   color: var(--text-primary);
@@ -229,53 +236,48 @@ select:focus-visible {
     outline: none;
   }
 
-  // The halo is the only coloured haze in the app. It sits behind the capsule
-  // and disappears with the bar so the workspace stays ink-clean.
+  // The halo belongs to the launcher, not to a separate resting button. It
+  // exists exactly while the panel is open, then leaves with it.
   &::before {
     content: '';
     position: absolute;
-    top: -10px;
+    top: -18px;
     left: 50%;
-    width: min(720px, 82vw);
-    height: 62px;
+    width: min(820px, 88vw);
+    height: 236px;
     transform: translateX(-50%);
     background:
-      radial-gradient(ellipse at 28% 50%, rgba(201, 244, 90, 0.25), transparent 58%),
-      radial-gradient(ellipse at 72% 50%, rgba(122, 162, 255, 0.28), transparent 58%);
-    filter: blur(24px);
-    opacity: 0.95;
+      radial-gradient(ellipse at 28% 38%, rgba(201, 244, 90, 0.27), transparent 58%),
+      radial-gradient(ellipse at 72% 38%, rgba(122, 162, 255, 0.31), transparent 58%);
+    filter: blur(28px);
+    opacity: 0.92;
     pointer-events: none;
     z-index: 0;
   }
 }
 
-.top-bar__capsule {
+.top-bar__panel {
   position: relative;
   z-index: 1;
-  width: clamp(480px, 52vw, 720px);
-  max-width: calc(100vw - 24px);
-  height: 40px;
-  pointer-events: auto;
-  padding: 0 5px;
+  width: min(600px, calc(100vw - 24px));
+  padding: 10px 10px 9px;
   display: flex;
-  align-items: center;
-  gap: 4px;
-  // A low-alpha duotone rim is always present, so the floating capsule stays
-  // the visual centrepiece even at rest. Focus mode turns the same rim up to
-  // full signal strength.
+  flex-direction: column;
+  pointer-events: auto;
   background:
-    linear-gradient(#101013, #101013) padding-box,
-    linear-gradient(115deg, rgba(201, 244, 90, 0.44), rgba(122, 162, 255, 0.58) 55%, rgba(255, 255, 255, 0.14)) border-box;
+    linear-gradient(#0f0f12, #0f0f12) padding-box,
+    linear-gradient(112deg, rgba(201, 244, 90, 0.62), rgba(122, 162, 255, 0.76) 58%, rgba(255, 255, 255, 0.16)) border-box;
   border: 1px solid transparent;
-  border-radius: 13px;
+  border-radius: 16px;
   box-shadow:
-    0 14px 36px rgba(0, 0, 0, 0.48),
+    0 26px 70px rgba(0, 0, 0, 0.58),
+    0 0 42px rgba(122, 162, 255, 0.13),
+    0 0 72px rgba(201, 244, 90, 0.05),
     inset 0 1px 0 rgba(255, 255, 255, 0.045);
-  transition: box-shadow 150ms ease, background 150ms ease;
-  animation: command-bar-in 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  animation: launcher-bar-in 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
-@keyframes command-bar-in {
+@keyframes launcher-bar-in {
   from {
     opacity: 0;
     transform: translateY(-5px) scale(0.985);
@@ -286,25 +288,55 @@ select:focus-visible {
   }
 }
 
-// Ctrl+T focus mode: the capsule picks up both signal colours as a bright
-// gradient border and the command field swaps to launcher hints.
-.top-bar.is-launcher .top-bar__capsule {
-  background:
-    linear-gradient(#111114, #111114) padding-box,
-    linear-gradient(110deg, var(--accent), var(--accent-2)) border-box;
-  box-shadow:
-    0 16px 42px rgba(0, 0, 0, 0.54),
-    0 0 32px rgba(122, 162, 255, 0.12),
-    inset 0 1px 0 rgba(255, 255, 255, 0.05);
-}
-
-.top-bar__brand {
-  flex: 0 0 auto;
+.top-bar__head {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 0 2px 0 3px;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.top-bar__identity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   min-width: 0;
+}
+
+.top-bar__name {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+  color: #f4f4f6;
+}
+
+.top-bar__close {
+  flex: 0 0 auto;
+  width: 25px;
+  height: 25px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.02);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+
+  &:hover {
+    background: rgba(255, 255, 255, 0.055);
+    border-color: var(--line-strong);
+    color: var(--text-primary);
+  }
+
+  &:focus-visible {
+    outline: none;
+    border-color: var(--accent-2-border);
+    box-shadow: 0 0 0 2px var(--accent-2-soft);
+  }
 }
 
 .brand-glyph {
@@ -320,136 +352,60 @@ select:focus-visible {
   flex: 0 0 auto;
 }
 
-// The only always-on lime touch in the bar: a tiny local-workspace lamp on
-// the brand tile. It keeps the primary accent present without a status pill.
+// The one always-on lime touch in the panel: a tiny local-workspace lamp.
 .brand-live-dot {
   position: absolute;
   right: -2px;
   bottom: -2px;
   width: 7px;
   height: 7px;
-  border: 1.5px solid #101013;
+  border: 1.5px solid #0f0f12;
   border-radius: 50%;
   background: var(--accent);
   box-shadow: 0 0 0 2px rgba(201, 244, 90, 0.10);
 }
 
-.brand-name {
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1;
-  letter-spacing: -0.015em;
-  color: #f4f4f6;
-  white-space: nowrap;
-}
-
-.capsule-rule {
+.top-bar__label {
   flex: 0 0 auto;
-  width: 1px;
-  height: 16px;
-  margin: 0 2px;
-  background: var(--line);
-}
-
-.top-bar__tabs-anchor,
-.top-bar__layout-anchor {
-  position: relative;
-  display: flex;
-  flex: 0 0 auto;
-}
-
-.active-tab-picker {
-  height: 26px;
-  max-width: 160px;
-  padding: 0 5px 0 4px;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  color: var(--text-secondary);
-  font-size: 11px;
+  font-family: var(--font-mono);
+  font-size: 8.5px;
   font-weight: 500;
-  line-height: 1;
-  cursor: pointer;
-  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
-
-  &:hover {
-    background: rgba(255, 255, 255, 0.045);
-    color: var(--text-primary);
-  }
-
-  &.is-active {
-    background: var(--ink-3);
-    border-color: var(--line);
-    color: var(--text-primary);
-  }
-}
-
-.active-tab-picker__icon {
-  flex: 0 0 auto;
-  width: 20px;
-  height: 20px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--accent-2-soft);
-  box-shadow: inset 0 0 0 1px rgba(122, 162, 255, 0.14);
-  border-radius: 6px;
-  color: var(--accent-2);
-}
-
-.active-tab-picker__name {
-  min-width: 0;
-  max-width: 92px;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
   white-space: nowrap;
 }
 
-.active-tab-picker__chevron {
-  flex: 0 0 auto;
-  color: var(--text-tertiary);
-  transition: transform 140ms ease, color 140ms ease;
+.top-bar__grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
 }
 
-.active-tab-picker.is-active .active-tab-picker__chevron {
-  color: var(--text-secondary);
-  transform: rotate(180deg);
-}
-
-// The command trigger is both the visual anchor of the bar and its only real
-// input. Normal state = search prompt; launcher state = key hints.
-.command-trigger {
-  flex: 1 1 auto;
+.top-bar__card {
+  width: 100%;
   min-width: 0;
-  height: 28px;
-  padding: 0 7px 0 9px;
+  height: 46px;
+  padding: 0 9px;
   display: flex;
   align-items: center;
-  gap: 8px;
-  background: rgba(255, 255, 255, 0.035);
+  gap: 9px;
+  background: rgba(255, 255, 255, 0.018);
   border: 1px solid var(--line);
-  border-radius: 9px;
-  color: var(--text-secondary);
-  font-size: 11px;
-  font-weight: 450;
-  line-height: 1;
-  letter-spacing: -0.005em;
+  border-radius: 11px;
+  color: inherit;
+  font-family: var(--font-ui);
+  text-align: left;
   cursor: pointer;
-  white-space: nowrap;
-  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
-
-  > svg {
-    flex: 0 0 auto;
-    color: var(--accent-2);
-  }
+  transition: background-color 120ms ease, border-color 120ms ease;
 
   &:hover {
-    background: rgba(255, 255, 255, 0.055);
+    background: rgba(255, 255, 255, 0.04);
     border-color: var(--line-strong);
-    color: var(--text-secondary);
+  }
+
+  &:active {
+    background: var(--ink-3);
   }
 
   &:focus-visible {
@@ -459,134 +415,137 @@ select:focus-visible {
   }
 }
 
-.top-bar.is-launcher .command-trigger {
-  background: rgba(122, 162, 255, 0.065);
-  border-color: var(--accent-2-border);
+.top-bar__card-glyph {
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.2);
+  border: 1px solid var(--line);
+  border-radius: 8px;
   color: var(--text-secondary);
 }
 
-.command-trigger__mode-icon {
-  color: var(--accent) !important;
+.top-bar__card--terminal .top-bar__card-glyph {
+  color: var(--type-terminal);
 }
 
-.command-trigger__label {
+.top-bar__card--editor .top-bar__card-glyph {
+  color: var(--type-editor);
+}
+
+.top-bar__card--spreadsheet .top-bar__card-glyph {
+  color: var(--type-spreadsheet);
+}
+
+.top-bar__card-name {
   flex: 1 1 auto;
   min-width: 0;
+  font-size: 11.5px;
+  font-weight: 550;
+  line-height: 1.15;
+  letter-spacing: -0.005em;
+  color: var(--text-primary);
+  white-space: nowrap;
   overflow: hidden;
-  text-align: left;
   text-overflow: ellipsis;
 }
 
-.command-trigger__keys {
+.top-bar__card-key {
   flex: 0 0 auto;
-  display: flex;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  display: inline-flex;
   align-items: center;
-  gap: 3px;
-
-  kbd {
-    min-width: 17px;
-    height: 17px;
-    padding: 0 4px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    background: var(--ink-1);
-    border: 1px solid var(--line);
-    border-radius: 4px;
-    color: var(--text-tertiary);
-    font-family: var(--font-mono);
-    font-size: 8px;
-    font-weight: 500;
-    line-height: 1;
-    box-shadow: 0 1px 0 rgba(0, 0, 0, 0.35);
-  }
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  color: var(--text-tertiary);
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  font-weight: 500;
+  line-height: 1;
 }
 
-.launcher-hints {
+.top-bar__rail {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px solid var(--line);
+}
+
+.top-bar__shells {
   flex: 1 1 auto;
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 11px;
-  overflow: hidden;
-  color: var(--text-secondary);
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-  letter-spacing: 0.005em;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
-.launcher-hint {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  white-space: nowrap;
-
-  kbd {
-    min-width: 17px;
-    height: 17px;
-    padding: 0 4px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    border: 1px solid var(--line-strong);
-    border-radius: 4px;
-    background: rgba(255, 255, 255, 0.035);
-    color: var(--text-primary);
-    font-family: var(--font-mono);
-    font-size: 8px;
-    font-weight: 500;
-    line-height: 1;
-  }
-
-  &:nth-child(1) kbd {
-    color: var(--accent);
-    border-color: var(--accent-border);
-    background: var(--accent-soft);
-  }
-
-  &:nth-child(2) kbd {
-    color: var(--accent-2);
-    border-color: var(--accent-2-border);
-    background: var(--accent-2-soft);
-  }
+.top-bar__shells .top-bar__label {
+  margin-right: 1px;
 }
 
-.workspace-pill {
-  flex: 0 0 auto;
-  height: 24px;
-  padding: 0 8px;
+.top-bar__shell-chip {
+  height: 26px;
+  padding: 0 8px 0 7px;
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  background: rgba(255, 255, 255, 0.015);
+  background: rgba(255, 255, 255, 0.018);
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: 7px;
   color: var(--text-secondary);
-  font-family: var(--font-mono);
-  font-size: 9px;
-  font-weight: 500;
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 450;
   line-height: 1;
-  letter-spacing: 0.015em;
-  white-space: nowrap;
+  cursor: grab;
+  user-select: none;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+
+  > svg {
+    flex: 0 0 auto;
+    color: var(--text-tertiary);
+    transition: color 120ms ease;
+  }
+
+  &:hover {
+    background: rgba(255, 255, 255, 0.05);
+    border-color: var(--line-strong);
+    color: var(--text-primary);
+
+    > svg {
+      color: var(--accent-2);
+    }
+  }
+
+  &:active {
+    cursor: grabbing;
+  }
+
+  &:focus-visible {
+    outline: none;
+    border-color: var(--accent-2-border);
+    box-shadow: 0 0 0 2px var(--accent-2-soft);
+  }
 }
 
-.workspace-pill__dot {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-soft);
-}
-
-.workspace-pill__sep {
+.top-bar__shell-empty {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
   color: var(--text-tertiary);
 }
 
-.workspace-pill__count {
-  color: var(--accent-2);
-}
-
-.top-bar__capsule .icon-button {
+.top-bar__icon-button {
   flex: 0 0 auto;
   width: 28px;
   height: 28px;
@@ -603,298 +562,13 @@ select:focus-visible {
 
   &:hover {
     background: rgba(255, 255, 255, 0.055);
-    color: var(--text-primary);
-  }
-
-  &.is-active {
-    background: var(--ink-3);
-    border-color: var(--line);
     color: var(--accent-2);
   }
-}
 
-// Popovers share one grammar: ink panel, hairline edge, soft depth.
-.top-bar-popover {
-  position: absolute;
-  top: calc(100% + 12px);
-  right: 0;
-  width: 384px;
-  max-width: calc(100vw - 24px);
-  padding: 14px;
-  background: #111114;
-  border: 1px solid var(--line-strong);
-  border-radius: 14px;
-  box-shadow: 0 26px 70px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.03);
-  z-index: 80;
-  animation: popover-in 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
-}
-
-.tabs-popover {
-  left: 0;
-  right: auto;
-  width: 292px;
-}
-
-.popover-heading {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 12px;
-
-  h3 {
-    margin: 3px 0 0;
-    font-size: 14px;
-    font-weight: 600;
-    letter-spacing: -0.015em;
-    color: var(--text-primary);
-  }
-}
-
-.popover-eyebrow {
-  font-family: var(--font-mono);
-  font-size: 8.5px;
-  font-weight: 500;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
-  color: var(--accent-2);
-  opacity: 0.85;
-}
-
-.preview-badge {
-  flex: 0 0 auto;
-  height: 20px;
-  padding: 0 7px;
-  display: inline-flex;
-  align-items: center;
-  border: 1px solid var(--accent-border);
-  border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-family: var(--font-mono);
-  font-size: 8px;
-  font-weight: 500;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-.count-badge {
-  flex: 0 0 auto;
-  min-width: 22px;
-  height: 20px;
-  padding: 0 6px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  color: var(--text-secondary);
-  font-family: var(--font-mono);
-  font-size: 9px;
-  line-height: 1;
-}
-
-.tabs-popover__list {
-  max-height: 264px;
-  margin: 0 -3px;
-  padding: 1px 3px 2px;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  overflow-y: auto;
-}
-
-.tabs-popover__item {
-  width: 100%;
-  min-height: 32px;
-  padding: 0 7px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  background: transparent;
-  border: none;
-  border-radius: 7px;
-  color: var(--text-secondary);
-  font-size: 11.5px;
-  font-weight: 450;
-  line-height: 1;
-  text-align: left;
-  cursor: pointer;
-
-  &:hover {
-    background: rgba(255, 255, 255, 0.045);
-    color: var(--text-primary);
-  }
-
-  &.is-active {
-    background: var(--ink-3);
-    color: var(--text-primary);
-
-    > svg {
-      color: var(--accent);
-    }
-  }
-}
-
-.tabs-popover__icon {
-  flex: 0 0 auto;
-  width: 22px;
-  height: 22px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: rgba(255, 255, 255, 0.02);
-  color: var(--text-tertiary);
-}
-
-.tabs-popover__item.is-active .tabs-popover__icon {
-  border-color: var(--accent-2-border);
-  background: var(--accent-2-soft);
-  color: var(--accent-2);
-}
-
-.tabs-popover__name {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.tabs-popover__empty {
-  padding: 18px 8px;
-  color: var(--text-tertiary);
-  font-size: 11px;
-  text-align: center;
-}
-
-.layout-template-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.layout-template {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 7px;
-  text-align: left;
-  background: var(--ink-1);
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-  transition: background-color 120ms ease, border-color 120ms ease;
-
-  &:hover {
-    background: var(--ink-3);
-    border-color: var(--line-bright);
-  }
-
-  &.is-selected {
-    background: var(--ink-3);
+  &:focus-visible {
+    outline: none;
     border-color: var(--accent-2-border);
-    box-shadow: inset 0 0 0 1px rgba(122, 162, 255, 0.08);
-  }
-}
-
-.layout-thumb {
-  height: 58px;
-  padding: 5px;
-  display: grid;
-  gap: 3px;
-  background: var(--ink-0);
-  border: 1px solid var(--line);
-  border-radius: 7px;
-
-  span {
-    min-height: 8px;
-    border: 1px solid rgba(255, 255, 255, 0.035);
-    border-radius: 3px;
-    background: #1b1b1e;
-  }
-
-  &--focus {
-    grid-template-columns: 1fr;
-  }
-
-  &--split {
-    grid-template-columns: 1fr 1fr;
-  }
-
-  &--quad {
-    grid-template-columns: 1fr 1fr;
-    grid-template-rows: 1fr 1fr;
-  }
-}
-
-.layout-template.is-selected .layout-thumb span:first-child {
-  background: linear-gradient(135deg, rgba(201, 244, 90, 0.22), rgba(122, 162, 255, 0.22)), #28282d;
-  border-color: rgba(255, 255, 255, 0.09);
-}
-
-.layout-template__body {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 0 1px 1px;
-}
-
-.layout-template__row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-
-  svg {
-    flex: 0 0 auto;
-    color: var(--accent);
-  }
-}
-
-.layout-template__name {
-  font-size: 11.5px;
-  font-weight: 550;
-  line-height: 1.3;
-  color: var(--text-primary);
-}
-
-.layout-template__detail {
-  font-size: 10px;
-  line-height: 1.35;
-  color: var(--text-tertiary);
-}
-
-.popover-foot {
-  margin-top: 11px;
-  padding-top: 10px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  border-top: 1px solid var(--line);
-  color: var(--text-tertiary);
-  font-size: 10px;
-  line-height: 1.4;
-}
-
-.popover-link {
-  flex: 0 0 auto;
-  padding: 0;
-  background: transparent;
-  border: none;
-  color: var(--text-secondary);
-  font: inherit;
-  font-size: 10.5px;
-  font-weight: 500;
-  cursor: pointer;
-
-  &:hover {
-    color: var(--text-primary);
+    box-shadow: 0 0 0 2px var(--accent-2-soft);
   }
 }
 
@@ -2404,14 +2078,11 @@ select:focus-visible {
   overflow  : hidden;
   background: var(--bg-primary);
 
-  // POV redesign: the sheet is a focused data surface, not a full Excel ribbon.
-  // The formatting toolbar was a wall of tiny icons in a narrow pane, so this
-  // prototype presents the grid + formula bar + sheet tabs only. (Formatting
-  // remains reachable through the component itself in the shipped app.)
-  .fortune-toolbar {
-    display: none !important;
-  }
-
+  // The sheet keeps a compact formatting toolbar (the component passes a
+  // curated toolbarItems list). It is a normal part of the sheet, just styled
+  // to the Quiet Studio language rather than FortuneSheet's light default.
+  // The formula bar stays out of this cut: its name-box has a stale "A1:NaN"
+  // on restored sheets, and the pane reads more calmly without it.
   // The formula bar is also hidden in the POV: its name-box showed a stale
   // "A1:NaN" for restored sheets, and the grid reads more calmly without a
   // second strip of chrome. A production pass would replace it with a custom
@@ -2461,11 +2132,8 @@ select:focus-visible {
     color     : var(--sheet-text-strong) !important;
   }
 
-  .fortune-row-header,
-  .fortune-col-header,
   .fortune-col-header-hover,
   .fortune-col-header-selected,
-  .fortune-left-top,
   .fortune-toolbar,
   .fortune-name-box,
   .fortune-fx-input,
@@ -2481,10 +2149,18 @@ select:focus-visible {
     border-color : var(--sheet-border) !important;
   }
 
+  // FortuneSheet paints the grid and the A/B/C + 1/2/3 labels on its main
+  // canvas. The DOM header shells must stay transparent, or they hide them.
   .fortune-row-header,
-  .fortune-col-header,
+  .fortune-col-header {
+    background: transparent !important;
+    color        : var(--sheet-text-muted) !important;
+  }
+
   .fortune-left-top {
-    background: var(--sheet-elevated) !important;
+    background   : var(--sheet-elevated) !important;
+    border-right : 1px solid var(--sheet-border) !important;
+    border-bottom: 1px solid var(--sheet-border) !important;
   }
 
   .fortune-toolbar,
@@ -2495,30 +2171,147 @@ select:focus-visible {
   }
 
   .fortune-col-header {
-    border-bottom: 1px solid color-mix(in srgb, var(--sheet-border) 86%, white) !important;
+    border-bottom: 1px solid var(--sheet-border) !important;
   }
 
   .fortune-row-header {
-    border-right: 1px solid color-mix(in srgb, var(--sheet-border) 86%, white) !important;
+    border-right: 1px solid var(--sheet-border) !important;
   }
 
-  .fortune-left-top {
-    border-right : 1px solid color-mix(in srgb, var(--sheet-border) 86%, white) !important;
-    border-bottom: 1px solid color-mix(in srgb, var(--sheet-border) 86%, white) !important;
+  // Use Geist for all DOM chrome around the sheet (toolbar, tabs, zoom and
+  // editing inputs). The canvas cells are set in SpreadsheetComponent.
+  .fortune-container {
+    font-family: var(--font-ui) !important;
+  }
+
+  // Compact sheet toolbar. The full FortuneSheet bar is wider than a pane;
+  // the component opts into a curated set, so keep the row tight and quiet.
+  .fortune-toolbar {
+    height    : 34px;
+    min-height: 34px;
+    padding   : 0 6px;
+    font-family: var(--font-ui) !important;
+    font-size  : 11.5px;
+    line-height: 1;
+    background : var(--sheet-elevated) !important;
+    border-bottom: 1px solid var(--sheet-border) !important;
+    box-shadow: none !important;
+  }
+
+  .fortune-toolbar > .fortune-toolbar-button,
+  .fortune-toolbar > .fortune-toobar-combo-container {
+    margin: 0 2px;
+  }
+
+  .fortune-toolbar > .fortune-toolbar-divider {
+    margin: 0 4px;
+  }
+
+  .fortune-toolbar > .fortune-toolbar-button,
+  .fortune-toolbar > .fortune-toolbar-combo,
+  .fortune-toolbar > .fortune-toobar-combo-container {
+    color: var(--sheet-text-muted) !important;
+  }
+
+  .fortune-toolbar > .fortune-toolbar-button svg,
+  .fortune-toolbar > .fortune-toolbar-combo svg,
+  .fortune-toolbar > .fortune-toobar-combo-container svg {
+    color: currentColor;
+    fill : currentColor !important;
+  }
+
+  // FortuneSheet marks selected formatting buttons with an inline light-gray
+  // background. Re-tint that state with our interactive blue.
+  .fortune-toolbar > .fortune-toolbar-button[style*='background-color'],
+  .fortune-toolbar > .fortune-toobar-combo-container[style*='background-color'] {
+    background: var(--accent-2-soft) !important;
+    color     : var(--accent-2) !important;
+  }
+
+  // The lower sheet strip: keep the tab-scroll, add-sheet, all-sheets and
+  // zoom icons legible on ink. FortuneSheet's default zoom text is #1e1e1f.
+  .fortune-zoom-ratio,
+  .fortune-zoom-ratio-current {
+    color      : var(--sheet-text-muted) !important;
+    font-family: var(--font-ui) !important;
+    font-size  : 11px !important;
+  }
+
+  .fortune-zoom-ratio:hover {
+    color: var(--sheet-text-strong) !important;
+  }
+
+  .fortune-sheettab-button,
+  .fortune-zoom-button,
+  .fortune-sheettab-scroll {
+    color: var(--sheet-text-muted) !important;
+  }
+
+  .fortune-sheettab-button svg,
+  .fortune-zoom-button svg,
+  .fortune-sheettab-scroll svg {
+    color: currentColor;
+    fill : currentColor !important;
+  }
+
+  .fortune-sheettab-button:hover,
+  .fortune-zoom-button:hover,
+  .fortune-sheettab-scroll:hover {
+    background: var(--sheet-hover) !important;
+    color     : var(--sheet-text-strong) !important;
+  }
+
+  .luckysheet-sheets-item-name {
+    font-family: var(--font-ui) !important;
+    font-size  : 11px !important;
+  }
+
+  .luckysheet-sheets-item-function svg {
+    fill: var(--sheet-text-muted) !important;
+  }
+
+  .luckysheet-sheet-selection-calInfo {
+    color      : var(--sheet-text-muted) !important;
+    font-family: var(--font-ui) !important;
+    font-size  : 10px !important;
+  }
+
+  .luckysheet-sheet-area {
+    border-top: 1px solid var(--sheet-border) !important;
+  }
+
+  // The selected row/column headers are overlays above the canvas labels.
+  // Keep them translucent so the A/B/C and 1/2/3 text stays readable beneath.
+  .fortune-col-header-hover,
+  .fortune-row-header-hover {
+    background: rgba(255, 255, 255, 0.045) !important;
   }
 
   .fortune-col-header-selected,
   .fortune-row-header-selected {
-    background-color: var(--sheet-indicator-bg) !important;
+    background-color: rgba(122, 162, 255, 0.14) !important;
     color           : var(--sheet-text-muted) !important;
   }
 
   .fortune-col-header-selected {
-    border-bottom: 1px solid var(--sheet-indicator-line) !important;
+    border-bottom: 1px solid rgba(122, 162, 255, 0.55) !important;
   }
 
   .fortune-row-header-selected {
-    border-right: 1px solid var(--sheet-indicator-line) !important;
+    border-right: 1px solid rgba(122, 162, 255, 0.55) !important;
+  }
+
+  // FortuneSheet's freeze handles are a light (#ddd) L in the corner. Make
+  // them quiet hairlines; they still brighten on hover.
+  .fortune-cols-freeze-handle,
+  .fortune-rows-freeze-handle {
+    background-color: var(--sheet-border) !important;
+    transition: background-color 120ms ease;
+  }
+
+  .fortune-cols-freeze-handle:hover,
+  .fortune-rows-freeze-handle:hover {
+    background-color: var(--accent-2) !important;
   }
 
   .fortune-toolbar-button,
@@ -2569,6 +2362,32 @@ select:focus-visible {
     box-shadow  : var(--sheet-shadow-soft) !important;
   }
 
+  // Colour pickers are partly DOM-driven: they keep a light custom-colour
+  // panel above the palette even when the palette itself is themed. Bring the
+  // reset/custom rows along so choosing a cell colour is one coherent surface.
+  #fortune-custom-color {
+    background : var(--sheet-elevated) !important;
+    color      : var(--sheet-text-strong) !important;
+    border-color: var(--sheet-border) !important;
+    box-shadow : var(--sheet-shadow-soft) !important;
+  }
+
+  #fortune-custom-color .color-reset,
+  #fortune-custom-color .custom-color {
+    background: var(--sheet-elevated) !important;
+    color     : var(--sheet-text-strong) !important;
+  }
+
+  #fortune-custom-color .color-reset:hover {
+    background: var(--sheet-hover) !important;
+  }
+
+  #fortune-custom-color .button-basic.button-primary {
+    background : var(--accent-2) !important;
+    border-color: var(--accent-2) !important;
+    color      : #0b0b0c !important;
+  }
+
   .luckysheet-cols-menu .luckysheet-cols-menuitem,
   .luckysheet-cols-menu .luckysheet-cols-menuitem .luckysheet-cols-menuitem-content,
   .fortune-menuitem-row,
@@ -2579,6 +2398,9 @@ select:focus-visible {
     color: var(--sheet-text-muted) !important;
   }
 
+  // The in-cell editor is a DOM overlay drawn above the canvas. Match the
+  // default canvas font/size instead of FortuneSheet's 13px Arial.
+  .luckysheet-input-box,
   .luckysheet-cell-input,
   .luckysheet-input-box-inner,
   .fortune-name-box,
@@ -2589,6 +2411,13 @@ select:focus-visible {
     background  : color-mix(in srgb, var(--bg-primary) 92%, var(--bg-secondary)) !important;
     color       : var(--sheet-text-strong) !important;
     border-color: var(--sheet-border) !important;
+  }
+
+  .luckysheet-input-box,
+  .luckysheet-cell-input,
+  .luckysheet-input-box-inner {
+    font-family: var(--font-ui) !important;
+    font-size  : var(--sheet-default-font-size, 11pt) !important;
   }
 
   .luckysheet-formula-text-color,
@@ -2618,21 +2447,10 @@ select:focus-visible {
     outline     : none !important;
   }
 
-  // Fortune Sheet renders cells to canvas; invert this layer for dark cell/background rendering.
-  // contrast(<1) lifts the inverted white background off pure black to a mid gray
-  // (~#333) while contrast(<1) keeps lightened cell text near white; brightness
-  // compensates. Grid lines (#dfdfdf pre-invert) land ~#4d4d4d — visible on #333.
-  .fortune-sheet-canvas,
-  .fortune-sheet-canvas-placeholder {
-    filter: invert(1) hue-rotate(180deg) contrast(0.67) brightness(1.18) grayscale(1);
-  }
-
-  // Row/column bars are canvas-rendered too; tune separately so separators remain visible.
-  .fortune-col-header canvas,
-  .fortune-row-header canvas {
-    filter : none !important;
-    opacity: 0.88 !important;
-  }
+  // Cell and header colours are painted natively by the workbook hooks in
+  // SpreadsheetComponent (see `SHEET_HOOKS`). There is intentionally no CSS
+  // invert/grayscale filter here: the old filter kept the dark grid but turned
+  // chosen colours into tone-shifted grays (red became white-ish).
 
   // Customize scrollbars to match our theme
   ::-webkit-scrollbar {
@@ -2724,201 +2542,31 @@ select:focus-visible {
 }
 
 // ------------------------------------------------------------
-// Command launcher — the resting, collapsed form of the top bar
-// ------------------------------------------------------------
-//
-// The capsule can only be a permanent overlay if it hides the centre tab strip.
-// So at rest the top bar is this small centred pill. It is still an overlay
-// (zero layout height) and still carries the duotone rim, but it leaves the
-// tab bars below readable. Click or Ctrl+T expands the full command deck.
-
-.command-launcher-layer {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 46px;
-  padding-top: 9px;
-  display: flex;
-  justify-content: center;
-  align-items: flex-start;
-  pointer-events: none;
-  z-index: 39;
-
-  &::before {
-    content: '';
-    position: absolute;
-    top: -6px;
-    left: 50%;
-    width: 280px;
-    height: 48px;
-    transform: translateX(-50%);
-    background:
-      radial-gradient(ellipse at 32% 50%, rgba(201, 244, 90, 0.22), transparent 60%),
-      radial-gradient(ellipse at 68% 50%, rgba(122, 162, 255, 0.26), transparent 60%);
-    filter: blur(18px);
-    opacity: 0.85;
-    pointer-events: none;
-  }
-}
-
-.command-launcher {
-  position: relative;
-  z-index: 1;
-  height: 30px;
-  padding: 0 6px 0 5px;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  pointer-events: auto;
-  background:
-    linear-gradient(#101013, #101013) padding-box,
-    linear-gradient(115deg, rgba(201, 244, 90, 0.50), rgba(122, 162, 255, 0.64) 58%, rgba(255, 255, 255, 0.16)) border-box;
-  border: 1px solid transparent;
-  border-radius: 10px;
-  color: var(--text-primary);
-  font-family: var(--font-ui);
-  font-size: 10.5px;
-  font-weight: 550;
-  line-height: 1;
-  cursor: pointer;
-  box-shadow:
-    0 10px 28px rgba(0, 0, 0, 0.46),
-    inset 0 1px 0 rgba(255, 255, 255, 0.045);
-  transition: background 140ms ease, box-shadow 140ms ease, transform 140ms ease;
-
-  &:hover {
-    background:
-      linear-gradient(#121216, #121216) padding-box,
-      linear-gradient(115deg, rgba(201, 244, 90, 0.72), rgba(122, 162, 255, 0.85) 58%, rgba(255, 255, 255, 0.24)) border-box;
-    box-shadow:
-      0 12px 30px rgba(0, 0, 0, 0.5),
-      0 0 22px rgba(122, 162, 255, 0.10),
-      inset 0 1px 0 rgba(255, 255, 255, 0.05);
-    transform: translateY(-1px);
-  }
-
-  &:focus-visible {
-    outline: none;
-    box-shadow:
-      0 0 0 2px var(--accent-2-soft),
-      0 0 0 3px var(--accent-2-border),
-      0 10px 28px rgba(0, 0, 0, 0.46);
-  }
-}
-
-.command-launcher__brand {
-  flex: 0 0 auto;
-  display: inline-flex;
-
-  .brand-glyph {
-    border-radius: 6px;
-  }
-}
-
-.command-launcher__label {
-  flex: 0 0 auto;
-  letter-spacing: -0.005em;
-  color: var(--text-primary);
-  white-space: nowrap;
-}
-
-.command-launcher__keys {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  margin-left: 1px;
-
-  kbd {
-    min-width: 17px;
-    height: 17px;
-    padding: 0 4px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    background: var(--ink-1);
-    border: 1px solid var(--line);
-    border-radius: 4px;
-    color: var(--text-tertiary);
-    font-family: var(--font-mono);
-    font-size: 8px;
-    font-weight: 500;
-    line-height: 1;
-    box-shadow: 0 1px 0 rgba(0, 0, 0, 0.35);
-  }
-}
-
-// ------------------------------------------------------------
 // Responsive composition
 // ------------------------------------------------------------
 
-@media (max-width: 1320px) {
-  // The capsule keeps its shape; the wordmark gives way first so the command
-  // field and tab picker still fit without touching each other.
-  .brand-name {
-    display: none;
-  }
-}
-
-@media (max-width: 1120px) {
-  .command-trigger__keys,
-  .workspace-pill__sep,
-  .workspace-pill__count {
-    display: none;
-  }
-
-  .top-bar__capsule {
-    gap: 3px;
-  }
-}
-
-@media (max-width: 900px) {
-  .workspace-pill {
-    display: none;
-  }
-
-  .top-bar__capsule {
-    width: min(480px, calc(100vw - 20px));
-  }
-}
-
-@media (max-width: 700px) {
-  .active-tab-picker__name,
-  .active-tab-picker__chevron {
-    display: none;
-  }
-
-  .active-tab-picker {
-    padding: 0 4px;
-  }
-
+@media (max-width: 760px) {
   .top-bar {
-    padding: 4px 8px;
+    padding: 8px 8px 0;
   }
 
-  .top-bar__capsule {
-    width: calc(100vw - 16px);
-  }
 }
 
-@media (max-width: 700px) {
-  .command-launcher__keys {
-    display: none;
-  }
-}
-
-@media (max-width: 520px) {
-  .command-trigger__label {
-    display: none;
+@media (max-width: 640px) {
+  .top-bar__panel {
+    padding: 10px;
   }
 
-  .command-trigger {
-    justify-content: flex-start;
+  .top-bar__grid {
+    grid-template-columns: 1fr;
   }
 
-  .command-launcher__label {
-    display: none;
+  .top-bar__card {
+    height: 46px;
+  }
+
+  .top-bar__rail {
+    flex-wrap: wrap;
   }
 }
 
@@ -2960,10 +2608,6 @@ select:focus-visible {
     padding: 12px 18px;
   }
 
-  .workspace-frame {
-    margin: 0 6px 6px;
-    border-radius: 11px;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
