@@ -22,7 +22,7 @@ import {
   capitalizeGenericTabName,
 } from './platform/tabNaming';
 // Terminal-originated opens land in the next tabset, not the focused one.
-import { nextTabsetId, sourceTabsetId } from './platform/nextTabset';
+import { collectTabsetIds, nextTabsetId, sourceTabsetId } from './platform/nextTabset';
 import { resolveFocusTabsetSync } from './platform/focusTabset';
 // SET_ACTIVE_TABSET is focus-only (no save/revision); StatusBar needs a signal.
 import { isFocusOnlyModelChange } from './platform/statusBar';
@@ -31,7 +31,8 @@ import { resolveTabFocusTarget } from './platform/tabFocus';
 import { resolveMoveFocusTarget } from './platform/moveFocus';
 import { resolveMaximizeFocusTarget } from './platform/maximizeFocus';
 import { isTabsetMaximized, isSplitBlocked } from './platform/splitGuard';
-import { resolveEditorClosePrompt, dirtyEditorIds } from './platform/dirtyBuffer';
+import { resolveEditorClosePrompt, dirtyEditorIds, dirtyCloseAction } from './platform/dirtyBuffer';
+import { spreadsheetHasData } from './platform/spreadsheetData';
 import { mergeLanguageState } from './platform/initialContentSync';
 import { editorConfigForLayout, editorStateForLayout } from './platform/editorLayoutState';
 import { languageForFileName } from './platform/editorLanguage';
@@ -56,6 +57,7 @@ import {
 import { setEditorContextMenuGlobalActions } from './platform/editorContextMenu';
 // Eager (not lazy) so a toast can appear the instant a PTY exits.
 import ToastStack, { MAX_TOASTS } from './components/ToastStack.jsx';
+import DirtyCloseModal from './components/DirtyCloseModal.jsx';
 import './scss/style.scss';
 
 const TerminalComponent = lazy(() => import('./components/TerminalComponent.jsx'));
@@ -194,6 +196,9 @@ const App = () => {
   // Dirty flags (same ref + transition-tick pattern as external change).
   const dirtyRef = useRef({});
   const [dirtyTick, setDirtyTick] = useState(0);
+  // Pending Save/Discard/Cancel prompt for a dirty editor close
+  // ({name, prompt, resolve}); null when no prompt is showing.
+  const [dirtyClosePrompt, setDirtyClosePrompt] = useState(null);
   const handleDirtyChange = useCallback((editorId, dirty) => {
     const was = !!dirtyRef.current[editorId];
     if (dirty && !was) {
@@ -558,10 +563,11 @@ const App = () => {
     const node = tabset?.getSelectedNode?.();
     const id = node?.getId?.();
     if (!id) return;
-    // Flagged or dirty editor tabs ask first (same as tab close button).
-    if (isDirtyTab(node) || isExternallyModifiedTab(node)) {
+    // Flagged/dirty editors and non-empty spreadsheets ask first
+    // (same as the tab close button).
+    if (isDirtyTab(node) || isExternallyModifiedTab(node) || isNonEmptySpreadsheetTab(node)) {
       void (async () => {
-        const okToClose = await confirmEditorTabClose(node);
+        const okToClose = await confirmTabClose(node);
         if (okToClose) handleTerminalProcessExit(id);
       })();
       return;
@@ -586,11 +592,20 @@ const App = () => {
     }
   }, [model]);
 
+  // `getActiveTabset` is unset until a tab is added or clicked, so a
+  // fresh model has no active tabset and `addTabToActiveTabSet` silently
+  // returns undefined. Fall back to the first tabset in layout order.
+  const addTabToActiveTabset = (tab) => {
+    if (layoutRef.current?.addTabToActiveTabSet(tab)) return;
+    const firstId = model ? collectTabsetIds(model)[0] : undefined;
+    if (firstId) model.doAction(Actions.addNode(tab, firstId, DockLocation.CENTER, -1));
+  };
+
   // Terminal-originated opens go to the next tabset cyclically; a single
   // tabset gets a new one split to the right.
   const addTabToNextTabset = (tab, sourceTerminalId) => {
     if (!model) {
-      layoutRef.current?.addTabToActiveTabSet(tab);
+      addTabToActiveTabset(tab);
       return;
     }
     const targetId = nextTabsetId(model, sourceTerminalId);
@@ -603,7 +618,7 @@ const App = () => {
       model.doAction(Actions.addNode(tab, sourceId, DockLocation.RIGHT, -1, true));
       return;
     }
-    layoutRef.current?.addTabToActiveTabSet(tab);
+    addTabToActiveTabset(tab);
   };
 
   // Open a file in a new file-backed editor tab (read failure toasts).
@@ -653,7 +668,7 @@ const App = () => {
     if (nextTabset || sourceTerminalId) {
       addTabToNextTabset(editorTab, sourceTerminalId);
     } else {
-      layoutRef.current?.addTabToActiveTabSet(editorTab);
+      addTabToActiveTabset(editorTab);
     }
   }, [allocateEditorId, requestFocus, model]);
 
@@ -1035,6 +1050,12 @@ const App = () => {
     }
   };
 
+  // Renderer prompt for dirty/both closes: the native `confirm` dialog is
+  // boolean only, so Save needs the three-choice modal. Resolves with
+  // 'save' | 'discard' | 'cancel'.
+  const showDirtyClosePrompt = (name, prompt) =>
+    new Promise((resolve) => setDirtyClosePrompt({ name, prompt, resolve }));
+
   // Changed-on-disk close confirmation; dialog failure fails safe (false).
   const confirmExternalChangeClose = async (node) => {
     const name = node?.getName?.() || node?.getId?.() || 'the file';
@@ -1059,8 +1080,11 @@ const App = () => {
   const isDirtyTab = (node) =>
     !!node && node.getComponent?.() === 'editor' && !!dirtyRef.current[node.getId()];
 
-  // Close confirmation for dirty / changed-on-disk / both; dialog failure
-  // fails safe (false). Unsaved changes lead the combined prompt.
+  // Close confirmation for dirty / changed-on-disk / both. 'external' has
+  // no unsaved changes, so it keeps the binary native dialog (no Save);
+  // dirty/both use the three-choice modal. Save runs the editor's
+  // registered save handler (which itself confirms an overwrite for
+  // 'both') and closes only when the write succeeds.
   const confirmEditorTabClose = async (node) => {
     const id = node?.getId?.();
     const prompt = resolveEditorClosePrompt(
@@ -1070,34 +1094,56 @@ const App = () => {
     if (prompt === 'none') return true; // nothing to confirm
     if (prompt === 'external') return confirmExternalChangeClose(node);
     const name = node?.getName?.() || id || 'the file';
-    let message;
-    if (prompt === 'both') {
-      message =
-        `"${name}" has unsaved changes, and the file was also changed on disk ` +
-        `after this tab was opened.\n\n` +
-        `Closing discards your unsaved changes; the newer file on disk is not ` +
-        `modified. Close anyway?`;
-    } else {
-      message =
-        `"${name}" has unsaved changes.\n\n` +
-        `Closing the tab discards them permanently; the file on disk is not ` +
-        `modified. Close anyway?`;
-    }
+    let choice;
     try {
-      return await confirmNativeDialog(message, {
-        title: 'Unsaved changes',
-        kind: 'warning',
-        okLabel: 'Close tab',
-        cancelLabel: 'Keep open',
-      });
+      choice = await showDirtyClosePrompt(name, prompt);
+    } catch (e) {
+      console.error('close confirmation failed:', e);
+      return false; // fail safe — keep the tab open
+    }
+    let saveSucceeded = false;
+    if (choice === 'save') {
+      try {
+        saveSucceeded = (await editorSaveHandlersRef.current[id]?.()) === true;
+      } catch (e) {
+        console.error('save on close failed:', id, e);
+      }
+    }
+    return dirtyCloseAction(prompt, choice, saveSucceeded) === 'close';
+  };
+
+  // Spreadsheets have no file backing, so closing discards the workbook
+  // itself. Read the ref `buildLayoutJson` saves from, not component state.
+  const isNonEmptySpreadsheetTab = (node) =>
+    !!node && node.getComponent?.() === 'spreadsheet' &&
+    spreadsheetHasData(spreadsheetStatesRef.current[node.getId()]?.data);
+
+  // Non-empty spreadsheet close confirmation; dialog failure fails safe.
+  const confirmSpreadsheetTabClose = async (node) => {
+    if (!isNonEmptySpreadsheetTab(node)) return true; // nothing to discard
+    const id = node?.getId?.();
+    const name = node?.getName?.() || id || 'the spreadsheet';
+    try {
+      return await confirmNativeDialog(
+        `"${name}" contains workbook data.\n\n` +
+        `Closing the tab discards it permanently; there is no file to reopen it from. Close anyway?`,
+        { title: 'Discard workbook data?', kind: 'warning', okLabel: 'Close tab', cancelLabel: 'Keep open' }
+      );
     } catch (e) {
       console.error('close confirmation failed:', e);
       return false; // fail safe — keep the tab open
     }
   };
 
+  // Close confirmation dispatch: spreadsheets by contents, editors by flags.
+  const confirmTabClose = (node) =>
+    node?.getComponent?.() === 'spreadsheet'
+      ? confirmSpreadsheetTabClose(node)
+      : confirmEditorTabClose(node);
+
   // Tab close button goes through `onAction`; returning `undefined` cancels.
-  // Dirty/flagged editors confirm, then re-dispatch directly (no re-entry).
+  // Dirty/flagged editors and non-empty spreadsheets confirm, then
+  // re-dispatch directly (no re-entry).
   const handleLayoutAction = useCallback((action) => {
     if (action?.type === Actions.DELETE_TAB) {
       const id = action.data?.node;
@@ -1105,9 +1151,9 @@ const App = () => {
       const captured = captureCloseFocusContext(model, id);
       closeFocusRef.current = captured;
       const node = model?.getNodeById?.(id);
-      if (isDirtyTab(node) || isExternallyModifiedTab(node)) {
+      if (isDirtyTab(node) || isExternallyModifiedTab(node) || isNonEmptySpreadsheetTab(node)) {
         void (async () => {
-          const okToClose = await confirmEditorTabClose(node);
+          const okToClose = await confirmTabClose(node);
           if (okToClose) {
             delete externalChangeRef.current[id];
             delete dirtyRef.current[id];
@@ -1144,17 +1190,21 @@ const App = () => {
             {dirty && (
               <span
                 className="editor-tab-dirty-dot"
+                role="img"
+                aria-label="Unsaved changes — closing will discard them"
                 title="Unsaved changes — closing will discard them"
               >
-                ●
+                <span aria-hidden="true">●</span>
               </span>
             )}
             {ext && (
               <span
                 className="editor-tab-ext-star"
+                role="img"
+                aria-label="Changed on disk — the buffer may be stale"
                 title="Changed on disk — the buffer may be stale"
               >
-                ★
+                <span aria-hidden="true">★</span>
               </span>
             )}
           </span>
@@ -1219,7 +1269,7 @@ const App = () => {
     if (nextTabset) {
       addTabToNextTabset(tab, null);
     } else {
-      layoutRef.current.addTabToActiveTabSet(tab);
+      addTabToActiveTabset(tab);
     }
   };
 
@@ -1228,7 +1278,7 @@ const App = () => {
     // Focus once Monaco is ready.
     requestFocus(editorId);
 
-    layoutRef.current.addTabToActiveTabSet({
+    addTabToActiveTabset({
       type: 'tab',
       // Layout-derived name; id stays counter-based for uniqueness.
       name: nextGenericTabName('editor', getComponentTabNames('editor')),
@@ -1242,7 +1292,7 @@ const App = () => {
     // Focus once ready.
     requestFocus(spreadsheetId);
 
-    layoutRef.current.addTabToActiveTabSet({
+    addTabToActiveTabset({
       type: 'tab',
       // Same layout-derived naming as the editor.
       name: nextGenericTabName('spreadsheet', getComponentTabNames('spreadsheet')),
@@ -1575,8 +1625,23 @@ const App = () => {
     return true;
   };
 
+  // Preset apply replaces the whole layout, so a non-empty spreadsheet
+  // loses its workbook the same way a dirty editor loses its buffer.
+  // Live model nodes only: closed tabs leave stale entries in the ref.
+  const confirmDiscardSpreadsheetTabs = async () => {
+    const nodes = [];
+    modelRef.current?.visitNodes?.((node) => {
+      if (node.getType?.() === 'tab' && isNonEmptySpreadsheetTab(node)) nodes.push(node);
+    });
+    for (const node of nodes) {
+      if (!(await confirmSpreadsheetTabClose(node))) return false;
+    }
+    return true;
+  };
+
   const handleApplyPreset = useCallback(async (layoutJson) => {
     if (!(await confirmDiscardDirtyTabs())) return false;
+    if (!(await confirmDiscardSpreadsheetTabs())) return false;
     await flushPendingSaveRef.current?.();
     applyLayoutJson(layoutJson);
     // Same global-option merge as the autosave path.
@@ -1858,6 +1923,17 @@ const App = () => {
         />
       </Suspense>
       <ToastStack toasts={exitToasts} onDismiss={dismissExitToast} />
+      {dirtyClosePrompt && (
+        <DirtyCloseModal
+          name={dirtyClosePrompt.name}
+          prompt={dirtyClosePrompt.prompt}
+          onChoice={(choice) => {
+            const { resolve } = dirtyClosePrompt;
+            setDirtyClosePrompt(null);
+            resolve(choice);
+          }}
+        />
+      )}
     </div>
   );
 };

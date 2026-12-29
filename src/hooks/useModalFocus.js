@@ -16,7 +16,14 @@ export function useModalFocus(open, containerRef, options = {}) {
     const container = containerRef.current;
     if (!container) return undefined;
     const onKeyDown = (event) => {
-      if (event.key !== 'Tab') return;
+      // WebKitGTK reports Shift+Tab as `Unidentified` with `shiftKey` set;
+      // accept it as Tab only for the physical Tab key (or when `code` is
+      // absent), so an unshifted or other-key `Unidentified` is not trapped.
+      const isShiftTabUnidentified =
+        event.shiftKey &&
+        event.key === 'Unidentified' &&
+        (!event.code || event.code === 'Tab');
+      if (event.key !== 'Tab' && !isShiftTabUnidentified) return;
       const focusables = [...container.querySelectorAll(FOCUSABLE_SELECTOR)].filter(
         (el) => el.getClientRects?.().length > 0 || el === document.activeElement,
       );

@@ -17,7 +17,11 @@ vi.mock('@xterm/xterm', () => {
       this.openCalls = 0;
       this.disposed = false;
       this.loadedAddons = [];
-      this.buffer = { active: { getLine: () => null } };
+      this._normalLines = [];
+      this.buffer = {
+        active: { getLine: () => null },
+        normal: { length: 0, getLine: () => null },
+      };
       Terminal.instances.push(this);
     }
     loadAddon(addon) {
@@ -29,6 +33,18 @@ vi.mock('@xterm/xterm', () => {
     }
     write(data, cb) {
       this.writes.push(data);
+      // Record plain lines for captureScrollbackLines, stripping ANSI
+      // cursor moves (restore filler) so they do not become lines.
+      for (const part of String(data).split(/\r\n|\n/)) {
+        this._normalLines.push(part.replace(/\x1b\[[0-9;]*[A-Za-z]/g, ''));
+      }
+      const lines = this._normalLines;
+      this.buffer.normal = {
+        length: lines.length,
+        getLine: (y) => (lines[y] === undefined
+          ? null
+          : { translateToString: () => lines[y], isWrapped: false }),
+      };
       cb?.();
     }
     onData() {
@@ -442,5 +458,55 @@ describe('TerminalComponent spawn failure', () => {
 
     expect(api.createTerminal).toHaveBeenCalledTimes(2);
     expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+});
+
+describe('TerminalComponent scrollback watermark seeding', () => {
+  const storedHistory = () => ({
+    success: true,
+    exists: true,
+    payload: { t: 111, v: 3, s: 42, lines: ['line-1', 'line-2'] },
+  });
+
+  it('first flush after an idle restore persists the loaded seq, not 0', async () => {
+    const api = installApi({ loadTerminalHistory: vi.fn(async () => storedHistory()) });
+    renderTerminal('t-restore-seq', { initialSaveHistory: true });
+
+    await flush(); // history load + spawn handshake
+    expect(api.createTerminal.mock.calls[0]).toEqual(['t-restore-seq', 'bash', 111, undefined, 42]);
+
+    advance(300); // restore settle
+    await flush(); // writeRestored
+    expect(MockTerminal.instances[0].writes.join('')).toContain('line-1');
+
+    advance(5000); // first flush tick, no new PTY output
+    await flush();
+    expect(api.saveTerminalHistory).toHaveBeenCalledTimes(1);
+    const [id, payload] = api.saveTerminalHistory.mock.calls[0];
+    expect(id).toBe('t-restore-seq');
+    expect(payload.s).toBe(42);
+    expect(payload.lines).toEqual(['line-1', 'line-2']);
+  });
+
+  it('does not flush (or delete) while the history load is still pending', async () => {
+    const history = deferred();
+    const api = installApi({ loadTerminalHistory: vi.fn(() => history.promise) });
+    renderTerminal('t-restore-pending', { initialSaveHistory: true });
+
+    await flush();
+    advance(5000); // flush tick lands mid-load: buffer holds no restore yet
+    expect(api.saveTerminalHistory).not.toHaveBeenCalled();
+    expect(api.deleteTerminalHistory).not.toHaveBeenCalled();
+
+    await act(async () => {
+      history.resolve(storedHistory());
+    });
+    await flush();
+    expect(MockTerminal.instances[0].writes.join('')).toContain('line-1');
+
+    advance(5000); // dirty stayed set through the gated tick
+    await flush();
+    expect(api.saveTerminalHistory).toHaveBeenCalledTimes(1);
+    expect(api.saveTerminalHistory.mock.calls[0][1].s).toBe(42);
   });
 });

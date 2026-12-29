@@ -5,6 +5,73 @@ done, key decisions, and outcomes. Consult on demand when you need the why or
 the proof — do **not** read this at session start; read `HANDOFF.md` first.
 
 ---
+## 2026-12-29 — CR #59 FAIL fixes: orchestrated subagent round (branch `fix/cr-59-remediation`)
+
+Lead delegated the regression-round FAILs one by one (9 subagents),
+verifying each diff, then ran the full gates + `npm run build`
+(exit 0, deb + AppImage). **Uncommitted** — awaiting user test
+acceptance before any commit. All fixes on Linux; live checks used
+isolated `XDG_CONFIG_HOME`, live config untouched.
+
+- **§7.1** `useModalFocus` accepts Shift+Tab delivered as
+  `Unidentified` + `shiftKey` (physical `code === 'Tab'` guard).
+  **§7.4** tab dirty ● / external ★ get `role="img"` + `aria-label`
+  (glyph `aria-hidden`), title kept for hover.
+- **§3.1** `load_layout` returns `{success:false}` for a stored
+  non-object (was indistinguishable from absent); renderer already
+  keeps no model + banner on error. **§5.4** Electron migration now
+  gated on genuine first run (`source == DEFAULTS_SOURCE`, same as
+  the previous-Tauri path) and `migrate_from_path` no longer stamps
+  when it contributed no keys.
+- **§4.4** `TerminalComponent` seeds `lastAckedSeqRef` from loaded
+  history (first-registered `historyPromise` handler, `Math.max`),
+  gates flushes until the load settles, and makes `ackData`
+  monotonic — idle reattach no longer flushes `s=0` and duplicates
+  scrollback. +2 regression tests.
+- **§1.10** `saveFile` gates on a locally tracked external-change
+  flag (single `reportExternalChange` helper): native Overwrite/Cancel
+  confirm before writing; cancel/dialog-failure fails safe.
+  **§1.8** `requestSaveAs` re-attempts a failed initial read and
+  Save As only what the disk holds; still failing → no dialog, no
+  empty file.
+- **§1.11** Spreadsheet tab close prompts (native confirm) when the
+  tab has workbook data — `spreadsheetHasData` pure helper reading
+  `spreadsheetStatesRef`; covers close button, Ctrl+W, preset apply;
+  quit does not prompt (flush preserves data). Residual: an edit
+  <50 ms before close may not yet be in the ref.
+- **§2.1/§2.8** Root cause was not the queue/gate: FlexLayout has no
+  active tabset on a fresh model, so `addTabToActiveTabSet` silently
+  dropped drained tabs after the queue was consumed. New
+  `addTabToActiveTabset` falls back to the first tabset via
+  `addNode`; all six call sites use it. Also `log::line` now creates
+  its dir, so the `startup:` line survives first runs. Verified live
+  (debug + release cold start, both files open).
+- **§1.1** Reclassified: `xdotool windowclose` is `XDestroyWindow`,
+  uninterceptable by design (equivalent to SIGKILL); genuine WM
+  close (`wmctrl -i -c` → `WM_DELETE_WINDOW`) fires `CloseRequested`
+  and the guard works. No Rust change. **Save choice** added:
+  promise-based `DirtyCloseModal` (Save/Discard/Cancel, focus-trapped
+  via `useModalFocus`); `saveFile` returns a success boolean; Save
+  only closes on success; external-change-only prompt unchanged.
+- **§4.6** Splitter drag focus: FlexLayout's drag glass takes focus
+  and drops it on release; `useFocusManager` now records the
+  pre-drag focused component and refocuses synchronously on release
+  (moved past the 5 px threshold only). Live-verified.
+  **§4.7** Signal deaths now report `128 + signal` (vendor patch P3:
+  `ExitStatus::signal_num()`; `session.rs` maps it).
+- **§6.6** Accepted as platform limitation: the trim is hard-coded
+  `g_strstrip` in GTK 3/4 `GtkFileChooserWidget` (via
+  tauri-plugin-dialog 2.9.0 → rfd 0.18.0 GTK3), no option/backend
+  switch preserves it; Windows expected to trim too (Object Manager
+  strips 0x20), live-unverified. Backend stays verbatim.
+
+Verification (lead, after all fixes): `npm test` **564/564**,
+`cargo test --locked` **208/208**, fmt/clippy clean, `npm run
+build` exit 0. Release cold-start smoke: both file args opened,
+`startup:` line present. Remaining user-side: tray (§1.2, §6.2 tray
+half), screen-reader announcement (§7.3), multi-monitor (§6.3),
+Windows live set, dev-mode CSP (§6.8 dev — passed in test round).
+
 ## 2026-12-29 — CR #59 regression test round: orchestrated subagent run (branch `fix/cr-59-remediation`)
 
 Lead delegated one fresh subagent per delegatable test in

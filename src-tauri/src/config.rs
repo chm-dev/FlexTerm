@@ -130,8 +130,7 @@ impl Config {
         // The previous-Tauri migration runs only on a genuine first run — no
         // readable `config.json` and no readable `config.json.bak`. An
         // `app.log` alone does not count. A readable new config is never
-        // overwritten; the Electron migration below still runs for it while
-        // the marker is absent, filling only absent keys.
+        // overwritten.
         let genuine_first_run = source == DEFAULTS_SOURCE;
         let from_backup = source == BACKUP_FILE_NAME;
         let mut migrated_from: Option<PathBuf> = None;
@@ -162,8 +161,12 @@ impl Config {
             }
         }
 
-        // One-time Electron migration, only while the marker is absent.
-        if !doc.contains_key(MIGRATION_MARKER) {
+        // Electron migration on a genuine first run only, mirroring the
+        // previous-Tauri gate above. The marker check keeps a successful
+        // previous-Tauri migration from double-merging Electron data;
+        // without the first-run gate a readable new config that merely
+        // predates any old source would be stamped on every relaunch.
+        if genuine_first_run && !doc.contains_key(MIGRATION_MARKER) {
             if let Some(old) = electron_source {
                 if migrate_from_path(&mut doc, old) {
                     crate::log::line(
@@ -712,8 +715,9 @@ fn previous_tauri_dir_in(
 /// pixels while this app stores physical pixels plus a scale factor,
 /// so importing them verbatim would put the window at the wrong size
 /// on a scaled display. On success the `migratedFrom` marker is set
-/// (once present it prevents any re-migration); `false` leaves `doc`
-/// untouched.
+/// (once present it prevents any re-migration). `false` leaves `doc`
+/// untouched, including when a readable source contributes no new
+/// keys — a no-op must not stamp the marker or mark the document dirty.
 fn migrate_from_path(doc: &mut Map<String, Value>, source: &Path) -> bool {
     let Ok(bytes) = fs::read(source) else {
         return false;
@@ -722,14 +726,19 @@ fn migrate_from_path(doc: &mut Map<String, Value>, source: &Path) -> bool {
         return false;
     };
 
-    // Fill only absent keys: a readable new config keeps its own
-    // `layout`/`shells` even while the marker is absent.
+    // Fill only absent keys, and stamp only when something was filled:
+    // a source contributing no keys must not mark the document dirty.
+    let mut contributed = false;
     for key in ["layout", "shells"] {
         if !doc.contains_key(key) {
             if let Some(value) = old_doc.get(key) {
                 doc.insert((*key).to_owned(), value.clone());
+                contributed = true;
             }
         }
+    }
+    if !contributed {
+        return false;
     }
     doc.insert(
         MIGRATION_MARKER.to_owned(),
@@ -1448,7 +1457,7 @@ mod tests {
 
     /// Missing, corrupt, or non-object sources fail without touching
     /// the target document. A valid object without `layout`/`shells`
-    /// still marks the migration as done.
+    /// also fails: contributing nothing must not stamp the marker.
     #[test]
     fn migrate_from_path_missing_or_corrupt_source_leaves_doc_unchanged() {
         let dir = unique_test_dir("migrate-bad");
@@ -1480,12 +1489,11 @@ mod tests {
         let empty_source = dir.join("empty.json");
         fs::write(&empty_source, b"{}").unwrap();
         let mut doc = Map::new();
-        assert!(migrate_from_path(&mut doc, &empty_source));
-        assert_eq!(
-            doc.get(MIGRATION_MARKER).and_then(Value::as_str),
-            Some(ELECTRON_DIR)
+        assert!(
+            !migrate_from_path(&mut doc, &empty_source),
+            "a source contributing no keys is not a migration"
         );
-        assert_eq!(doc.len(), 1, "only the marker should be added");
+        assert!(doc.is_empty(), "no stamp when nothing was contributed");
 
         fs::remove_dir_all(&dir).ok();
     }
@@ -1555,9 +1563,9 @@ mod tests {
         );
     }
 
-    /// End to end through the injectable source: a first load migrates,
-    /// wakes the writer so the marker + layout/shells reach disk
-    /// **without** a flush, preserves unrelated target keys, and a
+    /// End to end through the injectable source: a genuine first run
+    /// (no readable new config) migrates, wakes the writer so the
+    /// marker + layout/shells reach disk **without** a flush, and a
     /// second load with the marker present ignores the Electron source.
     #[test]
     fn first_run_migration_persists_marker_and_layout_without_flush() {
@@ -1579,14 +1587,6 @@ mod tests {
         )
         .unwrap();
         let target = dir.join(FILE_NAME);
-        fs::write(
-            &target,
-            serde_json::to_vec_pretty(&serde_json::json!({
-                "settings": { "fontSize": 17 }
-            }))
-            .unwrap(),
-        )
-        .unwrap();
 
         let config = Config::load_with_source(&dir, Some(&source), None);
         assert_eq!(config.get_layout(), Some(layout.clone()));
@@ -1598,7 +1598,6 @@ mod tests {
         assert_eq!(disk["layout"], layout);
         assert_eq!(disk["shells"], shells);
         assert!(disk.get("bounds").is_none(), "bounds must not be migrated");
-        assert_eq!(disk["settings"]["fontSize"], 17, "target keys must survive");
 
         let other = src_dir.join("other.json");
         fs::write(
@@ -1922,8 +1921,9 @@ mod tests {
     }
 
     /// A readable new `config.json` (no marker yet) is never overwritten
-    /// by the previous-Tauri document; the Electron migration still
-    /// runs for it, and no history is copied.
+    /// by the previous-Tauri document, and the Electron migration —
+    /// gated on a genuine first run like the previous-Tauri one — does
+    /// not run for it either: no import, no stamp, no history.
     #[test]
     fn no_previous_tauri_copy_when_new_config_exists() {
         let dir = unique_test_dir("prev-tauri-new-config");
@@ -1966,8 +1966,10 @@ mod tests {
         let config = Config::load_with_source(&dir, Some(&electron), Some(&src_dir));
         assert_eq!(
             config.get_layout(),
-            Some(serde_json::json!({ "generation": "electron" }))
+            None,
+            "Electron layout must not be imported"
         );
+        assert!(config.get_custom_shells().is_empty());
         assert_eq!(
             config.get_settings().font_size,
             17,
@@ -1985,9 +1987,66 @@ mod tests {
                 .unwrap()
                 .get(MIGRATION_MARKER)
                 .and_then(Value::as_str),
-            Some(ELECTRON_DIR)
+            None,
+            "an existing config must not be stamped"
+        );
+        assert!(
+            !config.inner.dirty.load(Ordering::SeqCst),
+            "no migration must not mark the document dirty"
         );
         assert!(!dir.join(crate::history::HISTORY_DIR).exists());
+
+        fs::remove_dir_all(&dir).ok();
+        fs::remove_dir_all(&src_dir).ok();
+    }
+
+    /// A valid existing new config (no marker, no `shells` key) is left
+    /// byte-for-byte untouched when an Electron source is present: no
+    /// layout/shells import, no `migratedFrom` stamp, no rewrite.
+    #[test]
+    fn electron_migration_skipped_when_new_config_exists() {
+        let dir = unique_test_dir("electron-new-config");
+        let src_dir = unique_test_dir("electron-new-config-src");
+        let existing = serde_json::json!({
+            "layout": { "generation": "mine" },
+            "settings": { "fontSize": 23 }
+        });
+        let existing_bytes = serde_json::to_vec_pretty(&existing).unwrap();
+        fs::write(dir.join(FILE_NAME), &existing_bytes).unwrap();
+        let electron = src_dir.join("electron-config.json");
+        fs::write(
+            &electron,
+            serde_json::to_vec_pretty(&serde_json::json!({
+                "layout": { "generation": "electron" },
+                "shells": [{ "id": "old-electron-shell", "name": "Old", "executable": "/bin/bash", "args": [] }],
+                "bounds": { "x": 1, "y": 2, "width": 3, "height": 4, "scaleFactor": 1.0 }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let config = Config::load_with_source(&dir, Some(&electron), None);
+        assert_eq!(
+            config.get_layout(),
+            Some(existing["layout"].clone()),
+            "existing layout must survive"
+        );
+        assert!(
+            config.get_custom_shells().is_empty(),
+            "absent shells must not be filled from the Electron source"
+        );
+        assert_eq!(
+            config.inner.doc.lock().unwrap().get(MIGRATION_MARKER),
+            None,
+            "existing config must not be stamped"
+        );
+        assert!(!config.inner.dirty.load(Ordering::SeqCst));
+        config.flush();
+        assert_eq!(
+            fs::read(dir.join(FILE_NAME)).unwrap(),
+            existing_bytes,
+            "the file must not be rewritten"
+        );
 
         fs::remove_dir_all(&dir).ok();
         fs::remove_dir_all(&src_dir).ok();
@@ -2146,8 +2205,10 @@ mod tests {
         fs::remove_dir_all(&dir).ok();
     }
 
-    /// Electron migration fills only absent keys in an existing,
-    /// readable new config.
+    /// Electron migration fills only absent keys: an existing `layout`
+    /// survives, the absent `shells` is filled, and the marker is
+    /// stamped because a key was contributed. Once both keys are
+    /// present the same source contributes nothing, so it is a no-op.
     #[test]
     fn migrate_from_path_does_not_overwrite_existing_layout_or_shells() {
         let dir = unique_test_dir("cf3-fill-absent");
@@ -2174,6 +2235,12 @@ mod tests {
         );
         assert!(doc.contains_key("shells"), "absent shells should be filled");
         assert!(doc.contains_key(MIGRATION_MARKER));
+
+        // Both keys now present: a second pass contributes nothing and
+        // must leave the document (and its values) untouched.
+        let before = doc.clone();
+        assert!(!migrate_from_path(&mut doc, &source));
+        assert_eq!(doc, before);
 
         fs::remove_dir_all(&dir).ok();
     }

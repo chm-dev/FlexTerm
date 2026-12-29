@@ -738,11 +738,26 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
       ? loadScrollbackHistory(terminalId)
       : Promise.resolve(null);
 
+    // Seed the watermark before any flush can read it: restored content
+    // already covers slices up to `seq`, so capturing it must carry at
+    // least that seq or reattach replays the same slices on top.
+    // First-registered, so it runs before the spawn handshake and restore.
+    let historySettled = false;
+    historyPromise.then((history) => {
+      historySettled = true;
+      if (history && typeof history.seq === 'number') {
+        lastAckedSeqRef.current = Math.max(lastAckedSeqRef.current, history.seq);
+      }
+    }, () => {
+      historySettled = true;
+    });
+
     // Ack after parse (write callback), not on enqueue.
     const ackData = (seq) => {
       if (seq != null) {
-        // Last acked is the capture watermark.
-        lastAckedSeqRef.current = seq;
+        // Watermark never regresses: a replayed slice at or below the
+        // seeded history seq is already in the restored scrollback.
+        lastAckedSeqRef.current = Math.max(lastAckedSeqRef.current, seq);
         window.electronAPI?.ackTerminalData?.(terminalId, seq);
       }
     };
@@ -912,6 +927,10 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
     const flushScrollback = () => {
       // OFF: write nothing, keep dirty so a later ON captures.
       if (!shouldSaveHistory(saveHistoryRef.current)) return;
+      // History still loading: the buffer holds no restored content yet,
+      // so capturing now would overwrite the stored entry with seq 0 (or
+      // delete it as empty). Stay dirty; the next flush persists the seed.
+      if (!historySettled) return;
       if (!scrollbackDirty) return;
       scrollbackDirty = false;
       persistScrollback(terminalId, terminal, lastAckedSeqRef.current);

@@ -51,6 +51,8 @@ pub fn line(dir: &Path, message: &str) {
     let stamp = utc_stamp(SystemTime::now());
     let text = format!("{stamp} {message}\n");
 
+    // Early callers log before `Config::load` creates the dir.
+    let _ = fs::create_dir_all(dir);
     rotate_if_needed(dir);
     let path = log_path(dir);
     match OpenOptions::new().create(true).append(true).open(&path) {
@@ -170,6 +172,24 @@ mod tests {
         // The pre-existing app.log.2 was dropped, not kept.
         assert!(!read_file(&old_log_path(&dir, 2)).contains("old2"));
         fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn creates_missing_dir() {
+        let base = std::env::temp_dir().join(format!(
+            "flexclaude-log-missing-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let dir = base.join("nested").join("config");
+        line(&dir, "first run");
+        let content = read_file(&log_path(&dir));
+        assert_eq!(content.len(), 20 + 1 + "first run".len() + 1, "{content:?}");
+        assert!(content.ends_with(" first run\n"));
+        std::fs::remove_dir_all(&base).ok();
     }
 
     #[test]

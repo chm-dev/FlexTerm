@@ -37,6 +37,7 @@ import { fileBaseName } from '../platform/fileDrop.js';
 import { editorLanguageOptions, languageForFileName } from '../platform/editorLanguage.js';
 import { GENERIC_EDITOR_INITIAL_CONTENT } from '../platform/editorDefaults';
 import { focusFirstMenuItem, handleMenuKeyDown } from '../platform/menuKeyboard.js';
+import { confirm as confirmNativeDialog } from '@tauri-apps/plugin-dialog';
 
 // Display names for the language dropdown; the stored ids stay lowercase.
 const LANGUAGE_LABELS = {
@@ -152,6 +153,9 @@ const EditorComponent = ({
     return () => document.removeEventListener('keydown', onKeyDown, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fileMenuOpen]);
+  // Mirror of the last reported flag: saveFile must consult it locally,
+  // since App's copy is not reachable from the save path.
+  const externalChangeRef = useRef(false);
   // Load/save mtime baseline; events diverge => external change. null = unknown.
   const baselineMtimeRef = useRef(null);
   // Watch gate: `epoch` invalidates stale paths; gated events stash
@@ -171,6 +175,13 @@ const EditorComponent = ({
       lastDirtyReportedRef.current = isDirty;
       onDirtyChange?.(editorId, isDirty);
     }
+  };
+
+  // Keep the local flag in sync with every report, so saveFile gates on
+  // the same state App renders as the tab star.
+  const reportExternalChange = (flagged) => {
+    externalChangeRef.current = flagged;
+    onExternalChange?.(editorId, flagged);
   };
 
   useEffect(() => {
@@ -281,6 +292,8 @@ const EditorComponent = ({
     watchRef.current.saving = false;
     watchRef.current.pendingMtimeMs = null;
     baselineMtimeRef.current = null;
+    // New binding: the previous file's flag must not gate its saves.
+    externalChangeRef.current = false;
 
     let cancelled = false;
     let unlisten = null;
@@ -298,7 +311,7 @@ const EditorComponent = ({
         w.pendingMtimeMs = mtimeMs;
         return;
       }
-      onExternalChange?.(editorId, isExternallyModified(baselineMtimeRef.current, mtimeMs));
+      reportExternalChange(isExternallyModified(baselineMtimeRef.current, mtimeMs));
     };
     const maybePromise = window.electronAPI?.onFileMtimeChanged?.(applyEvent);
     if (maybePromise && typeof maybePromise.then === 'function') {
@@ -335,8 +348,7 @@ const EditorComponent = ({
       watchRef.current.pendingMtimeMs = null;
       // Stashed event vs subscribe-time baseline: a difference is a
       // genuine change; no stash clears any stale flag.
-      onExternalChange?.(
-        editorId,
+      reportExternalChange(
         replayPendingEvent({ baselineMtimeMs: baselineMtimeRef.current, pendingMtimeMs: pending }) ?? false,
       );
     })();
@@ -354,15 +366,32 @@ const EditorComponent = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filePath, editorId, onExternalChange]);
 
-  // Write the current buffer back to the file.
+  // Write the current buffer back to the file. Resolves to whether the
+  // write landed, so a close prompt can discard only on success.
   const saveFile = async () => {
-    if (!filePath || baselineContentRef.current === null || baselineContentRef.current === undefined) return;
+    if (!filePath || baselineContentRef.current === null || baselineContentRef.current === undefined) return false;
     const epoch = watchRef.current.epoch;
     // Gate events during write + re-baseline so the own write is not flagged.
     watchRef.current.saving = true;
     // Snapshot first: in-flight edits stay dirty once the save lands.
     const contentToSave = codeRef.current;
     try {
+      if (externalChangeRef.current) {
+        // The on-disk file moved since load; overwriting would destroy
+        // the newer version, so require explicit acknowledgement.
+        let confirmed = false;
+        try {
+          confirmed = await confirmNativeDialog(
+            `"${filePath}" was changed on disk after this tab was opened.\n\n` +
+            `The buffer is stale. Saving overwrites the newer on-disk version. Save anyway?`,
+            { title: 'File changed on disk', kind: 'warning', okLabel: 'Overwrite', cancelLabel: 'Cancel' }
+          );
+        } catch (e) {
+          console.error('save confirmation failed:', filePath, e);
+          // Dialog failure fails safe: do not write.
+        }
+        if (!confirmed) return false; // flag stays set; finally releases the gate
+      }
       let res;
       try {
         res = await window.electronAPI.writeTextFile(filePath, contentToSave);
@@ -377,9 +406,9 @@ const EditorComponent = ({
           const pending = watchRef.current.pendingMtimeMs;
           watchRef.current.pendingMtimeMs = null;
           const flagged = replayPendingEvent({ baselineMtimeMs: baselineMtimeRef.current, pendingMtimeMs: pending });
-          if (flagged !== null) onExternalChange?.(editorId, flagged);
+          if (flagged !== null) reportExternalChange(flagged);
         }
-        return;
+        return false;
       }
       // Re-baseline post-write (backend already refreshed its baseline);
       // pair the repeat subscribe with an unwatch to balance the refcount.
@@ -397,31 +426,55 @@ const EditorComponent = ({
       try {
         window.electronAPI?.unwatchFileMtime?.(filePath);
       } catch { /* idempotent refcount release; nothing to recover */ }
-      if (watchRef.current.epoch !== epoch) return; // rebound mid-save
+      if (watchRef.current.epoch !== epoch) return false; // rebound mid-save
       const pending = watchRef.current.pendingMtimeMs;
       watchRef.current.pendingMtimeMs = null;
       if (rebased) {
         // Stashed event differing from post-write baseline = genuine change.
-        onExternalChange?.(
-          editorId,
+        reportExternalChange(
           replayPendingEvent({ baselineMtimeMs: baselineMtimeRef.current, pendingMtimeMs: pending }) ?? false,
         );
       } else {
         // Re-baseline failed, but buffer and file are still identical.
-        onExternalChange?.(editorId, false);
+        reportExternalChange(false);
       }
       // Baseline is what was written, not the live buffer.
       baselineContentRef.current = contentToSave;
       reportDirty(isBufferDirty(contentToSave, codeRef.current));
+      return true;
     } finally {
       if (watchRef.current.epoch === epoch) watchRef.current.saving = false;
     }
   };
 
   // Remember the snapshot so the rebind effect baselines from what was written.
-  const requestSaveAs = () => {
+  const requestSaveAs = async () => {
+    if (initialReadFailed && filePath) {
+      // The buffer was never loaded, so it holds no content to copy:
+      // re-attempt the read and Save As only what the disk actually holds.
+      let res;
+      try {
+        res = await window.electronAPI.readTextFile(filePath);
+      } catch (err) {
+        res = null;
+        console.error('cannot read', filePath, err);
+      }
+      if (!res?.success) {
+        console.error('cannot read', filePath, res?.error);
+        return false; // no dialog, no write; the read-only banner stays
+      }
+      const content = res.content ?? '';
+      // Sync the buffer too, so the rebind's dirty check sees the copy
+      // as clean against the content just written.
+      setCode(content);
+      codeRef.current = content;
+      pendingSaveAsContentRef.current = content;
+      onSaveAs?.(editorId, content);
+      return true;
+    }
     pendingSaveAsContentRef.current = codeRef.current;
     onSaveAs?.(editorId, codeRef.current);
+    return true;
   };
 
   // Reveal in OS file manager; file-backed tabs only (item is hidden otherwise).

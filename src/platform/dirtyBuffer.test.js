@@ -1,7 +1,7 @@
 // Buffer-vs-baseline dirty decision and close-prompt selection.
 
 import { describe, it, expect } from 'vitest';
-import { isBufferDirty, initialDirtyBaseline, resolveEditorClosePrompt, dirtyEditorIds } from './dirtyBuffer';
+import { isBufferDirty, initialDirtyBaseline, resolveEditorClosePrompt, dirtyEditorIds, dirtyCloseChoices, dirtyCloseAction } from './dirtyBuffer';
 
 describe('isBufferDirty', () => {
   it('is false when the buffer matches the baseline (no unsaved changes)', () => {
@@ -104,5 +104,45 @@ describe('resolveEditorClosePrompt', () => {
     expect(resolveEditorClosePrompt(false, true)).not.toBe('none');
     expect(resolveEditorClosePrompt(true, true)).not.toBe('none');
     expect(resolveEditorClosePrompt(false, false)).toBe('none');
+  });
+});
+
+describe('dirtyCloseChoices', () => {
+  it('offers Save for unsaved changes (dirty and both)', () => {
+    expect(dirtyCloseChoices('dirty')).toEqual(['save', 'discard', 'cancel']);
+    expect(dirtyCloseChoices('both')).toEqual(['save', 'discard', 'cancel']);
+  });
+
+  it('offers no Save for an external-only (stale view) prompt', () => {
+    // Saving a stale buffer would clobber the newer file on disk.
+    expect(dirtyCloseChoices('external')).toEqual(['discard', 'cancel']);
+    expect(dirtyCloseChoices('none')).toEqual(['discard', 'cancel']);
+  });
+});
+
+describe('dirtyCloseAction', () => {
+  it('closes on Discard regardless of prompt or save outcome', () => {
+    expect(dirtyCloseAction('dirty', 'discard', false)).toBe('close');
+    expect(dirtyCloseAction('both', 'discard', false)).toBe('close');
+    expect(dirtyCloseAction('external', 'discard', false)).toBe('close');
+  });
+
+  it('closes on Save only when the write succeeded', () => {
+    expect(dirtyCloseAction('dirty', 'save', true)).toBe('close');
+    expect(dirtyCloseAction('both', 'save', true)).toBe('close');
+    expect(dirtyCloseAction('dirty', 'save', false)).toBe('keep');
+    expect(dirtyCloseAction('both', 'save', false)).toBe('keep');
+  });
+
+  it('keeps the tab on Cancel and on unknown choices', () => {
+    expect(dirtyCloseAction('dirty', 'cancel', true)).toBe('keep');
+    expect(dirtyCloseAction('dirty', 'cancel', false)).toBe('keep');
+    expect(dirtyCloseAction('dirty', 'bogus', true)).toBe('keep');
+  });
+
+  it('never closes on Save for an external-only prompt, even if "saved"', () => {
+    // Defensive: the modal never offers Save there, but the resolver must
+    // not let a stray Save close a stale-view tab.
+    expect(dirtyCloseAction('external', 'save', true)).toBe('keep');
   });
 });

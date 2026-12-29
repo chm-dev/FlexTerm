@@ -170,12 +170,21 @@ pub trait SlavePty {
 pub struct ExitStatus {
     code: u32,
     signal: Option<String>,
+    /// Numeric signal that killed the process (Unix only; `None` for a
+    /// normal exit and on Windows). The name in `signal` comes from
+    /// `strsignal`, which is locale-dependent, so callers that need the
+    /// number (e.g. to report `128 + signal`) must use this.
+    signal_num: Option<i32>,
 }
 
 impl ExitStatus {
     /// Construct an ExitStatus from a process return code
     pub fn with_exit_code(code: u32) -> Self {
-        Self { code, signal: None }
+        Self {
+            code,
+            signal: None,
+            signal_num: None,
+        }
     }
 
     /// Construct an ExitStatus from a signal name
@@ -183,6 +192,7 @@ impl ExitStatus {
         Self {
             code: 1,
             signal: Some(signal.to_string()),
+            signal_num: None,
         }
     }
 
@@ -203,6 +213,12 @@ impl ExitStatus {
     pub fn signal(&self) -> Option<&str> {
         self.signal.as_deref()
     }
+
+    /// Returns the numeric signal that killed the process, when known
+    /// (Unix signal deaths only). `None` for normal exits and on Windows.
+    pub fn signal_num(&self) -> Option<i32> {
+        self.signal_num
+    }
 }
 
 impl From<std::process::ExitStatus> for ExitStatus {
@@ -211,10 +227,10 @@ impl From<std::process::ExitStatus> for ExitStatus {
         {
             use std::os::unix::process::ExitStatusExt;
 
-            if let Some(signal) = status.signal() {
-                let signame = unsafe { libc::strsignal(signal) };
+            if let Some(signal_num) = status.signal() {
+                let signame = unsafe { libc::strsignal(signal_num) };
                 let signal = if signame.is_null() {
-                    format!("Signal {}", signal)
+                    format!("Signal {}", signal_num)
                 } else {
                     let signame = unsafe { std::ffi::CStr::from_ptr(signame) };
                     signame.to_string_lossy().to_string()
@@ -223,6 +239,7 @@ impl From<std::process::ExitStatus> for ExitStatus {
                 return ExitStatus {
                     code: status.code().map(|c| c as u32).unwrap_or(1),
                     signal: Some(signal),
+                    signal_num: Some(signal_num),
                 };
             }
         }
@@ -233,7 +250,11 @@ impl From<std::process::ExitStatus> for ExitStatus {
                 .map(|c| c as u32)
                 .unwrap_or_else(|| if status.success() { 0 } else { 1 });
 
-        ExitStatus { code, signal: None }
+        ExitStatus {
+            code,
+            signal: None,
+            signal_num: None,
+        }
     }
 }
 

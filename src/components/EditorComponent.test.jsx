@@ -37,6 +37,9 @@ vi.mock('monaco-editor', () => ({
   editor: { defineTheme: vi.fn(), setTheme: vi.fn(), addEditorAction: vi.fn() },
 }));
 
+// Native confirm dialog: tests resolve/reject it per case.
+vi.mock('@tauri-apps/plugin-dialog', () => ({ confirm: vi.fn() }));
+
 // Side-effect modules that register real Monaco menu items.
 vi.mock('../platform/monacoContextMenuTrimPatch.js', () => ({}));
 vi.mock('../platform/editorContextMenuActions.js', () => ({}));
@@ -101,6 +104,8 @@ const invokeSave = async (handlers) => {
     await handlers.get('ed1')?.();
   });
 };
+
+const confirmDialog = async () => (await import('@tauri-apps/plugin-dialog')).confirm;
 
 beforeAll(async () => {
   // EditorComponent's module scope creates a no-op worker blob URL and
@@ -170,8 +175,13 @@ describe('EditorComponent initial-read gating', () => {
 });
 
 describe('EditorComponent Save As after failed read', () => {
-  it('clears read-only and re-enables save when Save As binds a new file', async () => {
-    const api = installApi({ readTextFile: vi.fn(async () => ({ success: false, error: 'denied' })) });
+  it('re-attempts the read at Save As time and copies the disk content when it now succeeds', async () => {
+    const api = installApi({
+      readTextFile: vi
+        .fn()
+        .mockResolvedValueOnce({ success: false, error: 'denied' })
+        .mockResolvedValueOnce({ success: true, content: 'disk content' }),
+    });
     const { props, handlers } = setup();
     const { rerender } = render(<EditorComponent {...props} filePath="/tmp/locked.txt" initialContent={undefined} />);
 
@@ -181,16 +191,34 @@ describe('EditorComponent Save As after failed read', () => {
 
     openFabMenu();
     fireEvent.click(menuItemByText('Save As'));
-    expect(props.onSaveAs).toHaveBeenCalledWith('ed1', '');
+    await waitFor(() => expect(props.onSaveAs).toHaveBeenCalledWith('ed1', 'disk content'));
+    expect(api.readTextFile).toHaveBeenCalledTimes(2);
+
     rerender(<EditorComponent {...props} filePath="/tmp/copy.txt" initialContent={undefined} />);
 
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.getByTestId('monaco-editor').getAttribute('data-readonly')).toBe('false');
+    expect(screen.getByTestId('monaco-editor').value).toBe('disk content');
     expect(typeof handlers.get('ed1')).toBe('function');
-    expect(api.readTextFile).toHaveBeenCalledTimes(1);
 
     await invokeSave(handlers);
-    expect(api.writeTextFile).toHaveBeenCalledWith('/tmp/copy.txt', '');
+    expect(api.writeTextFile).toHaveBeenCalledWith('/tmp/copy.txt', 'disk content');
+  });
+
+  it('does not call onSaveAs when the Save As re-attempt still fails', async () => {
+    const api = installApi({ readTextFile: vi.fn(async () => ({ success: false, error: 'denied' })) });
+    const { props } = setup();
+    render(<EditorComponent {...props} filePath="/tmp/locked.txt" initialContent={undefined} />);
+
+    await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy());
+
+    openFabMenu();
+    fireEvent.click(menuItemByText('Save As'));
+    // Wait for the re-attempt to settle, then assert nothing was written.
+    await waitFor(() => expect(api.readTextFile).toHaveBeenCalledTimes(2));
+    expect(props.onSaveAs).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toBeTruthy();
+    expect(screen.getByTestId('monaco-editor').getAttribute('data-readonly')).toBe('true');
   });
 });
 
@@ -249,6 +277,88 @@ describe('EditorComponent save baseline', () => {
 
     await invokeSave(handlers);
     expect(props.onDirtyChange).toHaveBeenLastCalledWith('ed1', false);
+  });
+});
+
+describe('EditorComponent save with an external change', () => {
+  const flagExternalChange = async (props, handlers, path = '/tmp/ext.txt') => {
+    let mtimeHandler;
+    const api = installApi({
+      onFileMtimeChanged: vi.fn((fn) => {
+        mtimeHandler = fn;
+        return vi.fn();
+      }),
+    });
+    render(<EditorComponent {...props} filePath={path} initialContent="original" />);
+    // Baseline lands (mtimeMs 1000) and reports unflagged first.
+    await waitFor(() => expect(props.onExternalChange).toHaveBeenLastCalledWith('ed1', false));
+    act(() => mtimeHandler({ path, mtimeMs: 2000 }));
+    expect(props.onExternalChange).toHaveBeenLastCalledWith('ed1', true);
+    return api;
+  };
+
+  it('writes nothing when the overwrite confirm is cancelled, and writes when confirmed', async () => {
+    const { props, handlers } = setup();
+    const api = await flagExternalChange(props, handlers);
+    const confirm = await confirmDialog();
+
+    confirm.mockResolvedValueOnce(false);
+    await invokeSave(handlers);
+    expect(confirm).toHaveBeenCalledWith(
+      expect.stringContaining('/tmp/ext.txt'),
+      expect.objectContaining({ okLabel: 'Overwrite', cancelLabel: 'Cancel' }),
+    );
+    expect(api.writeTextFile).not.toHaveBeenCalled();
+
+    // Flag stays set after a cancel, so the next save asks again.
+    confirm.mockResolvedValueOnce(true);
+    await invokeSave(handlers);
+    expect(api.writeTextFile).toHaveBeenCalledWith('/tmp/ext.txt', 'original');
+  });
+
+  it('fails safe (no write) when the confirm dialog itself fails', async () => {
+    const { props, handlers } = setup();
+    const api = await flagExternalChange(props, handlers);
+    (await confirmDialog()).mockRejectedValueOnce(new Error('dialog unavailable'));
+
+    await invokeSave(handlers);
+    expect(api.writeTextFile).not.toHaveBeenCalled();
+  });
+
+  it('saves without confirming when no external change was flagged', async () => {
+    const { props, handlers } = setup();
+    const api = installApi();
+    render(<EditorComponent {...props} filePath="/tmp/plain.txt" initialContent="original" />);
+    await waitFor(() => expect(typeof handlers.get('ed1')).toBe('function'));
+
+    await invokeSave(handlers);
+    expect(await confirmDialog()).not.toHaveBeenCalled();
+    expect(api.writeTextFile).toHaveBeenCalledWith('/tmp/plain.txt', 'original');
+  });
+});
+
+describe('EditorComponent save-handler result', () => {
+  // The dirty-close Save choice closes only when the handler reports
+  // success, so the return value is part of the contract.
+  const invokeSaveResult = async (handlers) =>
+    await act(async () => handlers.get('ed1')?.());
+
+  it('resolves true when the write succeeds', async () => {
+    const { props, handlers } = setup();
+    installApi();
+    render(<EditorComponent {...props} filePath="/tmp/ok.txt" initialContent="original" />);
+    await waitFor(() => expect(typeof handlers.get('ed1')).toBe('function'));
+
+    await expect(invokeSaveResult(handlers)).resolves.toBe(true);
+  });
+
+  it('resolves false when the write fails', async () => {
+    const { props, handlers } = setup();
+    installApi({ writeTextFile: vi.fn(async () => ({ success: false, error: 'denied' })) });
+    render(<EditorComponent {...props} filePath="/tmp/fail.txt" initialContent="original" />);
+    await waitFor(() => expect(typeof handlers.get('ed1')).toBe('function'));
+
+    await expect(invokeSaveResult(handlers)).resolves.toBe(false);
   });
 });
 

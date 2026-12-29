@@ -26,3 +26,16 @@ export const resolveEditorClosePrompt = (dirty, extModified) => {
 // Dirty ids only, so cleared tabs are never prompted for.
 export const dirtyEditorIds = (dirtyById) =>
   Object.keys(dirtyById || {}).filter((id) => dirtyById[id]);
+
+// Choices for the dirty-close prompt. 'external' (stale view, no unsaved
+// changes) offers no Save: writing would clobber the newer file on disk.
+export const dirtyCloseChoices = (prompt) =>
+  prompt === 'dirty' || prompt === 'both' ? ['save', 'discard', 'cancel'] : ['discard', 'cancel'];
+
+// Resolve a prompt choice to a close decision. Save closes only on a
+// successful write; every other path fails safe (keep the tab open).
+export const dirtyCloseAction = (prompt, choice, saveSucceeded) => {
+  if (choice === 'discard') return 'close';
+  if (choice === 'save' && saveSucceeded && (prompt === 'dirty' || prompt === 'both')) return 'close';
+  return 'keep';
+};

@@ -3,6 +3,7 @@ import { matchesBinding, DEFAULT_SHORTCUTS } from '../platform/shortcuts';
 import { isComponentFocused } from '../platform/tabFocus';
 import { shouldTakeInitialFocus } from '../platform/initialFocus';
 import { findFocusedComponentId } from '../platform/topBarFocus';
+import { isSplitterPress, splitterDragMoved, shouldRestoreSplitterFocus } from '../platform/splitterFocus';
 
 // Focus cycling + focus-on-registration. `revision` bumps on structural
 // change; `onFocusChange` syncs flexlayout's active tabset after a
@@ -45,6 +46,62 @@ export const useFocusManager = (model, revision = 0, options = {}) => {
     };
     document.addEventListener('focusin', handleFocusIn);
     return () => document.removeEventListener('focusin', handleFocusIn);
+  }, []);
+
+  // Splitter drags focus FlexLayout's drag glass pane, and removing it
+  // on release drops focus to the body. Remember the component holding
+  // focus at press time and hand it back synchronously on release —
+  // before the glass is removed and before any following `click`, so a
+  // deliberate click on another pane still wins. `pointer` events cover
+  // touch; `mouse` events are the fallback where pointer events are
+  // absent (the first release clears the record, so the second is a
+  // no-op).
+  useEffect(() => {
+    let pending = null;
+
+    const restore = (end) => {
+      if (!pending) return;
+      const { componentId, start } = pending;
+      pending = null;
+      const entry = focusableComponents.current.get(componentId);
+      if (!entry) return;
+      const focusLost = !isComponentFocused(entry, document.activeElement);
+      if (!shouldRestoreSplitterFocus({
+        moved: end ? splitterDragMoved(start, end) : true,
+        hadFocus: componentId != null,
+        focusLost,
+      })) return;
+      try {
+        entry.focus();
+      } catch (error) {
+        console.warn(`Failed to restore focus to ${componentId} after splitter drag:`, error);
+      }
+    };
+
+    const onPress = (event) => {
+      if (!isSplitterPress(event.target)) return;
+      pending = {
+        componentId: findFocusedComponentId(focusableComponents.current, document.activeElement),
+        start: { x: event.clientX, y: event.clientY },
+      };
+    };
+    const onRelease = (event) => restore({ x: event.clientX, y: event.clientY });
+    // Release outside the window never delivers a release event; on
+    // window blur the same restore is the last chance to hand focus back.
+    const onBlur = () => restore(null);
+
+    document.addEventListener('pointerdown', onPress);
+    document.addEventListener('pointerup', onRelease);
+    document.addEventListener('mousedown', onPress);
+    document.addEventListener('mouseup', onRelease);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      document.removeEventListener('pointerdown', onPress);
+      document.removeEventListener('pointerup', onRelease);
+      document.removeEventListener('mousedown', onPress);
+      document.removeEventListener('mouseup', onRelease);
+      window.removeEventListener('blur', onBlur);
+    };
   }, []);
 
   // Mark an id to focus when it registers; consumed/dropped on register/unregister.

@@ -3,7 +3,7 @@
 `src-tauri/vendor/portable-pty` is a copy of **portable-pty 0.9.0** from crates.io,
 wired in with `[patch.crates-io]` in `src-tauri/Cargo.toml`. Everything else is
 untouched, so the tree can be re-vendored by copying a fresh 0.9.0 and
-re-applying P1 and P2.
+re-applying P1, P2 and P3.
 
 Diff against the upstream copy to confirm nothing else drifted:
 
@@ -17,7 +17,7 @@ Get-ChildItem $vd -Recurse -File -Filter *.rs | ForEach-Object {
 }
 ```
 
-Expected output: the P1 and P2 hunks below and nothing else.
+Expected output: the P1, P2 and P3 hunks below and nothing else.
 
 ---
 
@@ -63,6 +63,30 @@ turn a clean tab close into a reported error.
 +        } else {
              Err(Error::from_win32())
          }
+```
+
+---
+
+## P3 — `ExitStatus` keeps the numeric signal
+
+**File:** `src/lib.rs`, `ExitStatus`.
+
+Upstream stores a signal death only as a name string from `strsignal`
+(locale-dependent) and falls back to `exit_code() == 1`, since
+`std::process::ExitStatus::code()` is `None` for signal deaths. The waiter
+in `src/pty/session.rs` therefore reported `kill -9` as exit code 1 instead
+of 137. The numeric signal is now stored in a new `signal_num: Option<i32>`
+field, populated from `ExitStatusExt::signal()` in
+`From<std::process::ExitStatus>`, and exposed via `signal_num()`. The
+existing `code`/`signal()` behaviour is unchanged; the caller maps a
+present signal to `128 + signal`.
+
+```diff
+ pub struct ExitStatus {
+     code: u32,
+     signal: Option<String>,
++    signal_num: Option<i32>,
+ }
 ```
 
 ---

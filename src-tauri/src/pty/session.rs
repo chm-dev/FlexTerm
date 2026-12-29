@@ -34,7 +34,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::prelude::{Engine as _, BASE64_STANDARD};
-use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, PtySize};
+use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, ExitStatus, PtySize};
 use tauri::ipc::Channel;
 use tauri::Emitter;
 
@@ -444,6 +444,22 @@ fn percent_decode(s: &str) -> Option<String> {
         i += 1;
     }
     String::from_utf8(out).ok()
+}
+
+/// Exit code reported to the renderer for a finished child. A signal
+/// death has no process exit code (`exit_code()` falls back to 1), so
+/// report the shell convention `128 + signal` (SIGKILL → 137); normal
+/// exits keep their real code. Windows has no signal concept, so
+/// `signal_num()` is always `None` there.
+fn renderer_exit_code(status: &ExitStatus) -> i32 {
+    exit_code_for(status.signal_num(), status.exit_code())
+}
+
+fn exit_code_for(signal: Option<i32>, code: u32) -> i32 {
+    match signal {
+        Some(signal) => 128 + signal,
+        None => code as i32,
+    }
 }
 
 /// Kill a just-spawned child on a post-spawn setup failure. The
@@ -1336,7 +1352,7 @@ pub fn spawn(
             .name(format!("pty-waiter-{id}"))
             .spawn(move || {
                 let status = child.wait();
-                let code = status.ok().map(|s| s.exit_code() as i32);
+                let code = status.ok().map(|s| renderer_exit_code(&s));
                 // Set before signalling the owner; the owner wakes/drops the
                 // reader only after this, so the coalescer can never observe a
                 // disconnect and read a missing exit code.
@@ -1874,6 +1890,32 @@ mod tests {
             }
             other => panic!("expected a Json body, got {other:?}"),
         }
+    }
+
+    /// Signal deaths report the shell convention `128 + signal`; a
+    /// normal exit keeps its real code (including 0 and 255).
+    #[test]
+    fn exit_code_for_maps_signal_deaths_to_128_plus_signal() {
+        assert_eq!(exit_code_for(Some(9), 1), 137); // SIGKILL
+        assert_eq!(exit_code_for(Some(15), 1), 143); // SIGTERM
+        assert_eq!(exit_code_for(Some(1), 1), 129); // SIGHUP
+        assert_eq!(exit_code_for(Some(2), 1), 130); // SIGINT
+        assert_eq!(exit_code_for(None, 0), 0);
+        assert_eq!(exit_code_for(None, 7), 7);
+        assert_eq!(exit_code_for(None, 255), 255);
+    }
+
+    /// A signal death must surface its real code through the whole
+    /// waiter → coalescer → exit-event path, not the `1` fallback.
+    #[cfg(not(windows))]
+    #[test]
+    fn signal_kill_reports_128_plus_signal() {
+        let mut h = PtyHarness::launch("kill -9 $$", true);
+        assert!(
+            h.wait_exit(Duration::from_secs(10)),
+            "shell exit event missing after SIGKILL"
+        );
+        assert_eq!(h.exit_code, Some(137), "SIGKILL should report 137");
     }
 
     #[test]
