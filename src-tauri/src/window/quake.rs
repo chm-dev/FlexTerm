@@ -320,7 +320,7 @@ fn slide_animated(
 
     let win = window.clone();
     let cfg = config.clone();
-    let ctl = Arc::clone(ctl);
+    let thread_ctl = Arc::clone(ctl);
     if let Err(e) = std::thread::Builder::new()
         .name("quake-slide".to_owned())
         .spawn(move || {
@@ -330,7 +330,7 @@ fn slide_animated(
                 if frame > 0 {
                     std::thread::sleep(FRAME_DELAY);
                 }
-                if ctl.generation.load(Ordering::SeqCst) != gen {
+                if thread_ctl.generation.load(Ordering::SeqCst) != gen {
                     // Superseded: the newer toggle owns `animating`.
                     return;
                 }
@@ -342,7 +342,7 @@ fn slide_animated(
             // Re-check after the loop: a toggle may have superseded this
             // slide, and a stale show thread must not re-show a window
             // the newer hide put away.
-            if ctl.generation.load(Ordering::SeqCst) != gen {
+            if thread_ctl.generation.load(Ordering::SeqCst) != gen {
                 return;
             }
             if show {
@@ -378,7 +378,7 @@ fn slide_animated(
             }
             // Clear last, so a `Moved` event for the final frame is
             // still skipped by the run loop.
-            ctl.animating.store(false, Ordering::SeqCst);
+            thread_ctl.animating.store(false, Ordering::SeqCst);
         })
     {
         // No animation thread: drop the guard and settle on the target

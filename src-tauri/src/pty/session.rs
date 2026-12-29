@@ -810,6 +810,8 @@ pub fn spawn(
     // PEB/proc eligibility (Windows cmd / bash.exe, every Unix shell):
     // decided on the un-hooked shell — `with_cwd_hook` never rewrites
     // id or executable.
+    // Only the non-Windows hook match below mutates `shell`.
+    #[cfg_attr(windows, allow(unused_mut))]
     let mut shell = shells::with_cwd_hook(shell, cwd);
     // On Windows each built-in shell gets an OSC 7 cwd hook so splits
     // can inherit the directory; `inherited_cwd` is baked into the WSL

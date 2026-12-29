@@ -198,7 +198,7 @@ mod peb {
         let pp = read_bytes(handle, params, if is_wow64 { 48 } else { 96 })?;
         let (len_offset, buf_offset) = if is_wow64 { (0x24, 0x28) } else { (0x38, 0x40) };
         let length = u16::from_le_bytes(pp[len_offset..len_offset + 2].try_into().ok()?) as usize;
-        if length == 0 || length % 2 != 0 || length > 32 * 1024 {
+        if length == 0 || !length.is_multiple_of(2) || length > 32 * 1024 {
             return None;
         }
         let buffer = if is_wow64 {
@@ -211,7 +211,9 @@ mod peb {
         }
         let raw = read_bytes(handle, buffer, length)?;
         let units: Vec<u16> = raw
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
             .collect();
         normalize_peb_path(&String::from_utf16_lossy(&units))

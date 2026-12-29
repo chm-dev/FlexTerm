@@ -7,6 +7,8 @@
 //! stay alive to serve pastes) and bounds each operation with
 //! `CLIPBOARD_TIMEOUT` on a worker thread.
 
+// Only the Linux worker thread (and its tests) uses `Duration`.
+#[cfg(any(target_os = "linux", test))]
 use std::time::Duration;
 
 use serde_json::Value;
@@ -87,13 +89,11 @@ fn read_clipboard_text_inner() -> Result<String, String> {
 
 #[cfg(windows)]
 fn write_clipboard_text_inner(text: &str) -> Result<(), String> {
-    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Foundation::{GlobalFree, HANDLE};
     use windows::Win32::System::DataExchange::{
         CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
     };
-    use windows::Win32::System::Memory::{
-        GlobalAlloc, GlobalFree, GlobalLock, GlobalUnlock, GMEM_MOVEABLE,
-    };
+    use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 
     // `SetClipboardData` takes ownership on success; on failure
     // ownership stays with us, so free the block.
@@ -196,6 +196,7 @@ fn write_clipboard_text_inner(_text: &str) -> Result<(), String> {
 /// Run `op` on a detached worker thread, waiting at most `timeout`. A
 /// stuck `op` yields a timeout error; the detached worker must itself
 /// be internally bounded (arboard's read timeout is).
+#[cfg(any(target_os = "linux", test))]
 fn run_with_timeout<T, F>(timeout: Duration, op: F) -> Result<T, String>
 where
     T: Send + 'static,

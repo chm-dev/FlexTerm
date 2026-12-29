@@ -5,6 +5,55 @@ done, key decisions, and outcomes. Consult on demand when you need the why or
 the proof — do **not** read this at session start; read `HANDOFF.md` first.
 
 ---
+## 2026-12-29 — Windows compile fix (branch `fix/cr-59-remediation`, uncommitted, awaiting user Windows verification)
+
+User reported the app does not compile on Windows (Linux fine).
+Reproduced with `cargo check --all-targets --locked` (via a separate
+`CARGO_TARGET_DIR`; the DSH sandbox denies access to the existing
+`src-tauri/target`). Every failure is in a Windows-only code path —
+the Windows side of this branch had never compiled before.
+
+**Compile errors / warnings fixed:**
+
+- `commands/clipboard.rs`: `GlobalFree` imported from
+  `Win32::System::Memory`, but in the pinned `windows` crate it lives in
+  `Win32::Foundation` (verified in both 0.61.3 and 0.62.2) — E0432. Import
+  corrected. Also gated `run_with_timeout` (Linux-only helper) with
+  `#[cfg(any(target_os = "linux", test))]`: dead on Windows, which trips
+  CI's `clippy -D warnings`; its unit tests still run on Windows.
+- `window/quake.rs`: `slide_animated` moved the cloned `Arc<QuakeCtl>`
+  into the spawn closure while the spawn-failure branch still referenced
+  it (E0382); the clone is now `thread_ctl`, the failure path keeps the
+  outer `ctl`.
+- `pty/peb_cwd.rs` (Windows-only PEB reader): clippy idioms —
+  `length % 2 != 0` → `!length.is_multiple_of(2)`, `chunks_exact(2)` →
+  `as_chunks::<2>().0.iter()` (both stable since 1.87/1.88; CI floor is
+  1.95).
+- `shells.rs`: the Windows-only `CWD_HOOK` doc had an unindented line
+  after its bullet list (clippy `doc_lazy_continuation`); it is now a
+  separate paragraph.
+- `pty/session.rs`: `shell` is `mut` but only mutated by the non-Windows
+  hook match (unused_mut warning on Windows); added
+  `#[cfg_attr(windows, allow(unused_mut))]`.
+
+**Test fix:** `config::tests::get_custom_shells_drops_reserved_builtin_ids`
+hardcoded `bash` as the reserved built-in id, but Windows built-ins are
+`cmd`/`powershell`/`wps`/`wsl` — the test now picks the id per platform
+(same cfg pattern as `shells.rs::sanitize_custom_drops_reserved_duplicate_and_empty`).
+It was the only failing test on Windows; the reserved-id production
+logic itself was correct.
+
+**Verification (Windows, Rust 1.100.1):** `cargo fmt --check`,
+`cargo check --all-targets --locked`, `cargo clippy --all-targets --locked
+-- -D warnings`, `cargo test --locked` (159 passed / 0 failed / 5 ignored,
+incl. the Win32 clipboard round-trip tests) all green. Full `npm run build`
+exit 0 → `FlexTerm_1.0.0_x64-setup.exe` (6.07 MiB NSIS; kept at the repo
+root as an untracked test artifact). 6 files changed, uncommitted per the
+commit rule — they ride along with the #59 acceptance commit. CI's first
+Windows run (pinned Rust 1.95.0) remains the pending gate; all new idioms
+are stable well below 1.95.
+
+---
 ## 2026-12-28 — CR #59 consolidated remediation (branch `fix/cr-59-remediation`, safety checkpoint committed/pushed, awaiting user test)
 
 Remediation of `docs/CodeReview/CodeReview_2026-12-28_consolidated.md`

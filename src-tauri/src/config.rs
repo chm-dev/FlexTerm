@@ -2221,13 +2221,17 @@ mod tests {
     /// on load instead of re-enabling that built-in.
     #[test]
     fn get_custom_shells_drops_reserved_builtin_ids() {
+        #[cfg(windows)]
+        let reserved = "cmd";
+        #[cfg(not(windows))]
+        let reserved = "bash";
         let dir = unique_test_dir("st8-load");
         fs::write(
             dir.join(FILE_NAME),
             serde_json::to_vec_pretty(&serde_json::json!({
                 MIGRATION_MARKER: ELECTRON_DIR,
                 SHELLS_KEY: [
-                    { "id": "bash", "name": "Shadow", "executable": "bash", "args": [] },
+                    { "id": reserved, "name": "Shadow", "executable": "bash", "args": [] },
                     { "id": "custom-1", "name": "Mine", "executable": "/bin/sh", "args": [] }
                 ]
             }))

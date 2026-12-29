@@ -242,6 +242,7 @@ pub fn augment_user_bin_path() -> Option<std::ffi::OsString> {
 /// - **wsl**: defines `__fc_osc7`, exports it and `PROMPT_COMMAND`,
 ///   then `exec -l bash`, which imports both and fires the hook on
 ///   every prompt. An inherited Linux cwd is prepended as `cd`.
+///
 /// Unix built-ins get their own `ft` startup mechanisms; no OSC 7
 /// hook is injected — cwd is read from `/proc/<pid>/cwd`.
 #[cfg(windows)]
