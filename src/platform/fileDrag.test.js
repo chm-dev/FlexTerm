@@ -1,7 +1,5 @@
-// Unit tests for the native file-drag state machine (#42). Pure adapter
-// fakes only: the controller owns the lifecycle decisions (synchronous drag
-// start, parallel read gate, priming, session phases, guarded cancel) and
-// every DOM / IPC / React effect is injected. No DOM, no Tauri.
+// Native file-drag state machine via adapter fakes (no DOM/Tauri):
+// sync start, parallel read gate, priming, session phases, guarded cancel.
 
 import { describe, it, expect, vi } from 'vitest';
 import {
@@ -85,8 +83,7 @@ describe('handleEnter', () => {
     const { controller, calls } = makeController();
     expect(controller.handleEnter({ paths: ['/home/user/notes.txt'], position: { x: 100, y: 80 } }))
       .toBe(true);
-    // Drag started and initial move synthesised in the same tick — the
-    // regression test for the #42 race (old code awaited the read first).
+    // Drag starts in the same tick as the read, so a fast drop is not lost.
     expect(calls.startDrag).toHaveLength(1);
     expect(calls.startDrag[0].json).toMatchObject({
       type: 'tab',

@@ -1,34 +1,11 @@
-// Focus-after-move fix (BACKLOG bug 4, 2026-12-23): a drag-move selects the
-// moved tab and activates the destination tabset inside flexlayout's drop
-// handler, but those are plain field mutations — no SELECT_TAB /
-// SET_ACTIVE_TABSET model change is dispatched, so the app's focus funnel
-// never runs and the moved component never receives focus. The fix hooks the
-// one action a drag-move DOES dispatch (MOVE_NODE) and focuses the moved
-// component.
-//
-// Two layers are tested here, same pattern as tabFocus.test.js:
-//   1. The pure decision helper in moveFocus.js (resolveMoveFocusTarget)
-//      against mock stand-ins.
-//   2. The library facts the fix relies on, verified against the real
-//      flexlayout-react Model: MOVE_NODE carries the dragged id in
-//      action.data.fromNode and dispatches NO nested SELECT_TAB (so the new
-//      hook is the only focus path for a drag-move); a CENTER drop selects the
-//      moved tab (tabSetAutoSelectTab defaults to true) and activates the
-//      destination tabset; a whole-tabset drag orphans the dragged tabset (it
-//      leaves the tree, so it no longer resolves by id) and the helper falls
-//      back to the active tabset's selected tab.
-//
-// The DOM-timing half (focusComponent's rAF retry / already-focused no-op) is
-// not unit-testable without a DOM — the vitest suite is deliberately node-only
-// (vitest.config.js: environment: 'node').
+// MOVE_NODE carries the dragged id in `action.data.fromNode` and
+// dispatches no nested SELECT_TAB; resolver returns the moved tab.
 
 import { describe, it, expect } from 'vitest';
 import { Model, Actions, DockLocation } from 'flexlayout-react';
 import { resolveMoveFocusTarget } from './moveFocus';
 
-// ---------------------------------------------------------------------------
 // Mock stand-ins (no DOM, no flexlayout import in the helper under test)
-// ---------------------------------------------------------------------------
 
 // A tab node stand-in: getType() === 'tab'.
 const makeTab = (id) => ({
@@ -121,9 +98,7 @@ describe('resolveMoveFocusTarget', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
 // Integration: the library facts the fix relies on, against the real Model
-// ---------------------------------------------------------------------------
 
 describe('move-focus funnel against the real flexlayout Model', () => {
   const buildModel = (tabsets) =>

@@ -1,6 +1,5 @@
-// Unit tests for the tab-naming helpers (unified naming convention):
-// custom-shell lowercasing, generic capitalization, suffix scheme and the
-// load-time migration pattern. Pure functions only.
+// Tab naming: custom-shell lowercasing, generic capitalization,
+// suffix scheme, load-time migration.
 
 import { describe, it, expect } from 'vitest';
 import {
@@ -71,9 +70,8 @@ describe('nextFreeSuffixedName', () => {
   });
 });
 
-// F22: generic editor/spreadsheet tab names are layout-derived — the base
-// name is used when free, the " N" suffix only when a tab with that base
-// name is actually on the layout (no per-session counter).
+// Generic tab names are layout-derived: " N" only when that base name
+// is actually on the layout (no per-session counter).
 describe('nextGenericTabName', () => {
   it('names a generic tab after its component when the base is free', () => {
     expect(nextGenericTabName('editor', new Set())).toBe('Editor');
@@ -87,7 +85,7 @@ describe('nextGenericTabName', () => {
     expect(nextGenericTabName('spreadsheet', new Set(['Spreadsheet', 'Spreadsheet 2', 'Spreadsheet 3']))).toBe('Spreadsheet 4');
   });
 
-  it('create → close → create yields the bare base name again (F22)', () => {
+  it('create → close → create yields the bare base name again', () => {
     // The old session-counter behaviour named the second editor "Editor 2"
     // even after the first was closed; the layout-derived name does not.
     const afterFirstCreate = nextGenericTabName('editor', new Set());

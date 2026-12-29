@@ -1,31 +1,26 @@
-//! One terminal = four threads and a mailbox (plan §2.3).
-//!
+//! One terminal = four threads and a mailbox.
 //! ```text
-//!   command ──PtyCmd──▶ owner ──▶ master/writer        (ConPTY I/O)
+//!   command ──PtyCmd──▶ owner ──▶ master/writer
 //!                          │
 //!                          └── drop master ──▶ reader ─▶ coalescer ─▶ JS Channel
 //!   waiter ──wait()──▶ ChildExited ──▶ owner
 //! ```
+//! Plain threads, no runtime: the Windows reader blocks in a Win32
+//! pipe read, the Unix reader in `poll()` over the master fd plus a
+//! wakeup socket, and the waiter blocks in `wait()`.
+//! Two `portable-pty` behaviours on Windows shape this:
+//! * The reader gets **no EOF when the shell exits** — EOF only arrives
+//!   after the master is dropped. Hence the mandatory waiter thread.
+//! * The last output can arrive *after* `wait()` returns. Hence the exit
+//!   event is emitted by the coalescer after the reader disconnects,
+//!   never by the waiter, so "last output, then exit" ordering holds.
 //!
-//! Why not `tokio`: the Windows reader is a blocking Win32 pipe read, the Unix
-//! reader blocks in `poll()` over the master fd plus a wakeup socket, and the
-//! waiter blocks in `wait()`; plain threads need no runtime plumbed through
-//! the app.
-//!
-//! Two behaviours of `portable-pty` on Windows shape this (plan §2.6):
-//!
-//! * The reader gets **no EOF when the shell exits** — EOF only arrives after
-//!   the master is dropped. Hence the mandatory waiter thread.
-//! * The last output can arrive *after* `wait()` returns. Hence the exit event
-//!   is emitted by the coalescer after the reader disconnects, never by the
-//!   waiter, so "last output, then exit" ordering holds.
-//!
-//! Unix (issue #26): the reader polls the master alongside a wakeup socket the
+//! Unix: the reader polls the master alongside a wakeup socket the
 //! owner signals when it stops (`ChildExited` after `wait()` / `Close`).
-//! Master EOF/EIO only stops reading the master: the reader keeps waiting for
-//! that wake, so the exit event is always emitted after the waiter stored
-//! `exit_code` (an ordinary exit carries its real code). A shell that closes
-//! its tty fds but keeps running is therefore reported only when it exits.
+//! Master EOF/EIO only stops reading the master: the reader keeps
+//! waiting for that wake, so the exit event is always emitted after
+//! the waiter stored `exit_code` (an ordinary exit carries its real
+//! code).
 
 use std::collections::{HashSet, VecDeque};
 use std::io::{ErrorKind, Read, Write};
@@ -34,12 +29,12 @@ use std::os::unix::io::{AsRawFd, FromRawFd};
 #[cfg(not(windows))]
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{self, Sender, sync_channel};
+use std::sync::mpsc::{self, sync_channel, Sender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::prelude::{Engine as _, BASE64_STANDARD};
-use portable_pty::{ChildKiller, CommandBuilder, PtySize, native_pty_system};
+use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, PtySize};
 use tauri::ipc::Channel;
 use tauri::Emitter;
 
@@ -51,111 +46,105 @@ use crate::shells::ShellDef;
 const READ_BUF: usize = 8 * 1024;
 /// Upper bound on one outgoing slice: whatever the reader has queued is
 /// merged into a batch, then sent immediately in `MAX_BATCH` slices.
-/// (Plan R1's batching, minus the idle wait that made the terminal laggy —
-/// see HANDOFF.md, "Performance: the PTY data path".)
-///
-/// Issue #58: the bound is the Tauri `Channel<String>` direct-`eval`
-/// threshold, not throughput. Tauri 2.13.1 serializes a channel payload as
-/// JSON and delivers it inline via `eval` only when the serialized form is
-/// `< MAX_JSON_DIRECT_EXECUTE_THRESHOLD` (8192 bytes;
-/// `tauri-2.13.1/src/ipc/channel.rs:36`); at/above it the payload is stored
-/// in an unbounded fetch queue and round-tripped through
-/// `__TAURI_CHANNEL__|fetch`, which piles up under a 2M-line flood.
-/// A slice is serialized as `"\<seq\>:\<base64\>"`, i.e. the JSON form adds
-/// two quote bytes to the payload. Worst case for `MAX_BATCH` raw bytes:
-/// base64 is `4 * ceil(6000 / 3) = 8000` chars, plus a 20-digit `u64` seq
-/// and the `:` separator (21 bytes) plus the two quotes = 8023 < 8192.
-/// Any larger slice risks crossing the threshold for some seq length.
+/// The bound is the Tauri `Channel<String>` direct-`eval` threshold,
+/// not throughput. Tauri serializes a channel payload as JSON and
+/// delivers it inline via `eval` only when the serialized form is
+/// `< MAX_JSON_DIRECT_EXECUTE_THRESHOLD` (8192 bytes); at/above it the
+/// payload goes through a fetch round-trip, which piles up under a
+/// flood. A slice is `"<seq>:<base64>"`, so the JSON form adds two
+/// quote bytes. Worst case for `MAX_BATCH` raw bytes: base64 is
+/// `4 * ceil(6000 / 3) = 8000` chars, plus a 20-digit `u64` seq and
+/// the `:` (21 bytes) plus the two quotes = 8023 < 8192.
 const MAX_BATCH: usize = 6000;
 
-/// Issue #58: bounded ack credit window. The coalescer may have at most
-/// this many live slices in flight (sent, not yet acked by the renderer
-/// after `terminal.write`'s parse callback) before it blocks on the
-/// [`DataGate`]; the block backpressures the reader via `sync_channel(64)`
-/// and then the child on write, instead of letting the IPC fetch queue
-/// grow without bound. 16 slices ≈ 96 KiB in flight — several frames of
-/// xterm parsing headroom without a large unbounded backlog. The exit
-/// flush and reattach replay bypass the window (see [`flush`]/`reattach`),
-/// and a reader disconnect switches a live flush to bypass too (see
-/// [`DataGate::begin_drain`]); a renderer that never acks otherwise blocks
-/// the coalescer by design, with no timeout that would silently drop the
-/// bound.
+/// Bounded ack credit window. The coalescer may have at most this many
+/// live slices in flight (sent, not yet acked by the renderer after
+/// `terminal.write`'s parse callback) before it blocks on the
+/// [`DataGate`]; the block backpressures the reader via
+/// `sync_channel(64)` and then the child on write, instead of letting
+/// the IPC queue grow without bound. 16 slices ≈ 96 KiB in flight.
+/// The exit flush and reattach replay bypass the window, and a reader
+/// disconnect switches a live flush to bypass too ([`DataGate::begin_drain`]);
+/// a renderer that never acks blocks the coalescer by design, with no
+/// timeout that would silently drop the bound.
 const CREDIT_WINDOW: usize = 16;
 
-/// Cap on the replay buffer, in bytes (R12): output produced while no
-/// renderer is listening — the page is reloading, a Vite HMR remount is
-/// in flight — is kept here and replayed to the reattached page instead of
-/// being lost. 256 KiB is a few seconds of very heavy output; the renderer's
-/// persisted scrollback covers anything older than this.
+/// Cap on the replay buffer, in bytes: output produced while no
+/// renderer is listening — the page is reloading, a remount is in
+/// flight — is kept here and replayed to the reattached page instead
+/// of being lost. 256 KiB is a few seconds of very heavy output; the
+/// renderer's persisted scrollback covers anything older than this.
 const REPLAY_MAX_BYTES: usize = 256 * 1024;
 
-/// Bounds on the Unix reader's post-wake drain (issue #26): a surviving
-/// background job can keep writing to the tty, keeping the master readable
-/// forever. Without a bound the reader would never drop `chunk_tx`, so the
-/// exit event would never fire. 75 ms / 256 KiB is far more than a shell's
-/// final output (normally already buffered when the wake arrives) but caps
-/// both latency and memory when a survivor floods the tty.
+/// Bounds on the Unix reader's post-wake drain: a surviving
+/// background job can keep writing to the tty, keeping the master
+/// readable forever. Without a bound the reader would never drop
+/// `chunk_tx`, so the exit event would never fire. 75 ms / 256 KiB is
+/// far more than a shell's final output (normally already buffered
+/// when the wake arrives) but caps both latency and memory.
 #[cfg(not(windows))]
 const DRAIN_BUDGET: std::time::Duration = std::time::Duration::from_millis(75);
 #[cfg(not(windows))]
 const DRAIN_MAX_BYTES: usize = 256 * 1024;
 
-/// Bounded log of recent output batches, oldest first. Timestamps are unix
-/// milliseconds — the same clock as the renderer's `Date.now()`, which is how
-/// the reattach handshake decides what the new page is missing.
+/// Bounded log of recent output batches, oldest first. Each entry carries
+/// both its slice `seq` (the ack watermark the renderer reports at
+/// capture) and its capture timestamp (wall-clock fallback for entries
+/// saved before seq watermarks existed).
 struct ReplayBuf {
-    /// `(captured_at_unix_ms, payload)`
-    chunks: VecDeque<(u64, Vec<u8>)>,
+    chunks: VecDeque<(u64, u64, Vec<u8>)>,
     bytes: usize,
 }
 
 impl ReplayBuf {
     fn new() -> Self {
-        Self { chunks: VecDeque::new(), bytes: 0 }
+        Self {
+            chunks: VecDeque::new(),
+            bytes: 0,
+        }
     }
 
-    fn push(&mut self, at_ms: u64, payload: &[u8]) {
+    fn push(&mut self, seq: u64, at_ms: u64, payload: &[u8]) {
         self.bytes += payload.len();
-        self.chunks.push_back((at_ms, payload.to_vec()));
+        self.chunks.push_back((seq, at_ms, payload.to_vec()));
         while self.bytes > REPLAY_MAX_BYTES {
-            if let Some((_, old)) = self.chunks.pop_front() {
+            if let Some((_, _, old)) = self.chunks.pop_front() {
                 self.bytes -= old.len();
             }
         }
     }
 
-    /// Chunks captured strictly after `since_ms`, oldest first. Chunks at or
-    /// before `since_ms` are already in the renderer's restored scrollback.
-    fn newer_than<'a>(&'a self, since_ms: u64) -> impl Iterator<Item = &'a (u64, Vec<u8>)> + 'a {
-        self.chunks.iter().skip_while(move |&(ts, _)| *ts <= since_ms)
+    /// Chunks with a seq strictly after `since_seq`, oldest first. The seq
+    /// watermark is exact: a slice still queued in xterm at capture time is
+    /// unacked, so its seq is above the watermark even when its wall-clock
+    /// timestamp is not — a timestamp cutoff would skip it.
+    fn newer_than_seq<'a>(
+        &'a self,
+        since_seq: u64,
+    ) -> impl Iterator<Item = &'a (u64, u64, Vec<u8>)> + 'a {
+        self.chunks
+            .iter()
+            .skip_while(move |(seq, _, _)| *seq <= since_seq)
+    }
+
+    /// Wall-clock fallback for entries saved before seq watermarks existed.
+    fn newer_than_ms<'a>(
+        &'a self,
+        since_ms: u64,
+    ) -> impl Iterator<Item = &'a (u64, u64, Vec<u8>)> + 'a {
+        self.chunks
+            .iter()
+            .skip_while(move |(_, ts, _)| *ts <= since_ms)
     }
 }
 
-/// Issue #58: credit gate for live PTY slices.
-///
-/// Every slice is assigned a `seq` from the process-global [`NEXT_SEQ`]
-/// counter (shared by all gates, and by bypass slices), so seqs are
-/// unique across sessions and strictly increasing in send order within a
-/// session across live, exit-flush and replay traffic. Live slices are
-/// inserted into `pending` by [`Self::acquire`] before it returns; bypass
-/// slices never enter `pending`. [`Self::acquire`] blocks while
-/// `pending.len() >= CREDIT_WINDOW` until an ack ([`Self::ack`]) frees a
-/// credit, the session closes ([`Self::close`] → `Closed`), or the
-/// reader disconnects ([`Self::begin_drain`] → `Bypass`, no credit taken).
-/// Acks may arrive out of order, so `pending` is a set, not a watermark:
-/// an ack for a seq not in the set (replay/exit bypass seqs, duplicates,
-/// acks after a reattach reset) is a harmless no-op. Because seqs are
-/// globally unique, a late ack from a previous component for a reused
-/// terminal id can never match a seq pending in the new session's gate —
-/// stale acks are no-ops by construction, not by id/generation matching.
-///
-/// Lock discipline: the gate mutex is never held across a `Channel::send`
-/// or the sinks lock — `acquire` returns the seq with the guard dropped,
-/// and `flush` takes the replay lock, then the sinks lock, only
-/// afterwards, one at a time — never nested. `Terminal::reattach` takes
-/// sinks → replay nested, so `flush` must never hold the replay lock
-/// while reaching for the sinks lock (deadlock by lock-order inversion).
-
+/// Credit gate for live PTY slices. Seqs come from a process-global
+/// counter (unique, send-ordered); `pending` is a set of unacked live
+/// seqs, so out-of-order/unknown acks are no-ops and a late ack for a
+/// reused id can never match a new session's gate. `acquire` blocks at
+/// `CREDIT_WINDOW` until an ack, close, or reader drain. The gate mutex
+/// is never held across `Channel::send` or the sinks lock; `flush` and
+/// `reattach` both take sinks → replay, in that order.
 /// Outcome of [`DataGate::acquire`]: a credit was reserved, the gate is
 /// draining (reader gone — send without a credit), or the session is
 /// closed (stop sending).
@@ -166,13 +155,11 @@ enum AcquireOutcome {
     Closed,
 }
 
-/// Process-global slice-seq allocator (issue #58): starts at 1, `0` is
-/// never sent, and every gate / bypass path draws from it via
-/// `fetch_add(1)`. Global uniqueness is what makes `pty_data_ack`
-/// id-only lookups safe under terminal-id reuse: a seq issued to one
-/// session can never be pending in another session's gate. `Relaxed`
-/// suffices — the counter only needs atomic uniqueness/monotonicity, not
-/// ordering against other memory. Overflow would need 2^64 slices.
+/// Process-global slice-seq allocator: starts at 1, `0` is never sent,
+/// every gate / bypass path draws from it via `fetch_add(1)`. Global
+/// uniqueness is what makes `pty_data_ack` id-only lookups safe under
+/// terminal-id reuse. `Relaxed` suffices — the counter only needs
+/// atomic uniqueness/monotonicity.
 static NEXT_SEQ: AtomicU64 = AtomicU64::new(1);
 
 fn alloc_seq() -> u64 {
@@ -185,16 +172,14 @@ struct DataGate {
 }
 
 struct GateState {
-    /// Live seqs sent but not yet acked.
     pending: HashSet<u64>,
-    /// Set by `Terminal::close`; `acquire` returns `Closed` once closed.
     closed: bool,
     /// Set by the reader thread just before it drops `chunk_tx`
     /// (reader disconnect). `acquire` then returns `Bypass` instead of
     /// blocking, so the coalescer can finish the current batch and reach
-    /// the `recv()` `Err` branch (bypass exit flush + `emit_exit`) even
-    /// when the window is full and no acks are coming. Sticky for the
-    /// life of the gate; `closed` still takes precedence over it.
+    /// the `recv()` `Err` branch even when the window is full and no acks
+    /// are coming. Sticky for the life of the gate; `closed` still takes
+    /// precedence over it.
     draining: bool,
 }
 
@@ -214,7 +199,7 @@ impl DataGate {
     /// the window is full. Returns `Granted` with the seq in `pending`
     /// until [`Self::ack`] or [`Self::discard`] removes it; `Bypass`
     /// (seq allocated, never in `pending`) once the reader is draining;
-    /// or `Closed` when the session is closed (caller must stop sending).
+    /// or `Closed` when the session is closed.
     fn acquire(&self) -> AcquireOutcome {
         let mut state = self.state.lock().unwrap();
         loop {
@@ -235,8 +220,7 @@ impl DataGate {
 
     /// Allocate the next seq without taking a credit. Used by the exit
     /// flush and reattach replay, which must never wait for acks. The
-    /// seq still comes from the global counter, so ordering is preserved;
-    /// acks for bypass seqs are no-ops because they never enter `pending`.
+    /// seq still comes from the global counter, so ordering is preserved.
     fn next_seq_bypass(&self) -> u64 {
         alloc_seq()
     }
@@ -271,9 +255,9 @@ impl DataGate {
 
     /// Reader disconnect: wake a coalescer blocked on credit so it can
     /// finish the current batch as `Bypass` and reach the exit path
-    /// without waiting for acks that may never come. Called by the reader
-    /// thread *before* it drops `chunk_tx`, so the wake always precedes
-    /// the coalescer's `recv()` `Err`. Idempotent.
+    /// without waiting for acks. Called by the reader thread *before*
+    /// it drops `chunk_tx`, so the wake always precedes the coalescer's
+    /// `recv()` `Err`. Idempotent.
     fn begin_drain(&self) {
         let mut state = self.state.lock().unwrap();
         state.draining = true;
@@ -282,9 +266,8 @@ impl DataGate {
 
     /// A reattach replaces the consumer: acks for slices sent to the old
     /// page will never arrive, so drop every pending credit and wake the
-    /// coalescer. The seq counter is untouched (monotonic across
-    /// reattaches), and stale acks from the old page are no-ops because
-    /// their seqs are no longer pending.
+    /// coalescer. The seq counter is untouched, and stale acks from the
+    /// old page are no-ops because their seqs are no longer pending.
     fn reattach_reset(&self) {
         let mut state = self.state.lock().unwrap();
         state.pending.clear();
@@ -293,24 +276,22 @@ impl DataGate {
 }
 
 /// Encode one slice as the wire payload `"<seq>:<base64>"`. The base64
-/// alphabet contains no `:`, so the renderer splits unambiguously on the
-/// first colon.
+/// alphabet contains no `:`, so the renderer splits unambiguously on
+/// the first colon.
 fn encode_data_slice(seq: u64, slice: &[u8]) -> String {
     format!("{seq}:{}", BASE64_STANDARD.encode(slice))
 }
 
-/// Upper bound on a single OSC 7 payload; anything longer aborts the scan
-/// (guards against a stray `\x1b]7;` swallowing the stream).
+/// Upper bound on a single OSC 7 payload; anything longer aborts the
+/// scan (guards against a stray `\x1b]7;` swallowing the stream).
 const OSC7_MAX_PAYLOAD: usize = 4096;
 
-/// F1/F16: incremental scanner for OSC 7 (`ESC ] 7 ; file://host/path BEL/ST`),
-/// the shell's way of reporting its working directory. No built-in shell emits
-/// it natively under ConPTY; `shells::with_cwd_hook` adds a hook to each (a
-/// `prompt` wrapper for pwsh/wps, a prompt template for cmd, a bash
-/// `PROMPT_COMMAND` hook for WSL), and any shell with integration of its own
-/// works without changes here.
-///
-/// Stateful by design: ConPTY hands the reader arbitrary chunks, so a
+/// Incremental scanner for OSC 7 (`ESC ] 7 ; file://host/path BEL/ST`),
+/// the shell's way of reporting its working directory. No built-in
+/// shell emits it natively under ConPTY; `shells::with_cwd_hook` adds
+/// a hook to each, and any shell with integration of its own works
+/// without changes here.
+/// Stateful by design: the reader delivers arbitrary chunks, so a
 /// sequence can split across them — including between `\x1b` and `]`.
 pub struct Osc7Scanner {
     state: OscState,
@@ -318,36 +299,29 @@ pub struct Osc7Scanner {
 }
 
 enum OscState {
-    /// Looking for `\x1b`.
     Idle,
-    /// Saw `\x1b`, expecting `]`.
     Esc,
-    /// Saw `\x1b]`, expecting `7`.
     Bracket,
-    /// Saw `\x1b]7`, expecting `;`.
     Start,
-    /// Collecting the payload until BEL or `ESC \`.
     Payload,
-    /// Payload saw `ESC`; next byte must be `\` (end) or the sequence aborts.
     PayloadEsc,
 }
 
 impl Osc7Scanner {
     pub fn new() -> Self {
-        Self { state: OscState::Idle, payload: Vec::new() }
+        Self {
+            state: OscState::Idle,
+            payload: Vec::new(),
+        }
     }
 
-    /// Feed one reader chunk; returns every cwd path parsed out of complete
-    /// OSC 7 sequences in it (usually none, occasionally one).
     pub fn scan(&mut self, chunk: &[u8]) -> Vec<String> {
         // Fast path: while idle, a chunk with no `ESC` cannot start a
-        // sequence, so skip the byte loop entirely (`contains` uses memchr).
-        // Only valid when idle — mid-sequence states (`Esc`, `Payload`, …)
-        // must still scan `ESC`-free chunks to advance / collect the payload.
+        // sequence, so skip the byte loop entirely. Only valid when idle
+        // — mid-sequence states must still scan `ESC`-free chunks.
         if matches!(self.state, OscState::Idle) && !chunk.contains(&0x1b) {
             return Vec::new();
         }
-        // Lazy: most scanned chunks yield nothing, so don't allocate.
         let mut found: Option<Vec<String>> = None;
         for &b in chunk {
             match self.state {
@@ -357,10 +331,18 @@ impl Osc7Scanner {
                     }
                 }
                 OscState::Esc => {
-                    self.state = if b == b']' { OscState::Bracket } else { OscState::Idle };
+                    self.state = if b == b']' {
+                        OscState::Bracket
+                    } else {
+                        OscState::Idle
+                    };
                 }
                 OscState::Bracket => {
-                    self.state = if b == b'7' { OscState::Start } else { OscState::Idle };
+                    self.state = if b == b'7' {
+                        OscState::Start
+                    } else {
+                        OscState::Idle
+                    };
                 }
                 OscState::Start => {
                     if b == b';' {
@@ -410,17 +392,17 @@ impl Default for Osc7Scanner {
     }
 }
 
-/// `file://host/path` payload → a usable cwd, or `None` when it is not one we
-/// can use. Only the empty-host form (`file:///...`) is accepted: a non-empty
-/// host means a remote path with no local mapping. Two shapes are recognised:
+/// `file://host/path` payload → a usable cwd, or `None` when it is not
+/// one we can use. Only the empty-host form (`file:///...`) is
+/// accepted: a non-empty host means a remote path with no local
+/// mapping. Two shapes are recognised:
+/// - **Windows drive path** (`C:/...` or `C:\...`): backslashes
+///   normalised to `/`.
+/// - **Unix path** (`file:///home/...`, the WSL hook): the leading `/`
+///   consumed as the authority separator is restored.
 ///
-/// - **Windows drive path** (`C:/...` or `C:\...` — cmd.exe's `$P` emits
-///   backslashes): returned with backslashes normalised to `/`.
-/// - **Unix path** (`file:///home/...`, the WSL hook): the leading `/` was
-///   consumed as the authority separator, so it is restored (`/home/...`).
-///
-/// The path is percent-decoded (lenient: an invalid `%xx` stays literal). UNC
-/// paths (`\\server\share`) and anything else are skipped.
+/// The path is percent-decoded (lenient: an invalid `%xx` stays
+/// literal). UNC paths and anything else are skipped.
 fn parse_osc7_payload(payload: &[u8]) -> Option<String> {
     let s = std::str::from_utf8(payload).ok()?;
     let rest = s.strip_prefix("file://")?;
@@ -430,11 +412,11 @@ fn parse_osc7_payload(payload: &[u8]) -> Option<String> {
     }
     let path = percent_decode(&rest[slash + 1..])?;
     let bytes = path.as_bytes();
-    // Windows drive path: `C:/...` or `C:\...` (cmd.exe's `$P`).
+    // Windows drive path: `C:/...` or `C:\...`.
     if bytes.len() >= 3 && bytes[1] == b':' && (bytes[2] == b'/' || bytes[2] == b'\\') {
         return Some(path.replace('\\', "/"));
     }
-    // Unix path (WSL): `file:///home/...` — restore the leading `/` that was
+    // Unix path (WSL): `file:///home/...` — restore the leading `/`
     // consumed as the authority separator. UNC (`\\...`) is not a Unix path.
     if slash == 0 && !bytes.is_empty() && bytes[0] != b'/' && bytes[0] != b'\\' {
         return Some(format!("/{path}"));
@@ -448,22 +430,27 @@ fn percent_decode(s: &str) -> Option<String> {
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i] == b'%' && i + 2 < bytes.len() {
-            match (
+            if let (Some(hi), Some(lo)) = (
                 (bytes[i + 1] as char).to_digit(16),
                 (bytes[i + 2] as char).to_digit(16),
             ) {
-                (Some(hi), Some(lo)) => {
-                    out.push((hi * 16 + lo) as u8);
-                    i += 3;
-                    continue;
-                }
-                _ => {} // literal '%'
+                out.push((hi * 16 + lo) as u8);
+                i += 3;
+                continue;
             }
+            // Invalid `%xx`: fall through so the '%' stays literal.
         }
         out.push(bytes[i]);
         i += 1;
     }
     String::from_utf8(out).ok()
+}
+
+/// Kill a just-spawned child on a post-spawn setup failure. The
+/// vendored `portable-pty` `Child` has no `Drop`, so an early return
+/// here would orphan a live shell.
+fn kill_spawned_child(killer: &mut Box<dyn ChildKiller + Send + Sync>) {
+    let _ = killer.kill();
 }
 
 fn now_ms() -> u64 {
@@ -473,47 +460,41 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// The two Channels a terminal pushes into. Held behind a `Mutex` so a
-/// remounted component can swap them without restarting the PTY (plan §3.3.2).
+/// The two Channels a terminal pushes into, behind a `Mutex` so a
+/// remounted component can swap them without restarting the PTY.
+/// Output is `"<seq>:<base64>"`, **not** raw bytes: raw payloads travel
+/// as JSON byte arrays (or a fetch round-trip) and parse laggy, while
+/// base64 is a single string decoded natively. The seq is the ack
+/// credit-window key; `MAX_BATCH` keeps the JSON form under 8192 bytes.
 #[derive(Clone)]
 pub struct Sinks {
-    /// Terminal output as `"<seq>:<base64>"` (issue #58), **not** raw
-    /// bytes. Tauri delivers a raw payload (`Channel<Response>` with
-    /// `Vec<u8>`) either as a JSON array of byte literals (< 1 KiB) or
-    /// through a fetch round-trip whose response is serialized the same
-    /// way (larger) — a ~320 KB numeric literal per 64 KiB batch that V8
-    /// parses one number at a time, which made output visibly laggy. A
-    /// base64 string is a single string literal, decoded natively on the
-    /// JS side (`electronAPICompat.js`). The seq prefix is the ack
-    /// credit-window key: the renderer acks each seq after `terminal.write`
-    /// parses it, and slices are capped at `MAX_BATCH` so the JSON form
-    /// stays under Tauri's 8192-byte direct-`eval` threshold.
     pub data: Channel<String>,
     pub exit: Channel<ExitEvent>,
 }
 
-/// Payload of the terminal-exit event. The renderer only cares that it fired;
-/// the code is here for debugging.
+/// Payload of the terminal-exit event. The renderer only cares that
+/// it fired; the code is here for debugging.
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExitEvent {
     pub exit_code: Option<i32>,
 }
 
-/// Messages the owner thread accepts.
 pub enum PtyCmd {
     Write(Vec<u8>),
-    Resize { cols: u16, rows: u16 },
-    /// The shell exited on its own: drop the master so the reader can drain.
+    Resize {
+        cols: u16,
+        rows: u16,
+    },
     ChildExited,
-    /// Explicit close: same teardown, but no exit event is emitted because the
-    /// renderer has already unmounted the component.
+    /// Explicit close: same teardown, but no exit event is emitted because
+    /// the renderer has already unmounted the component.
     Close,
 }
 
 pub struct Terminal {
-    /// Identity of the shell, kept for diagnostics: the M1 orphan-process
-    /// check (plan §7 criterion 5) compares these against what is left running.
+    /// Identity of the shell, kept for diagnostics: the orphan-process
+    /// check compares these against what is left running.
     #[allow(dead_code)]
     pub id: String,
     #[allow(dead_code)]
@@ -522,87 +503,85 @@ pub struct Terminal {
     pub pid: u32,
     /// `child.clone_killer()`, taken before the child moved to the waiter.
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
-    /// Unix SessionReaper handle (issue #26), kept only when the shell's
-    /// session was successfully registered at spawn. `close()` kills the
-    /// whole session through it; `None` falls back to `killer` (the
+    /// Unix SessionReaper handle, kept only when the shell's session was
+    /// successfully registered at spawn. `close()` kills the whole
+    /// session through it; `None` falls back to `killer` (the
     /// portable-pty SIGHUP, which only reaches the shell itself).
     #[cfg(not(windows))]
     job: Option<Job>,
     tx: Sender<PtyCmd>,
     sinks: Arc<Mutex<Option<Sinks>>>,
-    /// Set by `close()`; tells the coalescer to stay quiet about the exit.
     closing: Arc<AtomicBool>,
-    /// Recent output kept for reattach replay (R12) — see `ReplayBuf`.
+    /// Set by `close()`; tells the coalescer to stay quiet about the exit.
     replay: Arc<Mutex<ReplayBuf>>,
-    /// Issue #58: live-slice seq counter + ack credit window. Held by the
-    /// coalescer (acquire), the `pty_data_ack` command (ack), the reader
-    /// (begin_drain on exit), and `close`/`reattach` (wake/reset).
+    /// Recent output kept for reattach replay — see `ReplayBuf`.
     gate: Arc<DataGate>,
-    /// F1: working directory reported by the shell via OSC 7 (see
-    /// [`Osc7Scanner`]), updated by the reader thread. `None` until the
-    /// shell reports one — split/new-tab then inherits nothing and spawns
-    /// in home, the pre-F1 behaviour. On Unix (issue #27) no hooks are
-    /// injected, so this is only a fallback if a shell emits OSC 7 itself.
+    /// Live-slice seq counter + ack credit window. Held by the coalescer
+    /// (acquire), the `pty_data_ack` command (ack), the reader
+    /// (`begin_drain` on exit), and `close`/`reattach` (wake/reset).
     cwd: Arc<Mutex<Option<String>>>,
-    /// Primary cwd source (see [`super::peb_cwd`]): on Windows the PEB for
-    /// `cmd` and `bash.exe` custom shells (Clink / an unhooked bash never
-    /// feed the OSC 7 tracker); on Unix every shell, via `/proc/<pid>/cwd`.
-    /// Computed once at spawn from the shell id / executable.
+    /// Primary cwd source (see [`super::peb_cwd`]): on Windows the PEB
+    /// for `cmd` and `bash.exe` custom shells; on Unix every shell, via
+    /// `/proc/<pid>/cwd`. Computed once at spawn from the shell id /
+    /// executable.
     peb_eligible: bool,
 }
 
 impl Terminal {
-    /// Point an existing terminal at new Channels (recreate-on-existing-id)
-    /// and replay, in order, everything produced after `since_ms` — the
-    /// timestamp of the renderer's last scrollback capture. The handshake
-    /// makes restored history and replay complementary by construction:
-    /// chunks at or before `since_ms` are already in the restored scrollback,
-    /// chunks after it were produced while no page was listening (page
-    /// reload — the R12 gap, HANDOFF "Known rough edges").
-    ///
-    /// Runs under the sinks lock: the coalescer's next flush (newer output)
-    /// needs the same lock, so replayed — older — chunks can never arrive
-    /// after live ones.
-    pub fn reattach(&self, sinks: Sinks, since_ms: Option<u64>) {
-        // Issue #58: the new page is a fresh consumer, so acks for slices
-        // sent to the old page will never arrive. Release every pending
-        // credit (gate before sinks, as in `flush`) so a coalescer blocked
-        // on the old page's window wakes and resumes against the new sinks
-        // instead of deadlocking. The seq counter is untouched.
+    /// Point an existing terminal at new Channels and replay, in order,
+    /// everything the renderer's last scrollback capture had not yet
+    /// acked. Restored scrollback and replay are complementary by
+    /// construction: chunks at or below the ack watermark are already
+    /// in the restored scrollback, chunks above it were produced while
+    /// no page was listening. `since_seq` is preferred; `since_ms` is the
+    /// wall-clock fallback for entries saved before seq watermarks.
+    /// Runs under the sinks lock: the coalescer's next flush (newer
+    /// output) needs the same lock, so replayed — older — chunks can
+    /// never arrive after live ones.
+    pub fn reattach(&self, sinks: Sinks, since_ms: Option<u64>, since_seq: Option<u64>) {
+        // The new page is a fresh consumer, so acks for slices sent to the
+        // old page will never arrive. Release every pending credit (gate
+        // before sinks, as in `flush`) so a coalescer blocked on the old
+        // page's window wakes and resumes against the new sinks.
         self.gate.reattach_reset();
         let mut guard = self.sinks.lock().unwrap();
-        if let Some(since) = since_ms {
-            // Clone out from under the replay lock before sending: sends are
-            // webview round-trips and must not hold the replay lock.
-            let replayed: Vec<Vec<u8>> = self
-                .replay
+        // Clone out from under the replay lock before sending: sends are
+        // webview round-trips and must not hold the replay lock.
+        let replayed: Vec<Vec<u8>> = if let Some(since_seq) = since_seq {
+            self.replay
                 .lock()
                 .unwrap()
-                .newer_than(since)
-                .map(|(_, payload)| payload.clone())
-                .collect();
-            // Replay bypasses the credit window: it is bounded by
-            // REPLAY_MAX_BYTES (256 KiB) and must not stall behind live
-            // acks. Replay entries are already ≤ MAX_BATCH (recorded per
-            // slice by `flush`); the chunk loop is a defensive bound for
-            // any entry recorded otherwise. Bypass seqs come from the
-            // shared counter, so they stay monotonic with live seqs, and
-            // acks for them are no-ops (never in `pending`).
-            'replay: for payload in &replayed {
-                for slice in payload.chunks(MAX_BATCH) {
-                    let seq = self.gate.next_seq_bypass();
-                    if sinks.data.send(encode_data_slice(seq, slice)).is_err() {
-                        break 'replay; // Page is gone again; nothing more to do.
-                    }
+                .newer_than_seq(since_seq)
+                .map(|(_, _, payload)| payload.clone())
+                .collect()
+        } else if let Some(since_ms) = since_ms {
+            self.replay
+                .lock()
+                .unwrap()
+                .newer_than_ms(since_ms)
+                .map(|(_, _, payload)| payload.clone())
+                .collect()
+        } else {
+            Vec::new()
+        };
+        // Replay bypasses the credit window: it is bounded by
+        // `REPLAY_MAX_BYTES` and must not stall behind live acks. Replay
+        // entries are already ≤ `MAX_BATCH`; the chunk loop is a defensive
+        // bound. Bypass seqs come from the shared counter, so they stay
+        // monotonic with live seqs, and acks for them are no-ops.
+        'replay: for payload in &replayed {
+            for slice in payload.chunks(MAX_BATCH) {
+                let seq = self.gate.next_seq_bypass();
+                if sinks.data.send(encode_data_slice(seq, slice)).is_err() {
+                    break 'replay; // Page is gone again; nothing more to do.
                 }
             }
         }
         *guard = Some(sinks);
     }
 
-    /// Issue #58: the renderer parsed the slice with `seq` (xterm's write
-    /// callback fired). Release one credit; unknown/duplicate/bypass seqs
-    /// are harmless no-ops, as are acks for a closed session.
+    /// The renderer parsed the slice with `seq`. Release one credit;
+    /// unknown/duplicate/bypass seqs are harmless no-ops.
     pub fn ack_data(&self, seq: u64) {
         self.gate.ack(seq);
     }
@@ -615,21 +594,18 @@ impl Terminal {
         let _ = self.tx.send(PtyCmd::Resize { cols, rows });
     }
 
-    /// Close the ConPTY and kill the shell as a backup. The result of `kill()`
-    /// is deliberately ignored — it must never become the command's `error`
-    /// (plan §2.3, §2.6 P2).
-    ///
-    /// Unix (issue #26): kill the shell's whole session (shell, background and
-    /// stopped jobs) through the SessionReaper instead of portable-pty's
-    /// SIGHUP-to-the-shell killer. Falls back to that killer only when the
-    /// session was not registered at spawn.
+    /// Close the ConPTY and kill the shell as a backup. The result of
+    /// `kill()` is deliberately ignored — it must never become the
+    /// command's `error`.
+    /// Unix: kill the shell's whole session through the SessionReaper
+    /// instead of portable-pty's SIGHUP-to-the-shell killer. Falls back
+    /// to that killer only when the session was not registered.
     pub fn close(&self) {
         self.closing.store(true, Ordering::SeqCst);
-        // Issue #58: wake a coalescer blocked on the ack credit window so
-        // it exits promptly instead of waiting for acks from a page that
-        // is going away. Done before the owner teardown; `flush` with a
-        // closed gate stops sending and the reader still drains to the
-        // (bypass) exit flush.
+        // Wake a coalescer blocked on the ack credit window so it exits
+        // promptly instead of waiting for acks from a page that is going
+        // away. Done before the owner teardown; `flush` with a closed gate
+        // stops sending and the reader still drains to the exit flush.
         self.gate.close();
         let _ = self.tx.send(PtyCmd::Close);
         #[cfg(not(windows))]
@@ -642,18 +618,15 @@ impl Terminal {
         let _ = self.killer.lock().unwrap().kill();
     }
 
-    /// F1: the shell's current working directory. Read by
-    /// `get_terminal_cwd` so a split can inherit it.
-    ///
+    /// The shell's current working directory, for a split to inherit.
     /// Windows: PEB-eligible shells (`cmd`, `bash.exe` custom shells) are
     /// queried live from the child process's PEB — `cd` is visible on the
     /// next call and Clink / rc-file interference cannot hide it. If the
-    /// PEB read fails, fall back to the OSC 7 tracker; all other shells use
-    /// the tracker alone (PowerShell's PEB never tracks `Set-Location`).
-    ///
-    /// Unix (issue #27): every shell is eligible and the cwd comes from
-    /// `/proc/<pid>/cwd`; the OSC 7 tracker remains the fallback when the
-    /// process is gone or the proc entry is unreadable.
+    /// PEB read fails, fall back to the OSC 7 tracker; all other shells
+    /// use the tracker alone (PowerShell's PEB never tracks
+    /// `Set-Location`).
+    /// Unix: every shell is read live from `/proc/<pid>/cwd`; the OSC 7
+    /// tracker remains the fallback when the process is gone.
     pub fn cwd(&self) -> Option<String> {
         if self.peb_eligible {
             if let Some(cwd) = super::peb_cwd::query_process_cwd(self.pid) {
@@ -664,39 +637,20 @@ impl Terminal {
     }
 }
 
-/// Issue #55: push-based cwd tracking. The renderer used to poll
-/// `get_terminal_cwd` every 500 ms for the focused terminal only
-/// (117–120 req/min, 47-ipc.md); a per-terminal watcher thread now polls
-/// the *same* source as [`Terminal::cwd`] — `/proc/<pid>/cwd` on Unix,
-/// PEB/OSC 7 on Windows — at the same 500 ms cadence and emits only when
-/// the resolved cwd changes, so steady-state renderer requests drop to
-/// change-only. No shell hooks are added on Unix (issue #27 semantics are
-/// preserved verbatim), and the watcher never touches the PTY hot path:
-/// it does not hold the sinks or manager locks while polling or emitting
-/// (the only lock taken is `cwd`'s, briefly, inside `Terminal::cwd`), and
-/// it runs on its own thread via `AppHandle::emit`.
-///
-/// Decision evidence (47-ipc.md, measured 2026-12-27 in `/tmp`):
-/// `readlink("/proc/self/cwd")` costs ~2.3 µs/op and `stat` ~1.7 µs/op,
-/// so 8 terminals at 2/s is ~37 µs/s of CPU — four orders below the old
-/// IPC traffic. A thread sleeping 500 ms is free. Shell-hook/OSC 7
-/// injection on Unix would instead risk rc-file interference, miss
-/// custom shells, and change startup for no measured gain; the watcher
-/// covers every shell the pull path covers, because it *is* the pull
-/// path, sampled. Nested `su`/`ssh` report the spawned shell's cwd, as
-/// before — unchanged semantics, not a regression.
+/// Push-based cwd tracking: a per-terminal watcher polls the *same*
+/// source as [`Terminal::cwd`] at 500 ms and emits only on change.
+/// It never holds the sinks or manager locks while polling/emitting
+/// (only `cwd`'s, briefly), and runs on its own thread via
+/// `AppHandle::emit`. Nested `su`/`ssh` report the spawned shell's cwd.
 pub const TERMINAL_CWD_CHANGED_EVENT: &str = "terminal-cwd-changed";
 
-/// Same cadence as the renderer's old 500 ms StatusBar poll, so a `cd`
-/// shows up no later than before; the watcher coalesces any number of
-/// `cd`s inside one interval into at most one event (the latest).
 const CWD_WATCH_INTERVAL: Duration = Duration::from_millis(500);
 
-/// Payload of the `terminal-cwd-changed` event. `cwd` is always a string:
-/// a failed read (`None` from [`Terminal::cwd`]) is "unknown", never a
-/// change, so the watcher never emits a null that could clear a good
-/// displayed path on a transient PEB/proc failure. The first successful
-/// poll emits the initial cwd; afterwards only changes emit.
+/// Payload of the `terminal-cwd-changed` event. `cwd` is always a
+/// string: a failed read is "unknown", never a change, so the
+/// watcher never emits a null that could clear a good displayed
+/// path on a transient read failure. The first successful poll
+/// emits the initial cwd; afterwards only changes emit.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TerminalCwdChanged {
@@ -706,8 +660,8 @@ pub struct TerminalCwdChanged {
 
 /// Change-only decision for one watcher poll: emit `current` only when
 /// it is a real value different from the last emitted one. A `None`
-/// (unknown) never emits and never clears `last`, so a transient read
-/// failure cannot flicker the status bar; the first `Some` always emits.
+/// (unknown) never emits and never clears `last`; the first `Some`
+/// always emits.
 fn cwd_change_to_emit(last: &mut Option<String>, current: Option<String>) -> Option<String> {
     let next = current?;
     if last.as_deref() == Some(next.as_str()) {
@@ -718,12 +672,11 @@ fn cwd_change_to_emit(last: &mut Option<String>, current: Option<String>) -> Opt
 }
 
 /// The watcher loop, factored over the poll and emit closures so the
-/// change-only and generation-guard behaviour is unit-testable without a
-/// live shell or `AppHandle`. Checks `closing` and
-/// [`Manager::is_current`] before every poll and again before every
-/// emit, so a closed terminal stops at once and a recreated id (new
-/// generation/pid) is never emitted for — including a close that lands
-/// while the poll itself is running.
+/// change-only and generation-guard behaviour is unit-testable.
+/// Checks `closing` and [`Manager::is_current`] before every poll
+/// and again before every emit, so a closed terminal stops at once
+/// and a recreated id (new generation/pid) is never emitted for —
+/// including a close that lands while the poll itself is running.
 fn run_cwd_watcher<F, E>(
     terminal: Arc<Terminal>,
     manager: Manager,
@@ -747,9 +700,8 @@ fn run_cwd_watcher<F, E>(
             continue;
         };
         // Re-check before emitting: a close (or a recreate of the id)
-        // that landed while `poll()` was running must not still emit
-        // for the old generation — the pre-poll check alone leaves
-        // exactly that window.
+        // that landed while `poll()` was running must not still emit for
+        // the old generation — the pre-poll check alone leaves that window.
         if terminal.closing.load(Ordering::SeqCst)
             || !manager.is_current(&terminal.id, terminal.generation, terminal.pid)
         {
@@ -760,11 +712,11 @@ fn run_cwd_watcher<F, E>(
     }
 }
 
-/// Start the cwd watcher for a freshly installed terminal. Called by
-/// `create_terminal` only after [`Manager::install`] succeeds (a spawn
-/// closed mid-flight gets no watcher; an `existed:true` reattach reuses
-/// the terminal's original watcher). Spawn failure is non-fatal: the
-/// one-shot `get_terminal_cwd` still works, push is best-effort.
+/// Start the cwd watcher for a freshly installed terminal. Called
+/// only after [`Manager::install`] succeeds (a spawn closed mid-flight
+/// gets no watcher; an `existed:true` reattach reuses the original).
+/// Spawn failure is non-fatal: the one-shot `get_terminal_cwd` still
+/// works, push is best-effort.
 pub fn start_cwd_watcher(app: &tauri::AppHandle, manager: &Manager, terminal: &Arc<Terminal>) {
     let terminal = Arc::clone(terminal);
     let manager = manager.clone();
@@ -792,8 +744,8 @@ pub fn start_cwd_watcher(app: &tauri::AppHandle, manager: &Manager, terminal: &A
         });
 }
 
-/// Read one chunk from the Unix master fd. `EIO` means the last slave closed —
-/// the same EOF convention as the vendored `PtyFd`.
+/// Read one chunk from the Unix master fd. `EIO` means the last slave
+/// closed — the same EOF convention as the vendored `PtyFd`.
 #[cfg(not(windows))]
 fn read_pty_chunk(reader: &mut std::fs::File, buf: &mut [u8]) -> std::io::Result<usize> {
     loop {
@@ -806,7 +758,8 @@ fn read_pty_chunk(reader: &mut std::fs::File, buf: &mut [u8]) -> std::io::Result
     }
 }
 
-/// OSC 7 scan + forward one reader chunk; `false` means the coalescer is gone.
+/// OSC 7 scan + forward one reader chunk; `false` means the coalescer
+/// is gone.
 #[cfg(not(windows))]
 fn forward_pty_chunk(
     chunk: &[u8],
@@ -825,23 +778,22 @@ pub fn spawn(
     id: String,
     generation: u64,
     shell: &ShellDef,
-    // F1/F16: explicit spawn directory (inherited from the terminal being
-    // split off). `None` keeps the shell default — home. For a Windows shell
-    // the caller validates it is a real directory; for WSL it may be a Linux
-    // path, which `with_cwd_hook` bakes into the spawn hook as a `cd` (it is
-    // not a valid CreateProcess cwd, so it is skipped below).
+    // Explicit spawn directory (inherited from the terminal being
+    // split off). `None` keeps the shell default — home. For a Windows
+    // shell the caller validates it is a real directory; for WSL it may
+    // be a Linux path, baked into the spawn hook as a `cd` (not a valid
+    // CreateProcess cwd, so it is skipped below).
     cwd: Option<&str>,
-    // Shared sink holder — the same `Arc` the manager's `Starting` slot holds,
-    // so a recreate landing mid-spawn swaps the Channels and the coalescer
-    // below picks them up on its next flush (plan §3.3.1).
+    // Shared sink holder — the same `Arc` the manager's `Starting` slot
+    // holds, so a recreate landing mid-spawn swaps the Channels and the
+    // coalescer picks them up on its next flush.
     sinks: super::manager::SinksHolder,
     initial: PtySize,
     manager: Manager,
-    // App-wide job (D22): the shell and everything it spawns are killed when
+    // App-wide job: the shell and everything it spawns are killed when
     // the app process ends. `None` = job creation failed at startup; the
-    // spawn still succeeds (behaviour degrades to the pre-job case).
+    // spawn still succeeds (behaviour degrades).
     job: Option<&Job>,
-    // Where `app.log` lives — job-assignment failures are logged there.
     log_dir: &std::path::Path,
 ) -> Result<Arc<Terminal>, String> {
     let pty_system = native_pty_system();
@@ -849,24 +801,20 @@ pub fn spawn(
         .openpty(initial)
         .map_err(|e| format!("openpty failed: {e}"))?;
 
-    // `CommandBuilder` starts from the process environment, so this only adds
-    // or overrides. `TERM` is set by hand because, unlike node-pty, there is no
-    // `name` option to derive it from (plan §2.3, R6). This is the interactive
-    // non-login shell (no `-l`; matching Electron Linux `args: []`), so
-    // `TERM`/`COLORTERM` advertise a 256-colour truecolor terminal before any
-    // `shell.env` overrides.
-    // PEB/proc eligibility (Windows cmd / bash.exe, every Unix shell): decided
-    // on the un-hooked shell — `with_cwd_hook` never rewrites id or executable.
+    // `CommandBuilder` starts from the process environment, so this only
+    // adds or overrides. `TERM` is set by hand because there is no
+    // `name` option to derive it from. This is the interactive
+    // non-login shell (no `-l`), so `TERM`/`COLORTERM` advertise a
+    // 256-colour truecolor terminal before any `shell.env` overrides.
     let peb_eligible = super::peb_cwd::peb_cwd_eligible(&shell.id, &shell.executable);
-    // F1/F16: on Windows each built-in shell gets an OSC 7 cwd hook so splits
-    // can inherit the directory; `inherited_cwd` (a split's source dir) is
-    // baked into the WSL hook as a `cd`. Custom shells are used verbatim (no
-    // hook, F11). Unix (#27): no hook is added — cwd is read from /proc.
+    // PEB/proc eligibility (Windows cmd / bash.exe, every Unix shell):
+    // decided on the un-hooked shell — `with_cwd_hook` never rewrites
+    // id or executable.
     let mut shell = shells::with_cwd_hook(shell, cwd);
-    // `ft` shortcut (Unix built-ins only): bash via a `--rcfile` that
-    // sources the user's `.bashrc`, fish via `--init-command` after its
-    // config loads. `sh`/`zsh` go through env below. Custom shells keep
-    // their args verbatim (F11, as for cwd hooks).
+    // On Windows each built-in shell gets an OSC 7 cwd hook so splits
+    // can inherit the directory; `inherited_cwd` is baked into the WSL
+    // hook as a `cd`. Custom shells are used verbatim (no hook). Unix:
+    // no hook is added — cwd is read from /proc.
     #[cfg(not(windows))]
     match shell.id.as_str() {
         // Only the default interactive spawn (empty args): a `-c` command
@@ -877,26 +825,27 @@ pub fn spawn(
             }
         }
         "fish" if shell.args.is_empty() => {
-            shell.args = vec![
-                "--init-command".to_owned(),
-                shells::FT_FISH_INIT.to_owned(),
-            ];
+            shell.args = vec!["--init-command".to_owned(), shells::FT_FISH_INIT.to_owned()];
         }
         _ => {}
     }
     let mut cmd = CommandBuilder::new(&shell.executable);
     cmd.args(&shell.args);
-    // F16 (Windows): a Linux cwd (WSL inheritance) is not a valid CreateProcess
-    // cwd — `with_cwd_hook` already baked it into the hook as a `cd`, so skip
-    // `cmd.cwd` and let the shell default apply. Unix (#27): an inherited cwd
-    // is an ordinary absolute path and is passed straight to `cmd.cwd`.
+    // A Linux cwd (WSL inheritance) is not a valid CreateProcess cwd
+    // — `with_cwd_hook` already baked it into the hook as a `cd`, so
+    // skip `cmd.cwd` and let the shell default apply. On Unix an
+    // inherited cwd is passed straight to `cmd.cwd`.
     let cwd = match cwd {
         #[cfg(windows)]
         Some(c) if c.starts_with('/') => None,
         Some(c) => Some(c.to_owned()),
         None => {
             let resolved = shells::resolve_env_variables(&shell.cwd);
-            if resolved.is_empty() { None } else { Some(resolved) }
+            if resolved.is_empty() {
+                None
+            } else {
+                Some(resolved)
+            }
         }
     };
     if let Some(cwd) = cwd {
@@ -905,8 +854,8 @@ pub fn spawn(
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
     // `ft` shortcut: the absolute path of this binary, so injected shell
-    // functions can invoke it even when the install dir is not on PATH
-    // (Windows NSIS). Set before `shell.env`, so a profile can override it.
+    // functions can invoke it even when the install dir is not on PATH.
+    // Set before `shell.env`, so a profile can override it.
     if let Ok(exe) = std::env::current_exe() {
         // WSL's `ft` needs the Windows path in `/mnt/<drive>/…` form.
         #[cfg(windows)]
@@ -933,16 +882,18 @@ pub fn spawn(
         }
         "zsh" => {
             if let Some(home) = std::env::var_os("HOME").filter(|h| !h.is_empty()) {
-                if let Some(dotdir) = shells::prepare_zsh_dotdir(log_dir, std::path::Path::new(&home)) {
+                if let Some(dotdir) =
+                    shells::prepare_zsh_dotdir(log_dir, std::path::Path::new(&home))
+                {
                     cmd.env("ZDOTDIR", dotdir);
                 }
             }
         }
         _ => {}
     }
-    // Issue #27: advertise the selected shell to the shell (and its children)
-    // as `SHELL`, resolved to an absolute path (bare executables through
-    // PATH). Set before `shell.env`, so a profile can still override it.
+    // Advertise the selected shell to the shell (and its children) as
+    // `SHELL`, resolved to an absolute path. Set before `shell.env`,
+    // so a profile can still override it.
     #[cfg(not(windows))]
     {
         let selected = shells::resolve_executable(&shell.executable);
@@ -950,11 +901,11 @@ pub fn spawn(
             cmd.env("SHELL", selected);
         }
     }
-    // Unix: non-login shells never run `~/.profile`, so the inherited
+    // Non-login shells never run `~/.profile`, so the inherited
     // desktop-session `PATH` may lack `$HOME/.local/bin` / `$HOME/bin`
-    // (e.g. a per-user `oh-my-posh` install that `~/.bashrc` inits). Prepend
-    // those dirs when present — before `shell.env`, so a profile can still
-    // override `PATH`. Windows shells use the inherited registry `PATH`.
+    // (e.g. a per-user tool installed in `~/.local/bin`). Prepend those
+    // dirs when present — before `shell.env`, so a profile can still
+    // override `PATH`.
     #[cfg(not(windows))]
     if let Some(path) = shells::augment_user_bin_path() {
         cmd.env("PATH", path);
@@ -967,31 +918,43 @@ pub fn spawn(
         .slave
         .spawn_command(cmd)
         .map_err(|e| format!("spawn failed: {e}"))?;
-    // The slave shares the master's `Arc<Mutex<Inner>>`, and that `Inner` is
-    // what owns the pseudo console. Dropping the master therefore only runs
-    // `ClosePseudoConsole` — and so only gives the reader its EOF — once the
-    // slave is gone too. See the reader test at the bottom of this file.
+    // The slave shares the master's `Arc<Mutex<Inner>>`, and that `Inner`
+    // owns the pseudo console. Dropping the master therefore only runs
+    // `ClosePseudoConsole` — and so only gives the reader its EOF —
+    // once the slave is gone too.
     drop(pair.slave);
+
+    // Taken before any fallible setup: every error below must kill the
+    // child, and the waiter takes the child itself only at the end.
+    let mut killer = child.clone_killer();
 
     // Both handles must be taken before the master moves to the owner thread.
     #[cfg(windows)]
-    let reader = pair
-        .master
-        .try_clone_reader()
-        .map_err(|e| format!("try_clone_reader failed: {e}"))?;
-    // Unix (issue #26): a plain blocking read on the master never returns while
-    // a background job still holds the slave, so `wait()`/the exit event would
-    // never fire. The reader gets its own close-on-exec dup of the master fd
-    // and polls it together with a wakeup socket the owner signals whenever it
-    // stops (ChildExited after `wait()` returns, or Close).
+    let reader = match pair.master.try_clone_reader() {
+        Ok(reader) => reader,
+        Err(e) => {
+            kill_spawned_child(&mut killer);
+            return Err(format!("try_clone_reader failed: {e}"));
+        }
+    };
+    // Unix: a plain blocking read on the master never returns while a
+    // background job still holds the slave, so `wait()`/the exit event
+    // would never fire. The reader gets its own dup of the master fd
+    // and polls it together with a wakeup socket the owner signals
+    // whenever it stops (`ChildExited` after `wait()` returns, or
+    // `Close`).
     #[cfg(not(windows))]
     let (reader, wake_tx, wake_rx) = {
-        let raw = pair
-            .master
-            .as_raw_fd()
-            .ok_or_else(|| "master has no raw fd".to_owned())?;
+        let raw = match pair.master.as_raw_fd() {
+            Some(raw) => raw,
+            None => {
+                kill_spawned_child(&mut killer);
+                return Err("master has no raw fd".to_owned());
+            }
+        };
         let fd = unsafe { libc::fcntl(raw, libc::F_DUPFD_CLOEXEC, 0) };
         if fd < 0 {
+            kill_spawned_child(&mut killer);
             return Err(format!(
                 "fcntl(F_DUPFD_CLOEXEC) on master failed: {}",
                 std::io::Error::last_os_error()
@@ -999,25 +962,30 @@ pub fn spawn(
         }
         // SAFETY: `fd` is a fresh descriptor owned by this File.
         let reader = unsafe { std::fs::File::from_raw_fd(fd) };
-        let (wake_tx, wake_rx) =
-            UnixStream::pair().map_err(|e| format!("wakeup socket failed: {e}"))?;
+        let (wake_tx, wake_rx) = match UnixStream::pair() {
+            Ok(pair) => pair,
+            Err(e) => {
+                kill_spawned_child(&mut killer);
+                return Err(format!("wakeup socket failed: {e}"));
+            }
+        };
         (reader, wake_tx, wake_rx)
     };
-    let writer = pair
-        .master
-        .take_writer()
-        .map_err(|e| format!("take_writer failed: {e}"))?;
+    let writer = match pair.master.take_writer() {
+        Ok(writer) => writer,
+        Err(e) => {
+            kill_spawned_child(&mut killer);
+            return Err(format!("take_writer failed: {e}"));
+        }
+    };
 
-    let killer = child.clone_killer();
     let pid = child.process_id().unwrap_or(0);
 
-    // Job Object (D22): job membership is inherited, so a shell's detached
-    // grandchildren (`Start-Process` with its own console — the one case that
-    // survived an app kill) are killed with it. Done immediately after spawn:
-    // the shell's startup output takes far longer than this assignment, so
-    // nothing can escape the job in practice. Failure is non-fatal — log and
-    // carry on. Windows-only: the assignment needs the child's raw process
-    // handle.
+    // Job Object: job membership is inherited, so a shell's detached
+    // grandchildren are killed with it. Done immediately after spawn:
+    // the shell's startup output takes far longer than this assignment,
+    // so nothing can escape the job in practice. Failure is non-fatal.
+    // Windows-only: the assignment needs the child's raw process handle.
     #[cfg(windows)]
     if let Some(job) = job {
         match child.as_raw_handle() {
@@ -1035,9 +1003,9 @@ pub fn spawn(
             ),
         }
     }
-    // Unix (issue #26): register the shell's session with the SessionReaper.
-    // Keep a clone on the terminal only when registration succeeded; if it
-    // failed or there is no job, `close()` falls back to portable-pty's killer.
+    // Unix: register the shell's session with the SessionReaper.
+    // Keep a clone on the terminal only when registration succeeded;
+    // otherwise `close()` falls back to portable-pty's killer.
     #[cfg(not(windows))]
     let job_for_terminal = match job {
         Some(job) => match job.assign(pid) {
@@ -1057,10 +1025,9 @@ pub fn spawn(
     let (chunk_tx, chunk_rx) = sync_channel::<Vec<u8>>(64);
     let exit_code: Arc<Mutex<Option<i32>>> = Arc::new(Mutex::new(None));
     let closing = Arc::new(AtomicBool::new(false));
-    // `sinks` is the caller's shared holder, used as-is: a mid-spawn swap by a
-    // recreate is visible to the coalescer without any further plumbing.
+    // `sinks` is the caller's shared holder, used as-is: a mid-spawn swap
+    // by a recreate is visible to the coalescer without further plumbing.
 
-    // ── owner: the only thread that touches the master and the writer ──────
     {
         let mut writer = Some(writer);
         let master = pair.master;
@@ -1086,16 +1053,14 @@ pub fn spawn(
                         PtyCmd::ChildExited | PtyCmd::Close => break,
                     }
                 }
-                // Unix (issue #26): wake the reader before dropping the
-                // master/writer. The reader drains whatever the master has
-                // buffered and stops even when a background job still holds
-                // the slave open.
+                // Unix: wake the reader before dropping the master/writer. The
+                // reader drains whatever the master has buffered and stops even
+                // when a background job still holds the slave open.
                 #[cfg(not(windows))]
                 {
                     let mut wake = &wake_tx;
-                    // `write_all` retries EINTR; the single byte always fits in
-                    // the socket buffer, so a lost wakeup cannot strand the
-                    // reader.
+                    // `write_all` retries EINTR; the single byte always fits in the
+                    // socket buffer, so a lost wakeup cannot strand the reader.
                     let _ = wake.write_all(&[1]);
                 }
                 // Dropping the master closes the ConPTY, which also ends a
@@ -1103,20 +1068,22 @@ pub fn spawn(
                 drop(writer);
                 drop(master);
             })
-            .map_err(|e| format!("owner thread: {e}"))?;
+            .map_err(|e| {
+                kill_spawned_child(&mut killer);
+                format!("owner thread: {e}")
+            })?;
     }
 
-    // F1: cwd reported by the shell (OSC 7), scanned off the raw output in
-    // the reader thread. The bytes themselves are passed through untouched —
-    // xterm.js consumes the OSC sequence, nothing is stripped here.
+    // Cwd reported by the shell (OSC 7), scanned off the raw output
+    // in the reader thread. The bytes themselves are passed through
+    // untouched — xterm.js consumes the OSC sequence.
     let cwd_tracker: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
 
-    // Issue #58: ack credit window for live slices (see `DataGate`).
-    // Created before the reader threads so each reader can call
-    // `begin_drain()` just before dropping `chunk_tx`.
+    // Ack credit window (see `DataGate`). Created before the reader
+    // threads so each reader can call `begin_drain()` just before
+    // dropping `chunk_tx`.
     let gate: Arc<DataGate> = Arc::new(DataGate::new());
 
-    // ── reader: master reads, forwarded to the coalescer ──────────────────
     {
         let mut scanner = Osc7Scanner::new();
         let cwd_for_reader = Arc::clone(&cwd_tracker);
@@ -1143,21 +1110,24 @@ pub fn spawn(
                             Err(_) => break,
                         }
                     }
-                    // Wake a coalescer blocked in `acquire()` first: it must
-                    // finish the current batch as Bypass before seeing the
-                    // disconnect, or the exit event could stall on acks.
-                    // Then chunk_tx drops, the coalescer's stop signal.
+                    // Wake a coalescer blocked in `acquire()` first: it must finish the
+                    // current batch as Bypass before seeing the disconnect, or the exit
+                    // event could stall on acks. Then `chunk_tx` drops, the stop signal.
                     gate_for_reader.begin_drain();
                     drop(chunk_tx);
                 })
-                .map_err(|e| format!("reader thread: {e}"))?;
+                .map_err(|e| {
+                    kill_spawned_child(&mut killer);
+                    format!("reader thread: {e}")
+                })?;
         }
-        // Unix (issue #26): poll the dup'd master fd together with the wakeup
-        // socket. The blocking read alone would never return while a
-        // background job holds the slave, so the shell's exit would never be
-        // reported. Master EOF only stops reading the master: the wake is the
-        // exit trigger, so the waiter has always stored `exit_code` before the
-        // reader disconnects. On wake, drain buffered output (bounded) and stop.
+        // Unix: poll the dup'd master fd together with the wakeup socket.
+        // The blocking read alone would never return while a background job
+        // holds the slave, so the shell's exit would never be reported.
+        // Master EOF only stops reading the master: the wake is the exit
+        // trigger, so the waiter has always stored `exit_code` before the
+        // reader disconnects. On wake, drain buffered output (bounded)
+        // and stop.
         #[cfg(not(windows))]
         {
             std::thread::Builder::new()
@@ -1168,8 +1138,16 @@ pub fn spawn(
                     let master_fd = reader.as_raw_fd();
                     let wake_fd = wake_rx.as_raw_fd();
                     let mut fds = [
-                        libc::pollfd { fd: master_fd, events: libc::POLLIN, revents: 0 },
-                        libc::pollfd { fd: wake_fd, events: libc::POLLIN, revents: 0 },
+                        libc::pollfd {
+                            fd: master_fd,
+                            events: libc::POLLIN,
+                            revents: 0,
+                        },
+                        libc::pollfd {
+                            fd: wake_fd,
+                            events: libc::POLLIN,
+                            revents: 0,
+                        },
                     ];
                     let mut buf = vec![0u8; READ_BUF];
                     let mut master_open = true;
@@ -1180,15 +1158,13 @@ pub fn spawn(
                             let ready = unsafe { libc::poll(fds.as_mut_ptr(), 2, -1) };
                             (ready, fds[0].revents != 0)
                         } else {
-                            // Master EOF/EIO: stop reading it; only the wake
-                            // can end the reader now.
+                            // Master EOF/EIO: stop reading it; only the wake can end the reader
+                            // now.
                             let ready = unsafe { libc::poll(&mut fds[1], 1, -1) };
                             (ready, false)
                         };
                         if ready < 0 {
-                            if std::io::Error::last_os_error().kind()
-                                == ErrorKind::Interrupted
-                            {
+                            if std::io::Error::last_os_error().kind() == ErrorKind::Interrupted {
                                 continue 'read;
                             }
                             break;
@@ -1197,14 +1173,13 @@ pub fn spawn(
                             continue;
                         }
                         let wake_ready = fds[1].revents != 0;
-                        // Master first: if output and wake are ready together,
-                        // the output must go out before the reader stops.
+                        // Master first: if output and wake are ready together, the output
+                        // must go out before the reader stops.
                         if master_open && master_ready {
                             match read_pty_chunk(&mut reader, &mut buf) {
-                                // EOF / EIO: the last slave closed. Keep the
-                                // terminal alive until the owner's wake — the
-                                // waiter stores `exit_code` before signalling
-                                // it, so the exit event carries the real code.
+                                // EOF / EIO: the last slave closed. Keep the terminal alive until
+                                // the owner's wake — the waiter stores `exit_code` before
+                                // signalling it, so the exit event carries the real code.
                                 Ok(0) => master_open = false,
                                 Ok(n) => {
                                     if !forward_pty_chunk(
@@ -1221,20 +1196,17 @@ pub fn spawn(
                         }
                         if wake_ready {
                             if !master_open {
-                                // Master already hit EOF/EIO; nothing left to
-                                // read, so the wake ends the reader at once.
+                                // Master already hit EOF/EIO; nothing left to read, so the wake
+                                // ends the reader at once.
                                 break 'read;
                             }
-                            // Owner/waiter stopped the terminal: drain what the
-                            // master has buffered right now (poll timeout 0),
-                            // then stop even though a survivor holds the slave.
-                            // Bounded by time and bytes: a survivor that keeps
-                            // writing would otherwise keep the master readable
-                            // forever and the reader would never drop
-                            // `chunk_tx` (no exit event). The shell's final
-                            // output was already written before `wait()`
-                            // returned, so it is in the buffer this drain reads
-                            // first, well inside the budget.
+                            // Owner/waiter stopped the terminal: drain what the master has
+                            // buffered right now (poll timeout 0), then stop even though a
+                            // survivor holds the slave. Bounded by time and bytes: a survivor
+                            // that keeps writing would otherwise keep the master readable
+                            // forever and the reader would never drop `chunk_tx` (no exit
+                            // event). The shell's final output was written before `wait()`
+                            // returned, so it is in the buffer this drain reads first.
                             let drain_start = std::time::Instant::now();
                             let mut drained = 0usize;
                             loop {
@@ -1279,30 +1251,33 @@ pub fn spawn(
                             break 'read;
                         }
                     }
-                    // `reader`, `wake_rx` and `chunk_tx` drop here; the
-                    // coalescer sees the disconnect and flushes any last
-                    // output before emitting the exit event.
-                    // Wake a coalescer blocked in `acquire()` first (see
-                    // the Windows reader): the wake must precede the
-                    // `chunk_tx` drop below, which is the stop signal.
+                    // `reader`, `wake_rx` and `chunk_tx` drop here; the coalescer sees
+                    // the disconnect and flushes any last output before the exit event.
+                    // Wake a coalescer blocked in `acquire()` first: the wake must
+                    // precede the `chunk_tx` drop below, which is the stop signal.
                     gate_for_reader.begin_drain();
                     drop(chunk_tx);
                 })
-                .map_err(|e| format!("reader thread: {e}"))?;
+                .map_err(|e| {
+                    kill_spawned_child(&mut killer);
+                    format!("reader thread: {e}")
+                })?;
         }
     }
 
-    // Replay buffer (R12): every flushed batch is recorded here, whether or
-    // not a renderer was listening — that is exactly the gap reattach fills.
+    // Replay buffer: every flushed batch is recorded here, whether or
+    // not a renderer was listening — that is exactly the gap reattach
+    // fills.
     let replay: Arc<Mutex<ReplayBuf>> = Arc::new(Mutex::new(ReplayBuf::new()));
 
-    // ── coalescer: the only thread that talks to the webview ───────────────
     {
         let sinks = Arc::clone(&sinks);
         let closing = Arc::clone(&closing);
         let exit_code = Arc::clone(&exit_code);
         let replay = Arc::clone(&replay);
         let gate = Arc::clone(&gate);
+        let coalescer_manager = manager.clone();
+        let coalescer_id = id.clone();
         std::thread::Builder::new()
             .name(format!("pty-coalescer-{id}"))
             .spawn(move || {
@@ -1310,43 +1285,47 @@ pub fn spawn(
                 loop {
                     match chunk_rx.recv() {
                         Ok(chunk) => {
-                            // Take ownership when the batch is empty instead of
-                            // copying the first chunk into a fresh buffer.
+                            // Take ownership when the batch is empty instead of copying the
+                            // first chunk into a fresh buffer.
                             if batch.is_empty() {
                                 batch = chunk;
                             } else {
                                 batch.extend_from_slice(&chunk);
                             }
-                            // Merge whatever else the reader already queued so
-                            // a burst becomes one message, not one per read.
+                            // Merge whatever else the reader already queued so a burst becomes
+                            // one message, not one per read.
                             while batch.len() < MAX_BATCH {
                                 match chunk_rx.try_recv() {
                                     Ok(more) => batch.extend_from_slice(&more),
                                     Err(_) => break,
                                 }
                             }
-                            // Drain done (or batch full): send immediately.
-                            // The old design waited for 50 ms of idle before
-                            // flushing, which held every keystroke echo and
-                            // every streaming burst in the queue (HANDOFF.md).
+                            // Drain done (or batch full): send immediately. Waiting for idle
+                            // before flushing held every keystroke echo and streaming burst
+                            // in the queue.
                             flush(&sinks, &mut batch, &replay, &gate, false);
                         }
                         Err(_) => {
-                            // The reader is gone: emit what is left, then the
-                            // exit event, so "last output, then exit" holds.
-                            // Bypass the credit window — a dead page must
-                            // never stall the exit event.
+                            // The reader is gone: emit what is left, then the exit event, so
+                            // "last output, then exit" holds. Bypass the credit window — a
+                            // dead page must never stall the exit event.
                             flush(&sinks, &mut batch, &replay, &gate, true);
                             emit_exit(&sinks, &closing, &exit_code);
+                            // The shell is gone: drop this generation's slot even if `install`
+                            // has not landed yet (a fast exit can outrun the waiter), so no
+                            // dead `Ready` slot is ever published.
+                            coalescer_manager.remove(&coalescer_id, generation);
                             break;
                         }
                     }
                 }
             })
-            .map_err(|e| format!("coalescer thread: {e}"))?;
+            .map_err(|e| {
+                kill_spawned_child(&mut killer);
+                format!("coalescer thread: {e}")
+            })?;
     }
 
-    // ── waiter: owns the child, blocks in wait() ───────────────────────────
     {
         let manager_clone = manager.clone();
         let waiter_id = id.clone();
@@ -1361,14 +1340,17 @@ pub fn spawn(
                 // disconnect and read a missing exit code.
                 *exit_code.lock().unwrap() = code;
 
-                // Mirror `main.js:246-252`: the registry entry goes away when
-                // the shell exits, so a later create with the same id spawns
-                // instead of resurrecting a dead terminal.
+                // The registry entry goes away when the shell exits, so a later
+                // create with the same id spawns instead of resurrecting a dead
+                // terminal.
                 manager_clone.remove(&waiter_id, generation);
 
                 let _ = waiter_tx.send(PtyCmd::ChildExited);
             })
-            .map_err(|e| format!("waiter thread: {e}"))?;
+            .map_err(|e| {
+                kill_spawned_child(&mut killer);
+                format!("waiter thread: {e}")
+            })?;
     }
 
     Ok(Arc::new(Terminal {
@@ -1388,26 +1370,14 @@ pub fn spawn(
     }))
 }
 
-/// Send a coalesced batch, sliced at `MAX_BATCH` (issue #58). Each slice
-/// is recorded for reattach replay and sent as `"<seq>:<base64>"` in
-/// order; replay entries are therefore already ≤ `MAX_BATCH`, so
-/// reattach replay is below the 8192-byte JSON threshold by construction.
-///
-/// `bypass` skips credit acquisition (exit flush): the final flush on
-/// reader disconnect must never wait for acks. Live flushes acquire a
-/// credit *before* taking the sinks lock, and the gate guard is dropped
-/// before the send — the gate mutex is never held across `Channel::send`
-/// or the sinks lock.
-///
-/// Per slice the order is acquire (gate) → record replay → send (sinks),
-/// each lock taken and dropped in turn, never nested. Acquiring *before*
-/// recording replay matters: a flush blocked in `acquire()` must not
-/// have its unsent slice replay-recorded, or `Terminal::reattach` —
-/// which clones the replay buffer — would deliver that slice and the
-/// woken flush would deliver it again. `Terminal::reattach` takes sinks
-/// → replay nested, so `flush` likewise never holds the replay lock
-/// while reaching for the sinks lock. The buffer is cleared rather than
-/// taken so its capacity is reused.
+/// Send a coalesced batch, sliced at `MAX_BATCH`, in order: each slice
+/// is recorded for replay and sent as `"<seq>:<base64>"` (replay
+/// entries are already ≤ `MAX_BATCH`). `bypass` skips credit (the exit
+/// flush must never wait for acks); live flushes acquire before the
+/// sinks lock and drop the gate guard before the send. Sinks are held
+/// across record + send, and acquisition precedes recording, so a
+/// slice is recorded and sent atomically w.r.t. `reattach` — the new
+/// page sees it exactly once.
 fn flush(
     sinks: &Arc<Mutex<Option<Sinks>>>,
     batch: &mut Vec<u8>,
@@ -1425,21 +1395,19 @@ fn flush(
             match gate.acquire() {
                 AcquireOutcome::Granted(seq) | AcquireOutcome::Bypass(seq) => seq,
                 AcquireOutcome::Closed => {
-                    // Closed while blocked on credit: this slice is not
-                    // replay-recorded, and `batch.clear()` below drops it
-                    // and every remaining slice — the terminal is going
-                    // away, so nothing unsent is preserved for replay.
+                    // Closed while blocked on credit: this slice is not replay-
+                    // recorded, and `batch.clear()` below drops it and every remaining
+                    // slice — the terminal is going away.
                     break;
                 }
             }
         };
-        replay.lock().unwrap().push(now_ms(), slice);
         let sent = {
             let guard = sinks.lock().unwrap();
-            match guard.as_ref() {
-                Some(s) => Some(s.data.send(encode_data_slice(seq, slice))),
-                None => None,
-            }
+            replay.lock().unwrap().push(seq, now_ms(), slice);
+            guard
+                .as_ref()
+                .map(|s| s.data.send(encode_data_slice(seq, slice)))
         };
         // No sinks or a failed send means no ack will ever arrive: drop
         // the reserved credit instead of letting the window fill with
@@ -1465,8 +1433,8 @@ fn emit_exit(
             let _ = sinks.exit.send(ExitEvent { exit_code: code });
         }
     }
-    // Either way the terminal is finished; drop the Channels so nothing more
-    // is ever sent through them.
+    // Either way the terminal is finished; drop the Channels so nothing
+    // more is ever sent through them.
     *sinks.lock().unwrap() = None;
 }
 
@@ -1474,8 +1442,8 @@ fn emit_exit(
 mod tests {
     use super::*;
     use crate::pty::manager::{Reserve, SinksHolder};
-    use tauri::ipc::InvokeResponseBody;
     use std::time::{Duration, Instant};
+    use tauri::ipc::InvokeResponseBody;
 
     fn size() -> PtySize {
         PtySize {
@@ -1486,26 +1454,26 @@ mod tests {
         }
     }
 
-    /// Decode a `"\<seq\>:\<base64\>"` wire payload (issue #58) into its
-    /// seq and bytes. Panics on a malformed payload — tests pin the format.
+    /// Decode a `"<seq>:<base64>"` wire payload into its seq and bytes.
+    /// Panics on a malformed payload — tests pin the format.
     fn decode_data_payload(json: &str) -> (u64, Vec<u8>) {
         let payload = json.trim_matches('"');
-        let (seq, encoded) = payload.split_once(':').expect("payload must carry a seq prefix");
+        let (seq, encoded) = payload
+            .split_once(':')
+            .expect("payload must carry a seq prefix");
         (
             seq.parse().expect("seq must be a u64"),
             BASE64_STANDARD.decode(encoded).expect("base64 must decode"),
         )
     }
 
-    /// Length of the serialized JSON form of a wire payload: the payload
-    /// plus its two JSON quotes.
     fn json_len(payload: &str) -> usize {
         payload.len() + 2
     }
 
     /// Acquire one live credit, failing the test on `Bypass`/`Closed`.
-    /// Seqs are process-global (issue #58), so tests must never assume a
-    /// particular value — only that a `Granted` seq is unique.
+    /// Seqs are process-global, so tests must never assume a particular
+    /// value — only that a `Granted` seq is unique.
     fn acquire_granted(gate: &DataGate) -> u64 {
         match gate.acquire() {
             AcquireOutcome::Granted(seq) => seq,
@@ -1513,14 +1481,14 @@ mod tests {
         }
     }
 
-    /// M1 criterion: `clone_killer().kill()` must return `Ok` — that is what
-    /// patch P2 fixes — and the child must really be gone.
+    /// `clone_killer().kill()` must return `Ok` and the child must
+    /// really be gone.
     #[test]
     fn clone_killer_kill_succeeds_and_terminates_the_child() {
         let pair = native_pty_system().openpty(size()).expect("openpty");
-        // Long-lived, silent child: on Windows `ping -n 60` (its output goes to
-        // nul), on Unix `sleep 60` (issue #25 port) — either way the child must
-        // still be running when `kill()` fires, so a no-op killer cannot pass.
+        // Long-lived, silent child: on Windows `ping -n 60`, on Unix
+        // `sleep 60` — either way the child must still be running when
+        // `kill()` fires, so a no-op killer cannot pass.
         #[cfg(windows)]
         let cmd = {
             let mut cmd = CommandBuilder::new("cmd.exe");
@@ -1556,18 +1524,17 @@ mod tests {
         }
     }
 
-    /// The reader must not see EOF while the master is alive — not even after
-    /// the shell has exited and printed — and must see it once the master is
-    /// dropped. This is the behaviour the whole exit sequence in `spawn` is
-    /// built around (plan §2.6). ConPTY-specific: the Unix reader ends on its
-    /// own once the shell exits (the next test), so this pins the Windows
-    /// contract only (issue #25).
-    ///
-    /// Mechanism, verified in `vendor/portable-pty/src/win/conpty.rs`: the
-    /// output pipe's write end is held by the pseudo console itself, and
-    /// `PsuedoCon::drop` calls `ClosePseudoConsole`. That only runs when the
-    /// last `Arc<Mutex<Inner>>` goes away, i.e. when both the slave and the
-    /// master have been dropped. Hence `drop(pair.slave)` before spawning.
+    /// The reader must not see EOF while the master is alive — not even
+    /// after the shell has exited and printed — and must see it once
+    /// the master is dropped. This is the behaviour the whole exit
+    /// sequence in `spawn` is built around. ConPTY-specific: the Unix
+    /// reader ends on its own once the shell exits, so this pins the
+    /// Windows contract only.
+    /// Mechanism: the output pipe's write end is held by the pseudo
+    /// console itself, and `PsuedoCon::drop` calls `ClosePseudoConsole`.
+    /// That only runs when the last `Arc<Mutex<Inner>>` goes away, i.e.
+    /// when both the slave and the master have been dropped. Hence
+    /// `drop(pair.slave)` before spawning.
     #[cfg(windows)]
     #[test]
     fn reader_sees_eof_only_after_the_master_is_dropped() {
@@ -1582,7 +1549,6 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let mut buf = [0u8; 256];
-            // 0 = EOF, -1 = read error, n>0 = bytes.
             let mut events: Vec<i32> = Vec::new();
             loop {
                 match reader.read(&mut buf) {
@@ -1601,8 +1567,9 @@ mod tests {
             let _ = tx.send(events);
         });
 
-        // The shell has printed and exited by now, but the read must still be
-        // open: ConPTY keeps the pipe alive until the pseudo console closes.
+        // The shell has printed and exited by now, but the read must still
+        // be open: ConPTY keeps the pipe alive until the pseudo console
+        // closes.
         assert!(
             matches!(
                 rx.recv_timeout(Duration::from_millis(750)),
@@ -1611,7 +1578,6 @@ mod tests {
             "the reader ended before the master was dropped"
         );
 
-        // Teardown in the order `Terminal::close` uses.
         drop(pair.master);
         let events = rx
             .recv_timeout(Duration::from_secs(10))
@@ -1627,12 +1593,11 @@ mod tests {
         let _ = child.wait();
     }
 
-    /// Unix counterpart (issue #25): a real PTY behaves opposite to ConPTY —
-    /// when the shell exits and the slave side is gone, the reader drains the
-    /// last output and then ends (EOF, or EIO on Linux) *while the master is
-    /// still alive*. The spawn teardown must not rely on the master being
-    /// dropped first for the reader to finish; this test pins that the output
-    /// is delivered and the reader terminates on its own.
+    /// Unix counterpart: a real PTY behaves opposite to ConPTY — when
+    /// the shell exits and the slave side is gone, the reader drains
+    /// the last output and then ends (EOF, or EIO on Linux) *while the
+    /// master is still alive*. The spawn teardown must not rely on the
+    /// master being dropped first for the reader to finish.
     #[cfg(not(windows))]
     #[test]
     fn reader_ends_after_the_shell_exits_while_the_master_is_alive() {
@@ -1647,7 +1612,6 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let mut buf = [0u8; 256];
-            // 0 = EOF, -1 = read error, n>0 = bytes.
             let mut events: Vec<i32> = Vec::new();
             let mut all: Vec<u8> = Vec::new();
             loop {
@@ -1670,8 +1634,9 @@ mod tests {
             let _ = tx.send((events, all));
         });
 
-        // The shell prints and exits right away; the master is still held here,
-        // so the reader must finish on its own and have delivered the output.
+        // The shell prints and exits right away; the master is still held
+        // here, so the reader must finish on its own and have delivered
+        // the output.
         let (events, all) = rx
             .recv_timeout(Duration::from_secs(10))
             .expect("reader never finished after the shell exited");
@@ -1686,12 +1651,12 @@ mod tests {
         let _ = child.wait();
     }
 
-    /// Plan §3.3.1 regression: a recreate that lands while a spawn is in
-    /// flight must hand the finished terminal the *new* Channels. Before the
-    /// shared `SinksHolder` existed, the second `create_terminal` saw a
-    /// `Starting` slot, found no `Ready` terminal, and silently dropped its
-    /// Channels — the remounted component (e.g. after a tab drag) would show
-    /// a blank terminal forever.
+    /// A recreate that lands while a spawn is in flight must hand the
+    /// finished terminal the *new* Channels. Before the shared
+    /// `SinksHolder` existed, the second `create_terminal` saw a
+    /// `Starting` slot, found no `Ready` terminal, and silently dropped
+    /// its Channels — the remounted component would show a blank
+    /// terminal forever.
     #[test]
     fn sinks_swapped_mid_spawn_are_what_the_terminal_streams_to() {
         use std::sync::mpsc;
@@ -1721,9 +1686,8 @@ mod tests {
             Reserve::Reserved
         ));
 
-        // A shell that stays silent for ~2 s and then prints, so the swap below
-        // lands long before the first byte. cmd/ping on Windows (ping's output
-        // suppressed); bash on Unix (issue #25 port).
+        // A shell that stays silent for ~2 s and then prints, so the swap
+        // below lands long before the first byte.
         #[cfg(windows)]
         let shell = ShellDef {
             id: "cmd".to_owned(),
@@ -1760,15 +1724,14 @@ mod tests {
         )
         .expect("spawn");
 
-        // The remounted component (tab drag) swaps its Channels in while the
-        // first one is still "mounted".
+        // The remounted component swaps its Channels in while the first
+        // one is still "mounted".
         *holder.lock().unwrap() = Some(sinks_b);
         assert!(
             manager.install("race-test", generation, terminal).is_none(),
             "the swapped-in terminal must install cleanly"
         );
 
-        // The marker must arrive on the new channel ...
         let decoded = |json: &str| -> String {
             let (_, bytes) = decode_data_payload(json);
             String::from_utf8_lossy(&bytes).into_owned()
@@ -1792,10 +1755,9 @@ mod tests {
             "the remounted channel never received the terminal output"
         );
 
-        // ... and never on the superseded one. The old channel may legitimately
-        // carry startup noise (`cmd.exe` autoruns Clink on this machine), so we
-        // only assert the marker is absent — a broken swap would send RACED to
-        // A or drop it entirely.
+        // ... and never on the superseded one. The old channel may
+        // legitimately carry startup noise, so we only assert the marker
+        // is absent — a broken swap would send it to A or drop it.
         let mut a_saw_marker = false;
         while let Ok(InvokeResponseBody::Json(json)) = rx_a.try_recv() {
             if decoded(&json).contains("RACED") {
@@ -1808,11 +1770,76 @@ mod tests {
         );
     }
 
-    /// The renderer decodes every data message as base64
-    /// (`electronAPICompat.js`). Pin that contract here: raw `Response`
-    /// bytes would travel as a JSON array of byte literals — through a fetch
-    /// round-trip for anything over 1 KiB — which is what made the terminal
-    /// laggy (HANDOFF.md, "Performance: the PTY data path").
+    /// A shell that exits immediately must not leave a permanently
+    /// installed dead `Ready` slot: whether the waiter/coalescer
+    /// removes it before or after `install`, the slot must be gone
+    /// shortly after and the id must be reservable again.
+    #[test]
+    fn immediate_exit_shell_leaves_no_ready_slot() {
+        let manager = Manager::new();
+        let generation = manager.next_generation();
+        let holder: SinksHolder = Arc::new(Mutex::new(None));
+        assert!(matches!(
+            manager.reserve("fast-shell", generation, Arc::clone(&holder)),
+            Reserve::Reserved
+        ));
+        #[cfg(windows)]
+        let shell = ShellDef {
+            id: "cmd".to_owned(),
+            name: "Command Prompt".to_owned(),
+            executable: "cmd.exe".to_owned(),
+            args: vec!["/c".to_owned(), "exit 0".to_owned()],
+            cwd: String::new(),
+            env: Default::default(),
+            icon: "cmd".to_owned(),
+        };
+        #[cfg(not(windows))]
+        let shell = ShellDef {
+            id: "bash".to_owned(),
+            name: "Bash".to_owned(),
+            executable: "bash".to_owned(),
+            args: vec!["-c".to_owned(), "exit 0".to_owned()],
+            cwd: String::new(),
+            env: Default::default(),
+            icon: "bash".to_owned(),
+        };
+        let terminal = spawn(
+            "fast-shell".to_owned(),
+            generation,
+            &shell,
+            None,
+            holder,
+            size(),
+            manager.clone(),
+            None,
+            std::env::temp_dir().as_path(),
+        )
+        .expect("spawn");
+        if let Some(orphan) = manager.install("fast-shell", generation, terminal) {
+            orphan.close();
+        }
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while manager.ready("fast-shell").is_some() {
+            assert!(
+                Instant::now() < deadline,
+                "dead Ready slot was never removed for an immediate-exit shell"
+            );
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        let holder: SinksHolder = Arc::new(Mutex::new(None));
+        assert!(
+            matches!(
+                manager.reserve("fast-shell", manager.next_generation(), holder),
+                Reserve::Reserved
+            ),
+            "id must be reusable after the shell exits"
+        );
+    }
+
+    /// The renderer decodes every data message as base64. Pin that
+    /// contract here: raw `Response` bytes would travel as a JSON
+    /// array of byte literals — through a fetch round-trip for
+    /// anything over 1 KiB — which is what made the terminal laggy.
     #[test]
     fn flush_sends_the_batch_as_a_base64_string() {
         use tauri::ipc::InvokeResponseBody;
@@ -1828,13 +1855,17 @@ mod tests {
         })));
 
         let mut batch = b"hello pty\n".to_vec();
-        flush(&sinks, &mut batch, &Mutex::new(ReplayBuf::new()), &DataGate::new(), false);
+        flush(
+            &sinks,
+            &mut batch,
+            &Mutex::new(ReplayBuf::new()),
+            &DataGate::new(),
+            false,
+        );
         assert!(batch.is_empty(), "flush must reset the buffer for reuse");
 
         match rx.recv().expect("a message was sent") {
             InvokeResponseBody::Json(json) => {
-                // Issue #58: `"<seq>:<base64>"` (seqs are process-global,
-                // so pin the shape and bytes, not a specific seq value).
                 let (seq, bytes) = decode_data_payload(&json);
                 assert!(seq >= 1, "seq 0 is never sent");
                 assert_eq!(bytes, b"hello pty\n");
@@ -1843,11 +1874,6 @@ mod tests {
         }
     }
 
-    // ── Issue #58: slicing + ack credit window ────────────────────────────
-
-    /// The `MAX_BATCH` derivation: a full slice's serialized JSON form
-    /// (base64 + worst-case 20-digit seq + `:` + two quotes) stays below
-    /// Tauri's 8192-byte direct-`eval` threshold, for any seq.
     #[test]
     fn max_batch_serialized_json_stays_below_direct_execute_threshold() {
         let full = vec![b'x'; MAX_BATCH];
@@ -1881,7 +1907,6 @@ mod tests {
                 exit: Channel::new(|_| Ok(())),
             })));
             let gate = DataGate::new();
-            // Deterministic, position-sensitive content.
             let mut input = Vec::with_capacity(size);
             for i in 0..size {
                 input.push((i % 251) as u8);
@@ -1894,12 +1919,18 @@ mod tests {
             let mut decoded = Vec::new();
             let mut seqs = Vec::new();
             while let Ok(InvokeResponseBody::Json(json)) = rx.try_recv() {
-                assert!(json_len(&json.trim_matches('"')) < 8192, "size {size}: {json:?}");
+                assert!(
+                    json_len(json.trim_matches('"')) < 8192,
+                    "size {size}: {json:?}"
+                );
                 let (seq, bytes) = decode_data_payload(&json);
                 seqs.push(seq);
                 decoded.extend_from_slice(&bytes);
             }
-            assert_eq!(decoded, input, "size {size}: decoded concatenation must equal input");
+            assert_eq!(
+                decoded, input,
+                "size {size}: decoded concatenation must equal input"
+            );
             assert_eq!(
                 seqs.len(),
                 size.div_ceil(MAX_BATCH),
@@ -1913,10 +1944,9 @@ mod tests {
                 seqs.first().is_some_and(|&s| s >= 1),
                 "size {size}: seqs start at >= 1 (process-global counter)"
             );
-            // Replay recorded per slice, each ≤ MAX_BATCH.
             let replay = replay.lock().unwrap();
             assert!(
-                replay.chunks.iter().all(|(_, c)| c.len() <= MAX_BATCH),
+                replay.chunks.iter().all(|(_, _, c)| c.len() <= MAX_BATCH),
                 "replay entries must be sliced: {size}"
             );
             assert_eq!(replay.bytes, size);
@@ -1958,10 +1988,12 @@ mod tests {
             }
             other => panic!("expected Granted after an ack, got {other:?}"),
         }
-        assert!(!gate2.ack(seqs[CREDIT_WINDOW / 2]), "duplicate ack is a no-op");
+        assert!(
+            !gate2.ack(seqs[CREDIT_WINDOW / 2]),
+            "duplicate ack is a no-op"
+        );
     }
 
-    /// `close` wakes a coalescer blocked on credit, returning `None`.
     #[test]
     fn data_gate_close_wakes_a_blocked_acquire() {
         let gate = Arc::new(DataGate::new());
@@ -1975,12 +2007,17 @@ mod tests {
         assert!(!blocked.is_finished());
         gate.close();
         assert_eq!(
-            blocked.join().expect("blocked acquire should return on close"),
+            blocked
+                .join()
+                .expect("blocked acquire should return on close"),
             AcquireOutcome::Closed
         );
-        assert_eq!(gate.acquire(), AcquireOutcome::Closed, "a closed gate never grants credit");
-        // Acks after close are harmless (they may still release a stale
-        // credit, but must never grant one or panic).
+        assert_eq!(
+            gate.acquire(),
+            AcquireOutcome::Closed,
+            "a closed gate never grants credit"
+        );
+        // A closed gate never grants credit.
         let _ = gate.ack(held[0]);
         assert_eq!(gate.acquire(), AcquireOutcome::Closed);
     }
@@ -2025,7 +2062,7 @@ mod tests {
     }
 
     /// A live flush blocks at the window and resumes slice-by-slice as
-    /// acks arrive (the non-acking-sink behaviour).
+    /// acks arrive.
     #[test]
     fn flush_blocks_at_credit_window_and_resumes_on_ack() {
         use std::sync::mpsc;
@@ -2041,13 +2078,18 @@ mod tests {
             exit: Channel::new(|_| Ok(())),
         })));
         let gate = Arc::new(DataGate::new());
-        // 100 KiB -> 18 slices (6000*17 = 102000), two past the window.
         let input = vec![b'y'; 100 * 1024];
         let gate2 = Arc::clone(&gate);
         let sinks2 = Arc::clone(&sinks);
         let flush_thread = std::thread::spawn(move || {
             let mut batch = input.clone();
-            flush(&sinks2, &mut batch, &Mutex::new(ReplayBuf::new()), &gate2, false);
+            flush(
+                &sinks2,
+                &mut batch,
+                &Mutex::new(ReplayBuf::new()),
+                &gate2,
+                false,
+            );
             assert!(batch.is_empty());
         });
 
@@ -2064,7 +2106,10 @@ mod tests {
             first_seqs.push(decode_data_payload(&json).0);
         }
         assert!(
-            matches!(rx.recv_timeout(Duration::from_millis(200)), Err(mpsc::RecvTimeoutError::Timeout)),
+            matches!(
+                rx.recv_timeout(Duration::from_millis(200)),
+                Err(mpsc::RecvTimeoutError::Timeout)
+            ),
             "flush must block at the credit window"
         );
         // One ack frees exactly one more slice; a second frees the last.
@@ -2109,12 +2154,18 @@ mod tests {
         }
         let input = vec![b'z'; 20_000];
         let mut batch = input.clone();
-        flush(&sinks, &mut batch, &Mutex::new(ReplayBuf::new()), &gate, true);
+        flush(
+            &sinks,
+            &mut batch,
+            &Mutex::new(ReplayBuf::new()),
+            &gate,
+            true,
+        );
         assert!(batch.is_empty(), "bypass flush must not block");
 
         let mut decoded = Vec::new();
         while let Ok(InvokeResponseBody::Json(json)) = rx.try_recv() {
-            assert!(json_len(&json.trim_matches('"')) < 8192);
+            assert!(json_len(json.trim_matches('"')) < 8192);
             decoded.extend_from_slice(&decode_data_payload(&json).1);
         }
         assert_eq!(decoded, input);
@@ -2123,13 +2174,8 @@ mod tests {
     /// Reader disconnect with the window full and no acks: `begin_drain`
     /// (set by the reader before it drops `chunk_tx`) must let a live
     /// flush send its remaining slices as `Bypass` and finish, so the
-    /// coalescer reaches the `recv()` `Err` branch (bypass exit flush +
-    /// `emit_exit`) instead of stalling forever. Tested at the
-    /// gate/flush level — the reader threads are not reachable from a
-    /// unit test, so the test drives the exact flag the reader sets.
-    /// The exit-event emission itself is covered by the spawn-level
-    /// exit tests (harness acks there); here the assertion is that the
-    /// blocked flush completes with zero acks.
+    /// coalescer reaches the `recv()` `Err` branch instead of stalling
+    /// forever. The test drives the exact flag the reader sets.
     #[test]
     fn flush_completes_without_acks_when_reader_drains() {
         use std::sync::mpsc;
@@ -2145,14 +2191,19 @@ mod tests {
             exit: Channel::new(|_| Ok(())),
         })));
         let gate = Arc::new(DataGate::new());
-        // 100 KiB -> 18 slices, two past the window.
         let input = vec![b'w'; 100 * 1024];
         let input_for_flush = input.clone();
         let gate2 = Arc::clone(&gate);
         let sinks2 = Arc::clone(&sinks);
         let flush_thread = std::thread::spawn(move || {
             let mut batch = input_for_flush;
-            flush(&sinks2, &mut batch, &Mutex::new(ReplayBuf::new()), &gate2, false);
+            flush(
+                &sinks2,
+                &mut batch,
+                &Mutex::new(ReplayBuf::new()),
+                &gate2,
+                false,
+            );
             assert!(batch.is_empty());
         });
 
@@ -2170,19 +2221,27 @@ mod tests {
             decoded.extend_from_slice(&bytes);
         }
         assert!(
-            matches!(rx.recv_timeout(Duration::from_millis(200)), Err(mpsc::RecvTimeoutError::Timeout)),
+            matches!(
+                rx.recv_timeout(Duration::from_millis(200)),
+                Err(mpsc::RecvTimeoutError::Timeout)
+            ),
             "flush must be blocked at the credit window with no acks"
         );
         // Reader disconnect: no acks at all.
         gate.begin_drain();
-        flush_thread.join().expect("flush should finish after drain, with no acks");
+        flush_thread
+            .join()
+            .expect("flush should finish after drain, with no acks");
 
         while let Ok(InvokeResponseBody::Json(json)) = rx.try_recv() {
             let (seq, bytes) = decode_data_payload(&json);
             seqs.push(seq);
             decoded.extend_from_slice(&bytes);
         }
-        assert_eq!(decoded, input, "every slice must arrive, in order, after drain");
+        assert_eq!(
+            decoded, input,
+            "every slice must arrive, in order, after drain"
+        );
         assert_eq!(seqs.len(), input.len().div_ceil(MAX_BATCH));
         assert!(
             seqs.windows(2).all(|w| w[1] > w[0]),
@@ -2191,9 +2250,9 @@ mod tests {
     }
 
     /// Reattach replay of a batch larger than `MAX_BATCH` (recorded as
-    /// one oversized entry, as a pre-slice buffer would hold it) is
-    /// chunked below the threshold, in order, with monotonic seqs — and
-    /// it releases credits held by the old page's unacked slices.
+    /// one oversized entry) is chunked below the threshold, in order,
+    /// with monotonic seqs — and it releases credits held by the old
+    /// page's unacked slices.
     #[test]
     fn reattach_replays_large_batch_below_threshold_and_releases_stale_credits() {
         use std::sync::mpsc;
@@ -2223,7 +2282,7 @@ mod tests {
             held.push(acquire_granted(&terminal.gate));
         }
         let input = vec![b'q'; 20_000];
-        terminal.replay.lock().unwrap().push(100, &input);
+        terminal.replay.lock().unwrap().push(1, 100, &input);
 
         let data = Channel::new(move |body| {
             let _ = out_tx.send(body);
@@ -2235,12 +2294,16 @@ mod tests {
                 exit: Channel::new(|_| Ok(())),
             },
             Some(0),
+            None,
         );
 
         let mut decoded = Vec::new();
         let mut seqs = Vec::new();
         while let Ok(InvokeResponseBody::Json(json)) = out_rx.try_recv() {
-            assert!(json_len(&json.trim_matches('"')) < 8192, "replay payload too large");
+            assert!(
+                json_len(json.trim_matches('"')) < 8192,
+                "replay payload too large"
+            );
             let (seq, bytes) = decode_data_payload(&json);
             seqs.push(seq);
             decoded.extend_from_slice(&bytes);
@@ -2249,7 +2312,10 @@ mod tests {
         assert_eq!(seqs.len(), input.len().div_ceil(MAX_BATCH));
         assert!(seqs.windows(2).all(|w| w[1] > w[0]));
         // Stale acks from the old page are no-ops; the window is free.
-        assert!(!terminal.gate.ack(held[0]), "stale ack after reset is a no-op");
+        assert!(
+            !terminal.gate.ack(held[0]),
+            "stale ack after reset is a no-op"
+        );
         assert!(
             matches!(terminal.gate.acquire(), AcquireOutcome::Granted(_)),
             "the window is free after reattach"
@@ -2267,10 +2333,10 @@ mod tests {
         }
     }
 
-    /// R12 handshake: reattach replays only the chunks captured *after* the
-    /// renderer's last capture timestamp, oldest first. Chunks at or before
-    /// `since_ms` are already in the restored scrollback — replaying them
-    /// would duplicate history.
+    /// Reattach replays only the chunks captured *after* the renderer's
+    /// last capture timestamp, oldest first. Chunks at or before
+    /// `since_ms` are already in the restored scrollback — replaying
+    /// them would duplicate history.
     #[test]
     fn reattach_replays_only_chunks_after_since_ms() {
         use std::sync::mpsc;
@@ -2304,11 +2370,11 @@ mod tests {
             job: None,
         };
 
-        // Three batches at t=100, 200, 300; the renderer's last capture was
-        // at t=200, so only t=300 belongs to the gap.
-        terminal.replay.lock().unwrap().push(100, b"old-1\n");
-        terminal.replay.lock().unwrap().push(200, b"old-2\n");
-        terminal.replay.lock().unwrap().push(300, b"new-1\n");
+        // Three batches at t=100, 200, 300; the renderer's last capture
+        // was at t=200, so only t=300 belongs to the gap.
+        terminal.replay.lock().unwrap().push(1, 100, b"old-1\n");
+        terminal.replay.lock().unwrap().push(2, 200, b"old-2\n");
+        terminal.replay.lock().unwrap().push(3, 300, b"new-1\n");
 
         let data = Channel::new(move |body| {
             let _ = out_tx.send(body);
@@ -2320,6 +2386,7 @@ mod tests {
                 exit: Channel::new(|_| Ok(())),
             },
             Some(200),
+            None,
         );
 
         let mut got: Vec<String> = Vec::new();
@@ -2332,23 +2399,135 @@ mod tests {
         assert!(terminal.sinks.lock().unwrap().is_some());
     }
 
-    /// The replay buffer must never grow past `REPLAY_MAX_BYTES`: the oldest
-    /// chunks are dropped first (the renderer's scrollback covers older
-    /// content anyway).
+    /// A slice sent before the capture timestamp but not yet acked
+    /// (still queued in xterm) must replay, even though its timestamp
+    /// is ≤ `since_ms`.
+    #[test]
+    fn reattach_prefers_seq_watermark_over_wall_clock() {
+        use std::sync::mpsc;
+
+        let (tx, _rx) = mpsc::channel::<PtyCmd>();
+        let (out_tx, out_rx) = mpsc::channel::<InvokeResponseBody>();
+        let terminal = Terminal {
+            id: "seq-watermark".to_owned(),
+            generation: 1,
+            pid: 0,
+            killer: Mutex::new(Box::new(CwdTestKiller)),
+            tx,
+            sinks: Arc::new(Mutex::new(None)),
+            closing: Arc::new(AtomicBool::new(false)),
+            replay: Arc::new(Mutex::new(ReplayBuf::new())),
+            gate: Arc::new(DataGate::new()),
+            cwd: Arc::new(Mutex::new(None)),
+            peb_eligible: false,
+            #[cfg(not(windows))]
+            job: None,
+        };
+        // seq 3 was sent at t=250, before the t=300 capture, but was not
+        // acked at capture time, so the watermark is seq 2.
+        terminal.replay.lock().unwrap().push(1, 100, b"acked-1\n");
+        terminal.replay.lock().unwrap().push(2, 200, b"acked-2\n");
+        terminal.replay.lock().unwrap().push(3, 250, b"unacked\n");
+
+        let data = Channel::new(move |body| {
+            let _ = out_tx.send(body);
+            Ok(())
+        });
+        terminal.reattach(
+            Sinks {
+                data,
+                exit: Channel::new(|_| Ok(())),
+            },
+            Some(300),
+            Some(2),
+        );
+
+        let mut got: Vec<String> = Vec::new();
+        while let Ok(InvokeResponseBody::Json(json)) = out_rx.try_recv() {
+            let (_, bytes) = decode_data_payload(&json);
+            got.push(String::from_utf8_lossy(&bytes).into_owned());
+        }
+        assert_eq!(got, vec!["unacked\n".to_owned()]);
+    }
+
+    /// Fast exit before `install`: the waiter's `remove` on a `Starting`
+    /// slot flags the exit instead of no-op'ing, so `install` tears the
+    /// terminal down instead of publishing a dead `Ready` slot.
+    #[test]
+    fn install_tears_down_a_terminal_that_exited_before_install() {
+        let manager = Manager::new();
+        let generation = manager.next_generation();
+        let terminal = cwd_test_terminal("fast-exit", generation, 111);
+        let holder: SinksHolder = Arc::new(Mutex::new(None));
+        assert!(matches!(
+            manager.reserve("fast-exit", generation, holder),
+            Reserve::Reserved
+        ));
+        assert!(manager.remove("fast-exit", generation).is_none());
+        assert!(
+            manager
+                .install("fast-exit", generation, Arc::clone(&terminal))
+                .is_some(),
+            "exited-before-install must hand the terminal back for teardown"
+        );
+        assert!(manager.ready("fast-exit").is_none());
+        // The id is free again: a later create spawns instead of
+        // reattaching to the dead terminal.
+        let holder: SinksHolder = Arc::new(Mutex::new(None));
+        assert!(matches!(
+            manager.reserve("fast-exit", manager.next_generation(), holder),
+            Reserve::Reserved
+        ));
+    }
+
+    /// `live_cwds` returns every Ready terminal's cwd and skips Starting
+    /// slots; the snapshot is taken before any cwd I/O.
+    #[test]
+    fn live_cwds_reports_ready_terminals_only() {
+        let manager = Manager::new();
+        let gen_a = manager.next_generation();
+        let a = cwd_test_terminal("cwd-a", gen_a, 201);
+        *a.cwd.lock().unwrap() = Some("/home/a".to_owned());
+        let gen_b = manager.next_generation();
+        let b = cwd_test_terminal("cwd-b", gen_b, 202);
+        *b.cwd.lock().unwrap() = Some("/home/b".to_owned());
+        let holder: SinksHolder = Arc::new(Mutex::new(None));
+        assert!(matches!(
+            manager.reserve("cwd-a", gen_a, Arc::clone(&holder)),
+            Reserve::Reserved
+        ));
+        assert!(manager.install("cwd-a", gen_a, a).is_none());
+        assert!(matches!(
+            manager.reserve("cwd-b", gen_b, Arc::clone(&holder)),
+            Reserve::Reserved
+        ));
+        assert!(manager.install("cwd-b", gen_b, b).is_none());
+        let mut cwds = manager.live_cwds();
+        cwds.sort();
+        assert_eq!(
+            cwds,
+            vec![
+                ("cwd-a".to_owned(), Some("/home/a".to_owned())),
+                ("cwd-b".to_owned(), Some("/home/b".to_owned())),
+            ]
+        );
+    }
+
+    /// The replay buffer must never grow past `REPLAY_MAX_BYTES`: the
+    /// oldest chunks are dropped first (the renderer's scrollback
+    /// covers older content anyway).
     #[test]
     fn replay_buf_stays_within_its_byte_cap() {
         let mut buf = ReplayBuf::new();
         let chunk = vec![b'x'; REPLAY_MAX_BYTES / 2];
-        buf.push(1, &chunk);
-        buf.push(2, &chunk);
+        buf.push(1, 1, &chunk);
+        buf.push(2, 2, &chunk);
         assert_eq!(buf.bytes, REPLAY_MAX_BYTES);
-        buf.push(3, &chunk); // evicts the t=1 chunk
+        buf.push(3, 3, &chunk); // evicts the seq=1 chunk
         assert_eq!(buf.bytes, REPLAY_MAX_BYTES);
-        let ts: Vec<u64> = buf.chunks.iter().map(|(t, _)| *t).collect();
+        let ts: Vec<u64> = buf.chunks.iter().map(|(_, t, _)| *t).collect();
         assert_eq!(ts, vec![2, 3]);
     }
-
-    // ── Issue #55: cwd watcher ─────────────────────────────────────────────
 
     /// Change-only decision: first `Some` emits, duplicates and `None`
     /// never do, and a `None` (transient read failure) never clears the
@@ -2357,11 +2536,17 @@ mod tests {
     fn cwd_change_to_emit_is_change_only_and_unknown_never_clears() {
         let mut last: Option<String> = None;
         assert_eq!(cwd_change_to_emit(&mut last, None), None);
-        assert_eq!(cwd_change_to_emit(&mut last, Some("/a".to_owned())), Some("/a".to_owned()));
+        assert_eq!(
+            cwd_change_to_emit(&mut last, Some("/a".to_owned())),
+            Some("/a".to_owned())
+        );
         assert_eq!(cwd_change_to_emit(&mut last, Some("/a".to_owned())), None);
         assert_eq!(cwd_change_to_emit(&mut last, None), None);
         assert_eq!(last.as_deref(), Some("/a"));
-        assert_eq!(cwd_change_to_emit(&mut last, Some("/b".to_owned())), Some("/b".to_owned()));
+        assert_eq!(
+            cwd_change_to_emit(&mut last, Some("/b".to_owned())),
+            Some("/b".to_owned())
+        );
         assert_eq!(cwd_change_to_emit(&mut last, None), None);
         assert_eq!(cwd_change_to_emit(&mut last, Some("/b".to_owned())), None);
     }
@@ -2396,10 +2581,7 @@ mod tests {
         })
     }
 
-    fn install_cwd_test_terminal(
-        manager: &Manager,
-        terminal: Arc<Terminal>,
-    ) -> (String, u64) {
+    fn install_cwd_test_terminal(manager: &Manager, terminal: Arc<Terminal>) -> (String, u64) {
         let id = terminal.id.clone();
         let generation = terminal.generation;
         let holder: SinksHolder = Arc::new(Mutex::new(None));
@@ -2407,7 +2589,9 @@ mod tests {
             manager.reserve(&id, generation, holder),
             Reserve::Reserved
         ));
-        assert!(manager.install(&id, generation, Arc::clone(&terminal)).is_none());
+        assert!(manager
+            .install(&id, generation, Arc::clone(&terminal))
+            .is_none());
         (id, generation)
     }
 
@@ -2539,10 +2723,11 @@ mod tests {
             assert!(Instant::now() < deadline, "watcher did not stop");
             std::thread::sleep(Duration::from_millis(10));
         }
-        assert!(emits.lock().unwrap().is_empty(), "closed terminal must not emit");
+        assert!(
+            emits.lock().unwrap().is_empty(),
+            "closed terminal must not emit"
+        );
     }
-
-    // ── F1: OSC 7 scanner ──────────────────────────────────────────────────
 
     #[test]
     fn osc7_bel_terminated_sequence_yields_the_path() {
@@ -2559,8 +2744,9 @@ mod tests {
         assert_eq!(s.scan(chunk), vec!["D:/work".to_owned()]);
     }
 
-    /// The sequence split across chunk boundaries at every possible point —
-    /// ConPTY delivers arbitrary chunks, including inside `\x1b`.
+    /// The sequence split across chunk boundaries at every possible
+    /// point — ConPTY delivers arbitrary chunks, including inside
+    /// `\x1b`.
     #[test]
     fn osc7_split_across_chunks_is_still_parsed() {
         let full = b"\x1b]7;file:///C:/dir%20with%20space\x07";
@@ -2569,7 +2755,11 @@ mod tests {
             let mut found: Vec<String> = Vec::new();
             found.extend(s.scan(&full[..split]));
             found.extend(s.scan(&full[split..]));
-            assert_eq!(found, vec!["C:/dir with space".to_owned()], "split at {split}");
+            assert_eq!(
+                found,
+                vec!["C:/dir with space".to_owned()],
+                "split at {split}"
+            );
         }
     }
 
@@ -2580,7 +2770,7 @@ mod tests {
         assert!(s.scan(b"\x1b]7;file://wslbox/home/u\x07").is_empty());
     }
 
-    /// F16: cmd.exe's `$P` emits backslashes; the scanner normalises them.
+    // Drive root.
     #[test]
     fn osc7_normalises_cmd_backslash_paths() {
         let mut s = Osc7Scanner::new();
@@ -2588,14 +2778,13 @@ mod tests {
             s.scan(b"\x1b]7;file:///C:\\Users\\test\x07"),
             vec!["C:/Users/test".to_owned()]
         );
-        // Drive root.
         assert_eq!(s.scan(b"\x1b]7;file:///D:\\\x07"), vec!["D:/".to_owned()]);
         // UNC stays rejected.
         assert!(s.scan(b"\x1b]7;file:///\\\\server\\share\x07").is_empty());
     }
 
-    /// F16: the WSL bash hook reports Linux paths; the leading `/` (consumed
-    /// as the authority separator) is restored.
+    /// The WSL bash hook reports Linux paths; the leading `/`
+    /// (consumed as the authority separator) is restored.
     #[test]
     fn osc7_accepts_unix_paths() {
         let mut s = Osc7Scanner::new();
@@ -2603,7 +2792,10 @@ mod tests {
             s.scan(b"\x1b]7;file:///home/user/project\x07"),
             vec!["/home/user/project".to_owned()]
         );
-        assert_eq!(s.scan(b"\x1b]7;file:///usr/bin\x07"), vec!["/usr/bin".to_owned()]);
+        assert_eq!(
+            s.scan(b"\x1b]7;file:///usr/bin\x07"),
+            vec!["/usr/bin".to_owned()]
+        );
         // A path with a space (the hook emits it raw).
         assert_eq!(
             s.scan(b"\x1b]7;file:///home/my dir\x07"),
@@ -2611,10 +2803,10 @@ mod tests {
         );
     }
 
-    /// Fast path (#3): an `ESC`-free chunk while idle is skipped, but the
+    /// Fast path: an `ESC`-free chunk while idle is skipped, but the
     /// same guard must not drop an `ESC`-free chunk that continues a
-    /// mid-sequence payload — the state check is what keeps split sequences
-    /// (covered above) intact.
+    /// mid-sequence payload — the state check is what keeps split
+    /// sequences intact.
     #[test]
     fn osc7_fast_path_skips_plain_text_but_not_mid_payload_chunks() {
         let mut s = Osc7Scanner::new();
@@ -2632,7 +2824,6 @@ mod tests {
         let mut s = Osc7Scanner::new();
         // A title OSC between prompt renders must not disturb the scanner.
         assert!(s.scan(b"\x1b]0;some title\x07more text").is_empty());
-        // A complete OSC 7 after noise.
         assert_eq!(
             s.scan(b"\x1b]0;t\x07\x1b]7;file:///E:/x\x07"),
             vec!["E:/x".to_owned()]
@@ -2641,14 +2832,10 @@ mod tests {
         assert!(s.scan(b"\x1b]7;file:///C:/trunc\x1bX").is_empty());
     }
 
-    // ── F16: live shell verification (temporary; machine-dependent) ─────────
-    // Windows-only (issue #25): these drive `shells::get` for `cmd`/`wsl`,
-    // ids that only exist on Windows. Linux shell detection is #27; when it
-    // lands, add a bash equivalent here rather than un-gating these.
-
-    /// Spawns `executable args...` under ConPTY, collects output for `settle`,
-    /// then tears down (kill child, drop master) and returns the raw bytes.
-    /// Also writes them to `out_name` under the temp dir for inspection.
+    /// Spawns `executable args...` under ConPTY, collects output for
+    /// `settle`, then tears down (kill child, drop master) and returns
+    /// the raw bytes. Also writes them to `out_name` under the temp
+    /// dir for inspection.
     #[cfg(windows)]
     fn capture_pty_output(
         executable: &str,
@@ -2680,7 +2867,9 @@ mod tests {
         let mut killer = child.clone_killer();
         let _ = killer.kill();
         drop(pair.master);
-        let out = rx.recv_timeout(Duration::from_secs(10)).expect("reader finished");
+        let out = rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("reader finished");
         std::fs::write(std::env::temp_dir().join(out_name), &out).ok();
         out
     }
@@ -2691,8 +2880,8 @@ mod tests {
     fn f16_live_cmd_emits_osc7() {
         let shell = shells::get(Some("cmd"), &[], &[]).expect("cmd available");
         let hooked = shells::with_cwd_hook(&shell, None);
-        // `/D` disables registry AutoRun (Clink on this machine), isolating the
-        // hook mechanism. The app itself does not pass /D.
+        // `/D` disables registry AutoRun (Clink), isolating the hook
+        // mechanism. The app itself does not pass /D.
         let mut args = hooked.args.clone();
         args.insert(0, "/D".to_owned());
         let out = capture_pty_output(
@@ -2729,8 +2918,9 @@ mod tests {
         );
     }
 
-    /// F16: a split off a WSL terminal inherits its Linux cwd — the hook's
-    /// `cd -- '<path>'` prefix must land the new shell there and report it.
+    /// A split off a WSL terminal inherits its Linux cwd — the hook's
+    /// `cd -- '<path>'` prefix must land the new shell there and
+    /// report it.
     #[test]
     #[cfg(windows)]
     #[ignore = "live shell verification (machine-dependent); run with --ignored"]
@@ -2751,30 +2941,26 @@ mod tests {
         );
     }
 
-    // ── issue #26: Unix PTY lifecycle + SessionReaper ─────────────────────
-
     /// Both Channels are called from the coalescer thread in order (data
-    /// before exit), so one ordered event stream pins the observable order.
+    /// before exit), so one ordered event stream pins the observable
+    /// order.
     #[cfg(not(windows))]
     enum TestEvent {
         /// `(seq, bytes)` — the harness acks `seq` in `pump`, standing in
-        /// for the renderer's `terminal.write` parse callback (issue #58);
-        /// without acks a flood would fill the credit window and stall.
+        /// for the renderer's parse callback; without acks a flood would
+        /// fill the credit window and stall.
         Data(u64, Vec<u8>),
         Exit(Option<i32>),
     }
 
-    /// A real `bash -c` under a PTY with the app's spawn path, plus a job
-    /// owned by the fixture so a failed test can never leak a session.
     #[cfg(not(windows))]
     struct PtyHarness {
         terminal: Arc<Terminal>,
         job: Option<Job>,
         rx: mpsc::Receiver<TestEvent>,
         output: Vec<u8>,
-        /// Snapshot of `output` taken when the exit event was received.
         before_exit: Option<Vec<u8>>,
-        /// `ExitEvent.exit_code` carried by the exit Channel payload.
+        /// Snapshot of `output` taken when the exit event was received.
         exit_code: Option<i32>,
         exited: bool,
         closed: bool,
@@ -2796,9 +2982,13 @@ mod tests {
         }
 
         /// Launch an arbitrary shell definition / explicit cwd through the
-        /// real `spawn` path (issue #27 tests).
+        /// real `spawn` path.
         fn launch_shell(shell: &ShellDef, cwd: Option<&str>, with_job: bool) -> Self {
-            let job = if with_job { Some(Job::create().expect("Job::create")) } else { None };
+            let job = if with_job {
+                Some(Job::create().expect("Job::create"))
+            } else {
+                None
+            };
             let manager = Manager::new();
             let generation = manager.next_generation();
             let (tx, rx) = mpsc::channel::<TestEvent>();
@@ -2854,13 +3044,12 @@ mod tests {
             }
         }
 
-        /// Process one event, waiting at most `timeout` for one to arrive.
         fn pump(&mut self, timeout: Duration) {
             if let Ok(event) = self.rx.recv_timeout(timeout) {
                 match event {
                     TestEvent::Data(seq, bytes) => {
-                        // Stand in for the renderer's write-parse callback:
-                        // acking here keeps the credit window open on floods.
+                        // Stand in for the renderer's write-parse callback: acking here
+                        // keeps the credit window open on floods.
                         self.terminal.ack_data(seq);
                         self.output.extend_from_slice(&bytes);
                     }
@@ -2873,11 +3062,7 @@ mod tests {
             }
         }
 
-        fn wait_until(
-            &mut self,
-            timeout: Duration,
-            mut cond: impl FnMut(&Self) -> bool,
-        ) -> bool {
+        fn wait_until(&mut self, timeout: Duration, mut cond: impl FnMut(&Self) -> bool) -> bool {
             let deadline = Instant::now() + timeout;
             loop {
                 if cond(self) {
@@ -2922,8 +3107,8 @@ mod tests {
         }
     }
 
-    /// State field of `/proc/<pid>/stat`, parsed after the last `)` so a comm
-    /// containing spaces or parentheses cannot shift the fields.
+    /// State field of `/proc/<pid>/stat`, parsed after the last `)` so
+    /// a comm containing spaces or parentheses cannot shift the fields.
     #[cfg(not(windows))]
     fn proc_stat_fields(pid: u32) -> Option<(char, u32)> {
         let raw = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
@@ -2936,7 +3121,6 @@ mod tests {
         Some((state, session))
     }
 
-    /// Live means present and not a zombie / dead (a zombie counts as dead).
     #[cfg(not(windows))]
     fn pid_alive(pid: u32) -> bool {
         matches!(proc_stat_fields(pid), Some((state, _)) if state != 'Z' && state != 'X')
@@ -2949,11 +3133,15 @@ mod tests {
         };
         let mut pids = Vec::new();
         for entry in entries.flatten() {
-            let Some(pid) = entry.file_name().to_str().and_then(|s| s.parse::<u32>().ok())
+            let Some(pid) = entry
+                .file_name()
+                .to_str()
+                .and_then(|s| s.parse::<u32>().ok())
             else {
                 continue;
             };
-            if matches!(proc_stat_fields(pid), Some((state, s)) if s == sid && state != 'Z' && state != 'X') {
+            if matches!(proc_stat_fields(pid), Some((state, s)) if s == sid && state != 'Z' && state != 'X')
+            {
                 pids.push(pid);
             }
         }
@@ -2974,8 +3162,8 @@ mod tests {
         }
     }
 
-    /// `BG_PID=<digits>` with a following non-digit: waits out a split across
-    /// reader chunks before accepting the number.
+    /// `BG_PID=<digits>` with a following non-digit: waits out a split
+    /// across reader chunks before accepting the number.
     #[cfg(not(windows))]
     fn parse_bg_pid(text: &str) -> Option<u32> {
         let start = text.find("BG_PID=")? + "BG_PID=".len();
@@ -3006,18 +3194,18 @@ mod tests {
         }
     }
 
-    /// (a) The core issue #26 regression: a background job holds the slave, so
-    /// the master never reaches EIO. The waiter still reports the shell's exit
-    /// and the owner wakes the reader; the exit event must arrive promptly,
-    /// after the shell's last output, without killing the survivor. `kill_all`
-    /// then sweeps the session and no live member remains.
+    /// (a) A background job holds the slave, so the master never reaches
+    /// EIO. The waiter still reports the shell's exit and the owner
+    /// wakes the reader; the exit event must arrive promptly, after
+    /// the shell's last output, without killing the survivor.
+    /// `kill_all` then sweeps the session and no live member remains.
     #[cfg(not(windows))]
     #[test]
     fn exit_event_arrives_while_background_job_holds_the_tty_then_kill_all_reaps_it() {
         // `set -m`: job control puts the background job in its own process
-        // group, as an interactive shell would. (Without it, Linux sends the
-        // session leader's exit SIGHUP to the foreground group and the job
-        // is killed by the kernel before our reader is even involved.)
+        // group, as an interactive shell would. (Without it, Linux sends
+        // the session leader's exit SIGHUP to the foreground group and
+        // the job is killed by the kernel before our reader is involved.)
         let mut h = PtyHarness::launch("set -m; sleep 60 & echo BG_PID=$!; exit", true);
         assert!(
             h.wait_exit(Duration::from_secs(10)),
@@ -3039,7 +3227,10 @@ mod tests {
             Some(sid),
             "background job should be in the shell's session"
         );
-        assert!(pid_alive(bg), "background job was killed when the shell exited");
+        assert!(
+            pid_alive(bg),
+            "background job was killed when the shell exited"
+        );
 
         h.job.as_ref().expect("job").kill_all();
         assert!(
@@ -3047,21 +3238,27 @@ mod tests {
             "kill_all left background job {bg} alive"
         );
         assert!(
-            wait_until(|| live_session_members(sid).is_empty(), Duration::from_secs(5)),
+            wait_until(
+                || live_session_members(sid).is_empty(),
+                Duration::from_secs(5)
+            ),
             "session {sid} still has live members: {:?}",
             live_session_members(sid)
         );
     }
 
-    /// Ordinary natural exit (no survivor holding the slave): the reader hits
-    /// master EOF/EIO, waits for the owner's wake, and only then disconnects,
-    /// so the exit event carries the waiter's real exit code and the final
-    /// output still arrives first.
+    /// Ordinary natural exit (no survivor holding the slave): the reader
+    /// hits master EOF/EIO, waits for the owner's wake, and only then
+    /// disconnects, so the exit event carries the waiter's real exit
+    /// code and the final output still arrives first.
     #[cfg(not(windows))]
     #[test]
     fn natural_exit_reports_its_exit_code() {
         let mut h = PtyHarness::launch("echo EXITING_7; exit 7", true);
-        assert!(h.wait_exit(Duration::from_secs(10)), "shell exit event missing");
+        assert!(
+            h.wait_exit(Duration::from_secs(10)),
+            "shell exit event missing"
+        );
         assert_eq!(h.exit_code, Some(7), "ordinary exit lost its exit code");
         let before = h.before_exit.clone().expect("exit recorded a snapshot");
         assert!(
@@ -3070,15 +3267,17 @@ mod tests {
         );
     }
 
-    /// (b) A stopped (SIGSTOP) background job is not signalled by the shell
-    /// exiting; `Terminal::close` must kill the whole session via the reaper.
+    /// (b) A stopped (SIGSTOP) background job is not signalled by the
+    /// shell exiting; `Terminal::close` must kill the whole session
+    /// via the reaper.
     #[cfg(not(windows))]
     #[test]
     fn closing_terminal_kills_a_stopped_background_job() {
         let mut h = PtyHarness::launch(
-            // Keep the shell alive after stopping the job: `wait` returns with
-            // a "stopped" warning, and a shell exit would let the kernel's
-            // orphaned-process-group SIGHUP kill the stopped job before close.
+            // Keep the shell alive after stopping the job: `wait` returns
+            // with a "stopped" warning, and a shell exit would let the
+            // kernel's orphaned-process-group SIGHUP kill the stopped job
+            // before close.
             "set -m; sleep 60 & echo BG_PID=$!; kill -STOP $!; echo STOPPED; sleep 60",
             true,
         );
@@ -3103,19 +3302,26 @@ mod tests {
             "stopped background job {bg} survived Terminal::close"
         );
         assert!(
-            wait_until(|| live_session_members(sid).is_empty(), Duration::from_secs(5)),
+            wait_until(
+                || live_session_members(sid).is_empty(),
+                Duration::from_secs(5)
+            ),
             "session {sid} still has live members after close: {:?}",
             live_session_members(sid)
         );
     }
 
-    /// (c) Natural shell exit leaves its background job in the (now
-    /// leaderless) session; the app-exit sweep `kill_all` is what reaps it.
+    /// (c) Natural shell exit leaves its background job in the
+    /// (now leaderless) session; the app-exit sweep `kill_all` is what
+    /// reaps it.
     #[cfg(not(windows))]
     #[test]
     fn orphaned_background_job_is_reaped_by_kill_all() {
         let mut h = PtyHarness::launch("set -m; sleep 60 & echo BG_PID=$!; exit", true);
-        assert!(h.wait_exit(Duration::from_secs(10)), "shell exit event missing");
+        assert!(
+            h.wait_exit(Duration::from_secs(10)),
+            "shell exit event missing"
+        );
         assert_eq!(
             h.exit_code,
             Some(0),
@@ -3123,7 +3329,10 @@ mod tests {
         );
         let before = h.before_exit.clone().expect("exit recorded a snapshot");
         let bg = parse_bg_pid(&String::from_utf8_lossy(&before)).expect("BG_PID before exit");
-        assert!(pid_alive(bg), "orphan {bg} was not alive after natural shell exit");
+        assert!(
+            pid_alive(bg),
+            "orphan {bg} was not alive after natural shell exit"
+        );
 
         h.job.as_ref().expect("job").kill_all();
         assert!(
@@ -3132,10 +3341,10 @@ mod tests {
         );
     }
 
-    /// A survivor that keeps writing to the tty after the shell exits must not
-    /// keep the exit event from firing: the post-wake drain is bounded by time
-    /// and bytes. The small pre-exit delay makes the flood active before the
-    /// shell exits (otherwise the flooder might not have written yet).
+    /// A survivor that keeps writing to the tty after the shell exits
+    /// must not keep the exit event from firing: the post-wake drain
+    /// is bounded by time and bytes. The small pre-exit delay makes
+    /// the flood active before the shell exits.
     #[cfg(not(windows))]
     #[test]
     fn flooding_background_job_does_not_block_the_exit_event() {
@@ -3176,14 +3385,18 @@ mod tests {
             "kill_all left flooder {bg} alive"
         );
         assert!(
-            wait_until(|| live_session_members(sid).is_empty(), Duration::from_secs(5)),
+            wait_until(
+                || live_session_members(sid).is_empty(),
+                Duration::from_secs(5)
+            ),
             "session {sid} still has live members after kill_all: {:?}",
             live_session_members(sid)
         );
     }
 
-    /// (d) Documented exception: a `setsid` daemon is in a new session, so
-    /// neither `kill_session` nor `kill_all` reaches it. The test kills it.
+    /// (d) Documented exception: a `setsid` daemon is in a new session,
+    /// so neither `kill_session` nor `kill_all` reaches it. The test
+    /// kills it.
     #[cfg(not(windows))]
     #[test]
     fn setsid_daemon_survives_kill_all_and_is_cleaned_up_by_the_test() {
@@ -3202,7 +3415,10 @@ mod tests {
             path.display()
         );
         let mut h = PtyHarness::launch(&script, true);
-        assert!(h.wait_exit(Duration::from_secs(10)), "shell exit event missing");
+        assert!(
+            h.wait_exit(Duration::from_secs(10)),
+            "shell exit event missing"
+        );
         assert_eq!(
             h.exit_code,
             Some(0),
@@ -3252,8 +3468,15 @@ mod tests {
     #[test]
     fn shell_receives_xterm_256color_and_truecolor() {
         let mut h = PtyHarness::launch("echo TERM=$TERM COLORTERM=$COLORTERM", true);
-        assert!(h.wait_exit(Duration::from_secs(10)), "shell exit event missing");
-        assert_eq!(h.exit_code, Some(0), "natural exit should report exit code 0");
+        assert!(
+            h.wait_exit(Duration::from_secs(10)),
+            "shell exit event missing"
+        );
+        assert_eq!(
+            h.exit_code,
+            Some(0),
+            "natural exit should report exit code 0"
+        );
         let before = h.before_exit.clone().expect("exit recorded a snapshot");
         let before = String::from_utf8_lossy(&before);
         assert!(
@@ -3263,7 +3486,8 @@ mod tests {
     }
 
     /// Fallback path: with no job (`assign` failed / no reaper handle),
-    /// `Terminal::close` still stops the shell via portable-pty's killer.
+    /// `Terminal::close` still stops the shell via portable-pty's
+    /// killer.
     #[cfg(not(windows))]
     #[test]
     fn close_without_a_job_falls_back_to_the_portable_pty_killer() {
@@ -3277,18 +3501,14 @@ mod tests {
         );
     }
 
-    // ── issue #27: Unix spawn cwd (inherited / HOME) + SHELL env ──────────
-
     #[cfg(not(windows))]
     fn unique_test_dir(tag: &str) -> std::path::PathBuf {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir = std::env::temp_dir().join(format!(
-            "fct-session-{tag}-{}-{nanos}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("fct-session-{tag}-{}-{nanos}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -3307,9 +3527,9 @@ mod tests {
         }
     }
 
-    /// Issue #27: an inherited absolute cwd reaches `cmd.cwd` on Unix (no WSL
-    /// `/` special-case), and `SHELL` is exported as the selected shell's
-    /// absolute path (a bare `bash` resolved through PATH).
+    /// An inherited absolute cwd reaches `cmd.cwd` on Unix (no WSL
+    /// `/` special-case), and `SHELL` is exported as the selected
+    /// shell's absolute path (a bare `bash` resolved through PATH).
     #[cfg(not(windows))]
     #[test]
     fn unix_spawn_uses_inherited_cwd_and_sets_shell_env() {
@@ -3353,9 +3573,9 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
-    /// Issue #27: an interactive bash's `cd` is visible through
-    /// `Terminal::cwd()` — the `/proc/<pid>/cwd` path used by splits and
-    /// restart retention.
+    /// An interactive bash's `cd` is visible through `Terminal::cwd()`
+    /// — the `/proc/<pid>/cwd` path used by splits and restart
+    /// retention.
     #[cfg(not(windows))]
     #[test]
     fn unix_interactive_shell_cwd_follows_cd_via_proc() {
@@ -3383,9 +3603,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
-    /// Issue #27: with no explicit cwd the shell starts in `$HOME`
-    /// (`${HOMEPATH}` resolves to HOME on Unix). Returns early if HOME is
-    /// unset/empty or not a directory.
+    /// With no explicit cwd the shell starts in `$HOME`. Returns early
+    /// if HOME is unset/empty or not a directory.
     #[cfg(not(windows))]
     #[test]
     fn unix_spawn_without_cwd_starts_in_home() {

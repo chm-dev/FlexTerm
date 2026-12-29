@@ -1,7 +1,5 @@
-// P9: unit tests for the pure scrollback helpers (plan §7 polish table):
-// capture/trim from an xterm-shaped buffer and envelope parsing for restore.
-// The terminal is stubbed — only `buffer.normal.{length,getLine}` and
-// `line.{translateToString,isWrapped}` are touched by the code under test.
+// Capture/trim from an xterm-shaped buffer and envelope parsing
+// for restore (stubbed terminal).
 
 import { describe, it, expect } from 'vitest';
 import {
@@ -101,23 +99,30 @@ describe('captureScrollbackLines', () => {
 describe('parseHistoryEntry', () => {
   it('passes v3 plain-text lines through with savedAt', () => {
     const entry = parseHistoryEntry({ t: 1234, v: 3, lines: ['a', 'b'] });
-    expect(entry).toEqual({ savedAt: 1234, lines: ['a', 'b'] });
+    expect(entry).toEqual({ savedAt: 1234, seq: 0, lines: ['a', 'b'] });
   });
 
   it('defaults savedAt to 0 when t is missing', () => {
     expect(parseHistoryEntry({ lines: ['a'] }).savedAt).toBe(0);
   });
 
+  it('carries the ack watermark s as seq, defaulting to 0', () => {
+    expect(parseHistoryEntry({ t: 5, s: 42, lines: ['a'] }))
+      .toEqual({ savedAt: 5, seq: 42, lines: ['a'] });
+    expect(parseHistoryEntry({ lines: ['a'] }).seq).toBe(0);
+    expect(parseHistoryEntry({ s: 'nope', lines: ['a'] }).seq).toBe(0);
+  });
+
   it('strips the legacy session marker (v3 and v1)', () => {
     expect(parseHistoryEntry({ t: 1, lines: [LEGACY_SESSION_MARKER, 'a'] }))
-      .toEqual({ savedAt: 1, lines: ['a'] });
+      .toEqual({ savedAt: 1, seq: 0, lines: ['a'] });
     expect(parseHistoryEntry(`${LEGACY_SESSION_MARKER}\na`))
-      .toEqual({ savedAt: 0, lines: ['a'] });
+      .toEqual({ savedAt: 0, seq: 0, lines: ['a'] });
   });
 
   it('trims polluted trailing viewport rows; all-blank restores nothing', () => {
     expect(parseHistoryEntry({ t: 1, lines: ['a', '', ''] }))
-      .toEqual({ savedAt: 1, lines: ['a'] });
+      .toEqual({ savedAt: 1, seq: 0, lines: ['a'] });
     expect(parseHistoryEntry({ t: 1, lines: ['', '  '] })).toBeNull();
   });
 
@@ -131,7 +136,7 @@ describe('parseHistoryEntry', () => {
         { t: 'green', r: [] },
       ],
     });
-    expect(entry).toEqual({ savedAt: 7, lines: ['red', 'green'] });
+    expect(entry).toEqual({ savedAt: 7, seq: 0, lines: ['red', 'green'] });
   });
 
   it('returns null for empty v2', () => {
@@ -140,8 +145,8 @@ describe('parseHistoryEntry', () => {
   });
 
   it('reads legacy v1 shapes (raw string or {text})', () => {
-    expect(parseHistoryEntry('one\ntwo')).toEqual({ savedAt: 0, lines: ['one', 'two'] });
-    expect(parseHistoryEntry({ text: 'a\nb' })).toEqual({ savedAt: 0, lines: ['a', 'b'] });
+    expect(parseHistoryEntry('one\ntwo')).toEqual({ savedAt: 0, seq: 0, lines: ['one', 'two'] });
+    expect(parseHistoryEntry({ text: 'a\nb' })).toEqual({ savedAt: 0, seq: 0, lines: ['a', 'b'] });
   });
 
   it('returns null for junk / empty input', () => {

@@ -14,7 +14,7 @@ import {
 // Each test registers its own fresh editor objects, so the module-level
 // registry needs no reset between cases.
 
-describe('F22 editor context-menu registry', () => {
+describe('editor context-menu registry', () => {
   it('stores and looks up a per-editor entry', () => {
     const editor = { id: 'editor-a' };
     const entry = { save: () => {}, saveAs: () => {}, reveal: () => {} };
@@ -59,7 +59,7 @@ describe('F22 editor context-menu registry', () => {
   });
 });
 
-describe('F22 editor context-menu global actions', () => {
+describe('editor context-menu global actions', () => {
   it('merges actions in', () => {
     setEditorContextMenuGlobalActions({ openFile: () => 'open' });
     setEditorContextMenuGlobalActions({ toggleMinimap: () => 'minimap' });
@@ -75,7 +75,7 @@ describe('F22 editor context-menu global actions', () => {
   });
 });
 
-describe('F22 editor context-menu constants', () => {
+describe('editor context-menu constants', () => {
   it('uses flexclaude-prefixed command ids (no collision with Monaco built-ins)', () => {
     for (const id of Object.values(EDITOR_CONTEXT_COMMANDS)) {
       expect(id.startsWith('flexclaude.')).toBe(true);

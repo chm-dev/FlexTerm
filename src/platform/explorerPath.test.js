@@ -138,7 +138,7 @@ describe('parentDirectoryPath', () => {
 
 describe('file-manager labels', () => {
   describe('on Windows (win32)', () => {
-    it('keeps the exact pre-#29 Explorer wording', () => {
+    it('keeps the exact Explorer wording', () => {
       expect(fileManagerName(WIN32)).toBe('Explorer');
       expect(openCurrentPathLabel(WIN32)).toBe('Open current path in Explorer');
       expect(revealFileLabel('C:\\dev\\AI\\file.txt', WIN32)).toBe(

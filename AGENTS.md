@@ -28,6 +28,12 @@ Port of the Electron app **flexclaude-terminal** (`C:\dev\AI\FlexClaude2`) to **
 - A `flexterm` process is most likely a running instance of **this project** (dev or a built/release exe). The old Electron app is no longer run and its `flexclaude-terminal` name is not used by this project. Stop only processes you started, by process id.
 - **Commit workflow:** the AI performs the commit, but only *after* handover and the user's test acceptance of that handover. Never commit before the user has accepted. Before handover, run `npm run build` (the full Tauri build — frontend + Rust release binary + bundle) and confirm it succeeds; a failing build blocks handover.
 
+## Code comments
+
+- Comments explain **why** — non-obvious invariants, ordering, platform quirks, race conditions. Delete narration of what the code already says, issue/task history (`#26`, "used to…", dates), and issue-specific detail; history belongs in `PROGRESS.md` and the board.
+- Keep only comments a competent coder or agent needs to understand something complex. Aim for 1–3 sentences / at most 2 lines; no block prose or commented-out code.
+- Prefer a clear name over a comment: rename variables/functions to say what they hold or do instead of explaining obvious code. Keep comments accurate when code changes.
+
 ## Board workflow
 
 The backlog and task tracking live on the **GitHub Projects board**

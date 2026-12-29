@@ -4,12 +4,12 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
-import { DEFAULT_SETTINGS, mergeSettings } from '../platform/settings';
+import { DEFAULT_SETTINGS, mergeSettings, normalizeSettings } from '../platform/settings';
 
-// P9: defaults + merge moved to platform/settings.js (pure, unit-tested);
-// re-exported here so existing importers keep working.
+// Re-exported so existing importers keep working.
 export { DEFAULT_SETTINGS };
 
 const SettingsContext = createContext(null);
@@ -17,10 +17,19 @@ const SettingsContext = createContext(null);
 export function SettingsProvider({ children }) {
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
   const [ready, setReady] = useState(false);
+  const settingsRef = useRef(DEFAULT_SETTINGS);
+  // Single write path: updates state and the ref together, synchronously, so
+  // a patch issued back-to-back snapshots the latest state, not the last
+  // render's.
+  const updateSettings = useCallback((next) => {
+    settingsRef.current = next;
+    setSettings(next);
+  }, []);
+  // Monotonic patch sequence: only the newest in-flight patch may apply its
+  // echo or roll back, so an older response cannot clobber newer state.
+  const patchSeqRef = useRef(0);
 
-  // Load once on mount. A failed load keeps the defaults — the app stays
-  // fully usable, the settings UI just cannot persist until the backend
-  // answers again.
+  // A failed load keeps the defaults; the app stays usable.
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -28,7 +37,7 @@ export function SettingsProvider({ children }) {
         const result = await window.electronAPI?.getSettings?.();
         if (cancelled) return;
         if (result?.success && result.settings) {
-          setSettings((prev) => mergeSettings(prev, result.settings));
+          updateSettings(normalizeSettings(result.settings));
         }
       } catch (e) {
         console.error('settings load failed, using defaults:', e);
@@ -41,39 +50,57 @@ export function SettingsProvider({ children }) {
     };
   }, []);
 
-  /**
-   * Apply a partial settings object optimistically, then persist. The backend
-   * normalises (clamps font size, validates theme/shell) and echoes the
-   * stored document back, which replaces the optimistic value.
-   * Resolves to `{ok}` or `{ok:false, error}` — never throws.
-   */
+  // Apply optimistically, then persist; the backend normalises and echoes
+  // the stored document back. Resolves `{ok}` / `{ok:false, error}`.
   const applyPatch = useCallback(async (patch) => {
-    setSettings((prev) => mergeSettings(prev, patch));
+    const seq = ++patchSeqRef.current;
+    const isLatest = () => seq === patchSeqRef.current;
+    const previous = settingsRef.current;
+    // `schemaVersion` is backend-managed (the backend rejects it); never send
+    // it, and never let it overwrite the local copy.
+    const wirePatch = { ...patch };
+    delete wirePatch.schemaVersion;
+    updateSettings(mergeSettings(previous, wirePatch));
+    const rollback = async () => {
+      if (!isLatest()) return;
+      // The persisted document is authoritative: replace, don't merge, so
+      // optimistic keys it omits cannot survive. Snapshot only if unreadable.
+      try {
+        const fresh = await window.electronAPI?.getSettings?.();
+        if (fresh?.success && fresh.settings) {
+          if (isLatest()) updateSettings(normalizeSettings(fresh.settings));
+          return;
+        }
+      } catch {
+        // fall through to the snapshot
+      }
+      if (isLatest()) updateSettings(previous);
+    };
     try {
-      const result = await window.electronAPI?.saveSettings?.(patch);
+      const result = await window.electronAPI?.saveSettings?.(wirePatch);
       if (result?.success && result.settings) {
-        setSettings((prev) => mergeSettings(prev, result.settings));
+        // An older echo must not revert a newer patch's optimistic value.
+        if (isLatest()) updateSettings(normalizeSettings(result.settings));
         return { ok: true };
       }
       const error = result?.error ?? 'Failed to save settings';
       console.error('saveSettings:', error);
+      await rollback();
       return { ok: false, error };
     } catch (e) {
       console.error('saveSettings:', e);
+      await rollback();
       return { ok: false, error: String(e) };
     }
   }, []);
 
-  /**
-   * Rebind the global quake toggle. Unlike `applyPatch` this goes through the
-   * dedicated command (the backend re-registers the hotkey) and only updates
-   * local state once the new binding is confirmed live.
-   */
+  // Unlike `applyPatch`, this re-registers the hotkey backend-side and only
+  // updates local state once the new binding is confirmed live.
   const applyQuakeShortcut = useCallback(async (shortcut) => {
     try {
       const result = await window.electronAPI?.setQuakeShortcut?.(shortcut);
       if (result?.success) {
-        setSettings((prev) => ({ ...prev, quakeShortcut: shortcut }));
+        updateSettings({ ...settingsRef.current, quakeShortcut: shortcut });
         return { ok: true };
       }
       const error = result?.error ?? 'Failed to register shortcut';
@@ -85,15 +112,10 @@ export function SettingsProvider({ children }) {
     }
   }, []);
 
-  /**
-   * Update the settings state only — no backend round-trip, no side effects.
-   * For values another command already persisted (e.g. `adjust_quake_height`
-   * writes `quakeHeightPercent` itself); the settings UI then reflects the
-   * change without reopening.
-   */
+  // Local-only update for values another command already persisted.
   const applyLocalPatch = useCallback((patch) => {
-    setSettings((prev) => mergeSettings(prev, patch));
-  }, []);
+    updateSettings(mergeSettings(settingsRef.current, patch));
+  }, [updateSettings]);
 
   const value = useMemo(
     () => ({ settings, ready, applyPatch, applyQuakeShortcut, applyLocalPatch }),
@@ -106,7 +128,7 @@ export function SettingsProvider({ children }) {
 export function useSettings() {
   const ctx = useContext(SettingsContext);
   if (ctx) return ctx;
-  // Outside the provider (tests, stray components): defaults, no-ops.
+  // Outside the provider: defaults, no-ops.
   return {
     settings: DEFAULT_SETTINGS,
     ready: true,

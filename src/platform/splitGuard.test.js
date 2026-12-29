@@ -2,9 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { Model, Actions } from 'flexlayout-react';
 import { isTabsetMaximized, isSplitBlocked } from './splitGuard';
 
-// ---------------------------------------------------------------------------
 // Unit: the pure decision against mock stand-ins (no DOM, no library)
-// ---------------------------------------------------------------------------
 
 describe('isTabsetMaximized (mock stand-ins)', () => {
   const makeTabset = (id) => ({ getId: () => id });
@@ -97,9 +95,7 @@ describe('isSplitBlocked (mock stand-ins)', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
 // Integration: the library facts the fix relies on, against the real Model
-// ---------------------------------------------------------------------------
 
 describe('split guard against the real flexlayout Model', () => {
   const buildModel = (tabsets) =>

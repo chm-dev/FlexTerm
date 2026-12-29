@@ -2,13 +2,8 @@ import React, { useEffect } from 'react';
 import { FileCode2, Settings, SquareTerminal, Table2, X } from 'lucide-react';
 import BrandGlyph from './BrandGlyph.jsx';
 
-// The top bar is the launch panel for the workspace — not a command bar.
-//
-// It is a transient overlay shown by Ctrl+T, which also focuses it so the
-// single-key chords (T/E/S/D/P/O) are live. Cards and shell chips keep the
-// original click-to-add / drag-to-place contract with App. The command
-// palette has its own shortcut and the panel deliberately does not duplicate
-// it; the gear opens Settings, as the original top bar's gear did.
+// Transient Ctrl+T launch panel; focusing it makes the single-key chords
+// live. Cards/chips use click-to-add or drag-to-place (App owns both).
 const COMPONENT_TYPES = [
   { type: 'terminal', name: 'Terminal', description: 'Shell session', icon: SquareTerminal, key: 'T' },
   { type: 'editor', name: 'Editor', description: 'Code & text', icon: FileCode2, key: 'E' },
@@ -26,15 +21,12 @@ const TopBar = ({
   onDismiss,
   containerRef,
 }) => {
-  // Ctrl+T shows and focuses the panel (App owns visibility). Focusing the
-  // root establishes the chord context that App's key handler reads.
+  // Focusing the root establishes the chord context App's key handler reads.
   useEffect(() => {
     containerRef?.current?.focus();
   }, [containerRef]);
 
-  // A press anywhere outside the panel dismisses the launcher. A drag that
-  // starts on a card or shell chip begins inside the panel, so it is never
-  // dismissed here; App clears the launcher when a drag lands.
+  // Outside presses dismiss; drags start inside, so they are not dismissed here.
   useEffect(() => {
     const onPointerDown = (event) => {
       if (!containerRef?.current?.contains(event.target)) onDismiss?.();
@@ -58,8 +50,7 @@ const TopBar = ({
       role="dialog"
       aria-modal="false"
       aria-label="Launch panel"
-      // Clicking dead space in the panel must not blur the root: the chord
-      // context in App keys off focus staying inside the launcher.
+      // Dead-space clicks must not blur the root: chord context keys off focus.
       onMouseDown={(event) => {
         if (!event.target.closest?.('button, input, select, a')) event.preventDefault();
       }}

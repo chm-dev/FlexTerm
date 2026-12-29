@@ -1,23 +1,16 @@
-//! `create_terminal` / `write_terminal` / `resize_terminal` / `close_terminal`
-//! — the four commands M1 needs (plan §3.1) — plus `pty_data_ack`
-//! (issue #58, the ack-credit release for live PTY slices).
-//!
-//! The commands are **synchronous**, unlike the plan's §2.3 suggestion of
-//! `#[tauri::command(async)]`. Reason: Electron's `create-terminal` handler
-//! spawns inline and only then resolves (`main.js:218-255`), and
-//! `TerminalComponent.jsx:172-185` attaches its input handler and fires the
-//! first resize from that `.then()`. If the promise resolved before the PTY
-//! existed, the initial `resize_terminal` would hit "Terminal not found" and
-//! the terminal would be stuck at the 80×30 spawn size until the next resize
-//! event. Opening a ConPTY is tens of milliseconds; the webview's JS thread is
-//! unaffected either way.
+//! `create_terminal` / `write_terminal` / `resize_terminal` / `close_terminal`,
+//! plus `pty_data_ack` and `get_terminal_cwd`.
+//! The commands are **synchronous**: the renderer attaches its input handler
+//! and fires the first resize from `create_terminal`'s `.then()`. Resolving
+//! before the PTY existed would hit "Terminal not found" and leave the
+//! terminal stuck at the 80×30 spawn size until the next resize event.
 
 use std::sync::{Arc, Mutex};
 
+use portable_pty::PtySize;
 use serde_json::{json, Value};
 use tauri::ipc::Channel;
 use tauri::State;
-use portable_pty::PtySize;
 
 use super::{err, ok};
 use crate::pty::manager::{Reserve, SinksHolder};
@@ -25,18 +18,13 @@ use crate::pty::session::{self, ExitEvent, Sinks};
 use crate::shells;
 use crate::state::AppState;
 
-/// Matches `shellConfig.js:314-329` (`getSpawnOptions`).
 const INITIAL_COLS: u16 = 80;
 const INITIAL_ROWS: u16 = 30;
 
-/// F1/F16/F24: is `p` a directory this shell can actually start in? A
-/// Windows-local path must exist on disk; a leading `/` is a Linux path, which
-/// only a `wsl` shell accepts (and only when it is safe to embed in the spawn
-/// hook). Used to validate both the renderer's inherited `cwd` and the cwd
-/// persisted at the last app exit.
-///
-/// Unix (issue #27): any absolute path that is an existing directory is
-/// valid (the shell's working directory is passed to `cmd.cwd` directly).
+/// Is `p` a directory this shell can actually start in? A Windows-local
+/// path must exist on disk; a leading `/` is a Linux path, accepted only
+/// by a `wsl` shell and only when safe to embed in the spawn hook.
+/// On Unix any absolute existing directory is valid.
 #[cfg(windows)]
 fn spawn_cwd_is_valid(shell: &shells::ShellDef, p: &str) -> bool {
     if p.starts_with('/') {
@@ -53,6 +41,9 @@ fn spawn_cwd_is_valid(_shell: &shells::ShellDef, p: &str) -> bool {
 }
 
 #[tauri::command]
+// One parameter per frontend invoke argument; bundling them would
+// change the IPC signature.
+#[allow(clippy::too_many_arguments)]
 pub fn create_terminal(
     state: State<'_, AppState>,
     app: tauri::AppHandle,
@@ -60,35 +51,39 @@ pub fn create_terminal(
     shell_id: Option<String>,
     on_data: Channel<String>,
     on_exit: Channel<ExitEvent>,
-    // Unix ms of the renderer's last scrollback capture (R12 handshake):
-    // on reattach, everything the PTY produced *after* this timestamp is
-    // replayed — output made while no page was listening (page reload).
-    // `None` (fresh page state, no stored entry) replays nothing.
+    // Unix ms of the renderer's last scrollback capture: on reattach,
+    // everything the PTY produced *after* this timestamp is replayed
+    // (output made while no page was listening). `None` replays nothing.
+    // Fallback only: `since_seq` below is preferred when present.
     since_ms: Option<u64>,
-    // F1/F16: spawn directory inherited from another terminal (split / new
-    // tab). `None` or a path that is not a directory → the shell default
-    // (home). A WSL terminal reports a Linux path, inherited by a wsl split.
-    // F24: for a tab restored from the saved layout this is the stale
-    // creation-time value; the cwd persisted at the last app exit wins when
-    // the backend has one for this id (see the spawn_cwd resolution below).
+    // Spawn directory inherited from another terminal (split / new tab).
+    // `None` or a non-directory → the shell default (home). The cwd persisted
+    // at the last app exit wins over this (stale creation-time) value when
+    // the backend has one for this id.
     cwd: Option<String>,
+    // Ack watermark: the last PTY slice seq the renderer had parsed when it
+    // captured scrollback. Preferred over `since_ms`: a slice still queued
+    // in xterm at capture time is unacked, so its seq is above this even
+    // when its wall-clock timestamp is not.
+    since_seq: Option<u64>,
 ) -> Value {
-    // The Channels live in a shared holder from the start, so a recreate that
-    // lands while this spawn is still in flight can swap them in instead of
-    // having them dropped (plan §3.3.1, HANDOFF "Known rough edges").
+    // The Channels live in a shared holder from the start, so a recreate
+    // that lands while this spawn is still in flight can swap them in
+    // instead of having them dropped.
     let holder: SinksHolder = Arc::new(Mutex::new(Some(Sinks {
         data: on_data,
         exit: on_exit,
     })));
 
     let generation = state.terminals.next_generation();
-    match state.terminals.reserve(&terminal_id, generation, Arc::clone(&holder)) {
+    match state
+        .terminals
+        .reserve(&terminal_id, generation, Arc::clone(&holder))
+    {
         Reserve::Reserved => {}
-        // Already exists: repoint it at the new Channels and do not spawn
-        // again (`main.js:222-225`).
         Reserve::Ready(terminal) => {
             if let Some(sinks) = holder.lock().unwrap().take() {
-                terminal.reattach(sinks, since_ms);
+                terminal.reattach(sinks, since_ms, since_seq);
             }
             return ok(&[("existed", json!(true))]);
         }
@@ -102,10 +97,10 @@ pub fn create_terminal(
         }
     }
 
-    // F11: custom profiles resolve alongside the built-ins; a missing
-    // executable falls through to the default shell, as before. Issue #34:
-    // a disabled built-in (explicit id or stale default) also falls through
-    // to the first enabled shell — already-running terminals are unaffected.
+    // Custom profiles resolve alongside the built-ins; a missing
+    // executable falls through to the default shell. A disabled built-in
+    // (explicit id or stale default) also falls through to the first
+    // enabled shell — already-running terminals are unaffected.
     let Some(shell) = shells::get(
         shell_id.as_deref(),
         &state.config.get_custom_shells(),
@@ -122,20 +117,16 @@ pub fn create_terminal(
         pixel_height: 0,
     };
 
-    // F1: only spawn in the inherited cwd when it is a real directory — a
-    // stale path (folder deleted since the split was prepared) must not fail
-    // the spawn; it falls back to the shell default. F16: a WSL terminal
-    // reports a Linux cwd, which is not a Windows directory; for a wsl shell
-    // it is passed through (and baked into the spawn hook as a `cd`) when it
-    // is a safe absolute Linux path.
-    //
-    // F24 (restart retention): the cwd this terminal had at the last app exit
-    // wins over the renderer's `cwd` argument. For a tab restored from the
-    // saved layout that argument is the *creation-time* value (stale — the
-    // user may have `cd`ed since), while the persisted entry is the live one
-    // captured at exit. A split/new-tab carries a fresh id with no stored
-    // entry, so its explicit `cwd` still applies; a stored path that no longer
-    // exists falls through to the explicit one, then to the shell default.
+    // Only spawn in the inherited cwd when it is a real directory — a stale
+    // path must not fail the spawn; it falls back to the shell default.
+    // A WSL terminal's Linux cwd is passed through (baked into the spawn
+    // hook as a `cd`) when it is a safe absolute Linux path.
+    // The cwd this terminal had at the last app exit wins over the
+    // renderer's `cwd` argument, which for a restored tab is the
+    // creation-time value (the user may have `cd`ed since). A split/new
+    // tab has a fresh id with no stored entry, so its explicit `cwd`
+    // still applies; a stored path that no longer exists falls through
+    // to the explicit one, then to the shell default.
     let spawn_cwd = state
         .config
         .get_terminal_cwd(&terminal_id)
@@ -154,14 +145,16 @@ pub fn create_terminal(
         state.log_dir.as_path(),
     ) {
         Ok(terminal) => {
-            if let Some(orphan) = state.terminals.install(&terminal_id, generation, Arc::clone(&terminal)) {
-                // Closed or superseded while we were spawning.
+            if let Some(orphan) =
+                state
+                    .terminals
+                    .install(&terminal_id, generation, Arc::clone(&terminal))
+            {
                 orphan.close();
             } else {
-                // Issue #55: push cwd changes from a dedicated watcher
-                // thread (change-only `terminal-cwd-changed`). Only a live
-                // install gets one; reattach (`existed:true`) reuses the
-                // original terminal's watcher.
+                // Push cwd changes from a dedicated watcher thread (change-only
+                // `terminal-cwd-changed`). Only a live install gets one; reattach
+                // (`existed:true`) reuses the original terminal's watcher.
                 session::start_cwd_watcher(&app, &state.terminals, &terminal);
             }
             ok(&[("existed", json!(false))])
@@ -173,15 +166,13 @@ pub fn create_terminal(
     }
 }
 
-/// Issue #58: the renderer acked one PTY slice (`"<seq>:<base64>"`) after
-/// `terminal.write`'s parse callback fired, releasing one ack-credit in
-/// the coalescer's window. Unknown ids and duplicate or bypass
+/// The renderer acked one PTY slice (`"<seq>:<base64>"`) after
+/// `terminal.write`'s parse callback fired, releasing one ack-credit
+/// in the coalescer's window. Unknown ids and duplicate or bypass
 /// (replay/exit) seqs are harmless no-ops, so this always resolves
-/// `{success:true}` — the renderer never branches on it. Seqs come from
-/// a process-global counter, so a late ack from a previous component for
-/// a reused terminal id can never match a seq pending in the new
-/// session's gate: stale acks are no-ops by construction, not by
-/// id/generation matching (this lookup is by id only).
+/// `{success:true}`. Seqs come from a process-global counter, so a
+/// late ack from a previous component for a reused terminal id can
+/// never match a seq pending in the new session's gate.
 #[tauri::command]
 pub fn pty_data_ack(state: State<'_, AppState>, terminal_id: String, seq: u64) -> Value {
     if let Some(terminal) = state.terminals.ready(&terminal_id) {
@@ -226,16 +217,14 @@ pub fn close_terminal(state: State<'_, AppState>, terminal_id: String) -> Value 
     }
 }
 
-/// F1/F16/F27: the working directory of a terminal, for a split or new tab to
-/// inherit. Windows: pwsh/wps report via the prompt wrapper, wsl via a bash
-/// `PROMPT_COMMAND` hook (OSC 7); cmd and `bash.exe` custom shells are read
-/// live from the child process's PEB instead — cmd's prompt template is dead
-/// under Clink and custom shells get no hook. Unix (#27): every shell is read
-/// live from `/proc/<pid>/cwd` (no prompt hooks). `{success:true,
-/// cwd:null}` when no cwd can be read yet (e.g. a Windows non-bash custom
-/// shell, or a dead process) — the renderer then passes no cwd and the new
-/// terminal spawns in home. A WSL terminal reports a Linux path, which a wsl
-/// split inherits via `cd`.
+/// The working directory of a terminal, for a split or new tab to
+/// inherit. Windows: pwsh/wps via OSC 7 prompt hooks, wsl via a bash
+/// `PROMPT_COMMAND` hook; cmd and `bash.exe` custom shells are read
+/// live from the child process's PEB. Unix: every shell via
+/// `/proc/<pid>/cwd`. `{success:true, cwd:null}` when no cwd can be
+/// read yet — the renderer then passes no cwd and the new terminal
+/// spawns in home. A WSL terminal reports a Linux path, inherited
+/// by a wsl split via `cd`.
 #[tauri::command]
 pub fn get_terminal_cwd(state: State<'_, AppState>, terminal_id: String) -> Value {
     match state.terminals.ready(&terminal_id) {
@@ -272,10 +261,8 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir = std::env::temp_dir().join(format!(
-            "fct-cwd-gate-{tag}-{}-{nanos}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("fct-cwd-gate-{tag}-{}-{nanos}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -289,7 +276,10 @@ mod tests {
         let s = shell("cmd");
         #[cfg(not(windows))]
         let s = shell("bash");
-        assert!(spawn_cwd_is_valid(&s, &p), "{p} should be a valid spawn cwd");
+        assert!(
+            spawn_cwd_is_valid(&s, &p),
+            "{p} should be a valid spawn cwd"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -302,8 +292,14 @@ mod tests {
         #[cfg(not(windows))]
         let s = shell("bash");
         let missing = dir.join("missing").to_string_lossy().into_owned();
-        assert!(!spawn_cwd_is_valid(&s, &missing), "nonexistent must be rejected");
-        assert!(!spawn_cwd_is_valid(&s, "relative/path"), "relative must be rejected");
+        assert!(
+            !spawn_cwd_is_valid(&s, &missing),
+            "nonexistent must be rejected"
+        );
+        assert!(
+            !spawn_cwd_is_valid(&s, "relative/path"),
+            "relative must be rejected"
+        );
         assert!(!spawn_cwd_is_valid(&s, ""), "empty must be rejected");
 
         let file = dir.join("not-a-dir.txt");
@@ -313,7 +309,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&p);
     }
 
-    /// Windows keeps the F16 WSL exception: a leading `/` is a Linux path,
+    /// Windows keeps the WSL exception: a leading `/` is a Linux path,
     /// accepted only by `wsl` and only when safe to embed in the spawn hook.
     #[cfg(windows)]
     #[test]
@@ -331,9 +327,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Unix (issue #27): an absolute existing directory is valid for any
-    /// shell — including paths that are not under the old Windows drive
-    /// model (e.g. `/home`, `/tmp`).
+    /// On Unix an absolute existing directory is valid for any shell.
     #[cfg(not(windows))]
     #[test]
     fn spawn_cwd_unix_accepts_an_absolute_directory_for_any_shell() {
@@ -342,7 +336,6 @@ mod tests {
         for id in ["bash", "zsh", "fish", "sh", "wsl", "custom-1"] {
             assert!(spawn_cwd_is_valid(&shell(id), &p), "{id} should accept {p}");
         }
-        // The filesystem root is a valid absolute directory too.
         assert!(spawn_cwd_is_valid(&shell("bash"), "/"));
         assert!(!spawn_cwd_is_valid(&shell("bash"), "/definitely/not/a/dir"));
         assert!(!spawn_cwd_is_valid(&shell("bash"), "relative"));

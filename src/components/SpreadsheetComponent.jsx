@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Workbook } from '@fortune-sheet/react';
 import { defaultStyle, locale } from '@fortune-sheet/core';
 import '@fortune-sheet/react/dist/index.css';
@@ -20,17 +20,11 @@ const CELL_TEXT_OVERRIDES =
   globalThis.__flextermSheetTextOverrides ||
   (globalThis.__flextermSheetTextOverrides = new WeakMap());
 
-// FortuneSheet owns the canvas grid, so a global CSS invert/grayscale filter
-// was used for the earlier dark sheet. That made every chosen cell or font
-// colour render inverted and colourless (red became near-white). The grid now
-// renders with native dark defaults and leaves real cell colours untouched.
+// Native dark defaults, not a CSS invert filter (which inverted user colours).
 defaultStyle.strokeStyle = SHEET_GRID_LINE;
 defaultStyle.fillStyle = SHEET_CELL_FG;
 
-// The canvas renderer does not read CSS fonts. Its default cell font is the
-// first entry in each locale's `fontarray`; patch that to Geist so typed and
-// unstyled cells keep the Quiet Studio typography. New cells use the same
-// default font slot, so this covers cells created after load too.
+// Canvas renderer ignores CSS fonts; default is `fontarray[0]`.
 ['en', 'zh', 'zh-TW', 'es', 'hi', 'ru'].forEach((lang) => {
   const table = locale({ lang });
   if (!table?.fontarray?.length) return;
@@ -65,11 +59,8 @@ const isDefaultBlack = (color) => {
   );
 };
 
-// FortuneSheet's cell text falls back to black when a cell has no `fc`; it is
-// not configurable through settings. Cell objects are frozen by Immer, so the
-// render hook cannot add a temporary `fc`. Instead, during a cell's render a
-// scoped fillText shim swaps only that default black for the theme foreground.
-// Explicit cell/font colours are untouched, and other canvases are ignored.
+// No `fc` falls back to black (not configurable; cells are frozen by Immer),
+// so a scoped fillText shim swaps only that default black per canvas.
 if (
   typeof CanvasRenderingContext2D !== 'undefined' &&
   !CanvasRenderingContext2D.prototype.__flextermSheetTextPatched
@@ -145,11 +136,8 @@ const paintHeaderLabel = (label, x, y, zoom, ctx) => {
   ctx.restore();
 };
 
-// Cell + header rendering hooks. The cell hooks keep FortuneSheet's default
-// white backgrounds from showing through while preserving any explicit bg/fc
-// colour the user has chosen. The header hooks repaint the index rail over the
-// library's built-in white headers; they run after its default text so the dark
-// header is drawn once, over the top.
+// Hooks: default white backgrounds/headers repainted dark; explicit
+// bg/fc colours preserved.
 const SHEET_HOOKS = {
   beforeRenderCell: (cell, _info, ctx) => {
     if ((!cell || !cell.bg) && isDefaultWhite(ctx.fillStyle)) {
@@ -158,8 +146,7 @@ const SHEET_HOOKS = {
 
     if (ctx?.canvas) {
       if (!cell || !cell.fc) {
-        // Pick default text colour from the effective cell fill: dark text on
-        // a user's light fill, light text on the default dark grid.
+        // Default text colour from the effective fill (dark on light fills).
         CELL_TEXT_OVERRIDES.set(ctx.canvas, foregroundForFill(ctx.fillStyle));
       } else {
         CELL_TEXT_OVERRIDES.delete(ctx.canvas);
@@ -205,10 +192,7 @@ const SHEET_HOOKS = {
   },
 };
 
-// A compact single-row toolbar: the formatting tools that still earn their
-// space in a sheet pane. The full FortuneSheet toolbar is far wider than the
-// default pane; alignment, filters, freezing and the rest remain available
-// through the sheet's own menus/context menu.
+// Compact toolbar for a narrow pane; the rest stays in menus/context menu.
 const SHEET_TOOLBAR_ITEMS = [
   'undo',
   'redo',
@@ -230,8 +214,7 @@ const SHEET_TOOLBAR_ITEMS = [
   'horizontal-align',
 ];
 
-// Convert fortune-sheet's internal 2D data array back to the flat celldata format
-// that fortune-sheet uses for initialization ({r, c, v} entries).
+// 2D data -> flat `{r, c, v}` celldata for initialization.
 const dataToCelldata = (data) => {
   if (!Array.isArray(data)) return [];
   const celldata = [];
@@ -255,7 +238,9 @@ const SpreadsheetComponent = ({
   unregisterFocusable,
 }) => {
   const containerRef = useRef(null);
-  const workbookRef = useRef(null);
+  // Snapshot of the workbook API: refs detach before passive cleanups
+  // on unmount, so the flush must read this, not the live ref.
+  const workbookApiRef = useRef(null);
   const resizeRafRef = useRef(null);
   const persistRafRef = useRef(null);
   const lastSizeRef = useRef({ width: 0, height: 0 });
@@ -264,8 +249,10 @@ const SpreadsheetComponent = ({
   );
 
 
+  const persistWorkbookDataRef = useRef(null);
+
   const persistWorkbookData = useCallback(() => {
-    const workbookApi = workbookRef.current;
+    const workbookApi = workbookApiRef.current;
     if (!workbookApi || typeof workbookApi.getAllSheets !== 'function') {
       return;
     }
@@ -281,8 +268,7 @@ const SpreadsheetComponent = ({
         ...sheet,
         name: sheet?.name || `Sheet${index + 1}`,
         data: sheetData,
-        // fortune-sheet initializes from celldata ({r,c,v} flat array), not data (2D array).
-        // We must convert and persist celldata so the sheet restores correctly on reload.
+        // Init reads celldata, not 2D `data`; persist both so reload restores.
         celldata: dataToCelldata(sheetData),
       };
     });
@@ -297,9 +283,8 @@ const SpreadsheetComponent = ({
       clearTimeout(persistRafRef.current);
     }
 
-    // Use setTimeout instead of requestAnimationFrame: onOp fires inside React's
-    // setState updater, so the new context hasn't been committed to ref.current yet.
-    // setTimeout (macrotask) fires after React completes its render + useLayoutEffect.
+    // setTimeout, not rAF: onOp fires inside a setState updater, before the
+    // new context commits to `ref.current`.
     persistRafRef.current = setTimeout(() => {
       persistWorkbookData();
     }, 50);
@@ -311,8 +296,8 @@ const SpreadsheetComponent = ({
     }
 
     resizeRafRef.current = requestAnimationFrame(() => {
-      // fortune-sheet listens for native window resize events internally.
-      // Dispatching a synthetic resize notifies it when only the flex panel resizes.
+      // FortuneSheet listens for native window resize; a panel-only
+      // resize needs a synthetic event.
       window.dispatchEvent(new Event('resize'));
     });
   }, []);
@@ -322,17 +307,8 @@ const SpreadsheetComponent = ({
       const focusFunction = () => {
         const container = containerRef.current;
         if (!container) return;
-        // fortune-sheet captures keyboard input through a React `onKeyDown` on
-        // its `.fortune-container`. For a keydown to reach that handler, focus
-        // must sit on the container or one of its *descendants* — focusing the
-        // outer `.spreadsheet-container` (an ancestor) leaves keystrokes outside
-        // the fortune-sheet subtree entirely, so nothing is editable. The grid's
-        // focusable surface is the `.fortune-sheet-overlay` (`<main tabIndex=-1>`);
-        // focusing it lets arrows / Enter / typing bubble to fortune-sheet and
-        // act on the selected cell. (The previous selector targeted luckysheet's
-        // `.luckysheet-grid-window`, which does not exist in fortune-sheet, and
-        // hidden `contenteditable` formula-bar / cell-editor fields, which would
-        // swallow keystrokes into an invisible input.)
+        // Focus must be on a `.fortune-container` descendant (its onKeyDown
+        // captures input); the overlay is the grid's focusable surface.
         const focusGrid = () => {
           const grid = container.querySelector('.fortune-sheet-overlay');
           if (grid) {
@@ -342,12 +318,7 @@ const SpreadsheetComponent = ({
           return false;
         };
         if (focusGrid()) return;
-        // The overlay may not be mounted yet — fortune-sheet initialises its
-        // context/canvas asynchronously, so a freshly created spreadsheet can
-        // register before the grid exists. Retry on the next frames, then fall
-        // back to the screen-reader/keyboard section inside the fortune-sheet
-        // container (also a descendant, so it still bubbles), then the outer
-        // container as a last resort.
+        // Overlay mounts async; retry, then fall back to descendants.
         let attempts = 0;
         const retry = () => {
           if (focusGrid()) return;
@@ -365,8 +336,7 @@ const SpreadsheetComponent = ({
         requestAnimationFrame(retry);
       };
 
-      // 4th arg (tab-click focus fix): the container ref, so focusComponent can
-      // detect "already focused" and no-op when this tab is clicked again.
+      // 4th arg: container ref for the already-focused no-op check.
       registerFocusable(spreadsheetId, focusFunction, 'spreadsheet', containerRef);
 
       return () => {
@@ -417,10 +387,33 @@ const SpreadsheetComponent = ({
   }, [layoutRevision, triggerSpreadsheetResize]);
 
   useEffect(() => {
+    persistWorkbookDataRef.current = persistWorkbookData;
+  }, [persistWorkbookData]);
+
+  // Adopt replaced initialData only on structural change; persist echoes
+  // (no layoutRevision bump) must not remount mid-edit.
+  const prevLayoutRevisionRef = useRef(layoutRevision);
+  const appliedInitialDataJsonRef = useRef(JSON.stringify(initialDataRef.current));
+  const [dataEpoch, setDataEpoch] = useState(0);
+  useEffect(() => {
+    if (prevLayoutRevisionRef.current === layoutRevision) return;
+    prevLayoutRevisionRef.current = layoutRevision;
+    if (!initialData || initialData.length === 0) return;
+    const nextJson = JSON.stringify(initialData);
+    if (nextJson === appliedInitialDataJsonRef.current) return;
+    appliedInitialDataJsonRef.current = nextJson;
+    initialDataRef.current = initialData;
+    setDataEpoch((epoch) => epoch + 1);
+  }, [layoutRevision, initialData]);
+
+  // Flush a pending persist on teardown so edits survive a fast close.
+  useEffect(() => {
     return () => {
       if (persistRafRef.current) {
         clearTimeout(persistRafRef.current);
+        persistRafRef.current = null;
       }
+      persistWorkbookDataRef.current?.();
     };
   }, []);
 
@@ -432,7 +425,10 @@ const SpreadsheetComponent = ({
       style={{ '--sheet-default-font-size': `${DEFAULT_SHEET_FONT_SIZE}pt` }}
     >
       <Workbook
-        ref={workbookRef}
+        key={`${spreadsheetId}-${dataEpoch}`}
+        ref={(api) => {
+          if (api) workbookApiRef.current = api;
+        }}
         data={initialDataRef.current}
         defaultFontSize={DEFAULT_SHEET_FONT_SIZE}
         hooks={SHEET_HOOKS}

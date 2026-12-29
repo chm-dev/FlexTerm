@@ -1,33 +1,41 @@
-// Pure settings defaults + merge (plan §7 P9: extracted from
-// hooks/useSettings.jsx so the merge/normalisation logic can be unit-tested
-// headlessly). The React context/provider stays in the hook.
-
 import { DEFAULT_SHORTCUTS } from './shortcuts';
 
-// Mirror of `Settings::default()` in src-tauri/src/settings.rs. Used as the
-// initial value (so consumers never see `null`) and as the fallback when the
-// backend cannot be reached.
+// Mirror of `Settings::default()` in src-tauri/src/settings.rs; also the
+// fallback when the backend cannot be reached.
 export const DEFAULT_SETTINGS = {
-  schemaVersion: 1,
+  // Backend-managed; patches containing it are rejected.
+  schemaVersion: 2,
   theme: 'default',
   fontFamily: '"Geist Mono Variable", "Geist Mono", ui-monospace, monospace',
   fontSize: 14,
   cursorBlink: true,
   defaultShell: null,
-  // Issue #34: built-in/detected shell ids the user disabled. Empty = all
-  // enabled (the migration default for configs stored before the field).
+  // Disabled built-in/detected shell ids; empty = all enabled.
   disabledShells: [],
   quakeShortcut: 'alt+`',
   quakeEdge: 'top',
   quakeHeightPercent: 50,
   editorMinimap: true,
-  // Issue #56: default for newly created terminals only (Disabled).
-  // Missing in a stored document merges onto this default.
+  // Default for newly created terminals only.
   saveHistoryAuto: false,
   shortcuts: { ...DEFAULT_SHORTCUTS },
 };
 
-/** Shallow merge with a nested merge for `shortcuts`. */
+// Every default except backend-managed `schemaVersion` and `quakeShortcut`
+// (dedicated re-registering command); deriving it covers new defaults.
+export function defaultsPatch() {
+  const { schemaVersion: _managed, quakeShortcut: _quake, ...defaults } = DEFAULT_SETTINGS;
+  return { ...defaults, shortcuts: { ...DEFAULT_SHORTCUTS } };
+}
+
+// Replace state with an authoritative backend document, filling any missing
+// keys (including nested `shortcuts`) from defaults. Unlike a merge over
+// current state, optimistic keys the backend does not carry cannot survive.
+export function normalizeSettings(document) {
+  return mergeSettings(DEFAULT_SETTINGS, document);
+}
+
+// Shallow merge, nested for `shortcuts`.
 export function mergeSettings(prev, patch) {
   if (!patch || typeof patch !== 'object') return prev ?? DEFAULT_SETTINGS;
   const next = { ...(prev ?? DEFAULT_SETTINGS) };

@@ -1,5 +1,4 @@
 import './platform/electronAPICompat.js';
-// POV redesign: local, offline-safe typography (no network fonts at runtime).
 import '@fontsource-variable/geist/wght.css';
 import '@fontsource-variable/geist-mono/wght.css';
 import '@fontsource-variable/geist-mono/wght-italic.css';
@@ -8,8 +7,7 @@ import ReactDOM from 'react-dom/client';
 import App from './App.jsx';
 import { SettingsProvider } from './hooks/useSettings.jsx';
 
-// Suppress Monaco Editor web-worker fallback warnings – these are informational only;
-// main-thread fallback still provides full editor functionality.
+// Monaco worker warnings are informational: the main-thread fallback still works.
 const _origWarn = console.warn.bind(console);
 let _monacoWarnSuppressNext = false;
 console.warn = (...args) => {
@@ -23,7 +21,6 @@ console.warn = (...args) => {
       _monacoWarnSuppressNext = true;
       return;
     }
-    // Suppress the blank separator line Monaco emits between its worker warnings
     if (_monacoWarnSuppressNext && msg.trim() === '') {
       _monacoWarnSuppressNext = false;
       return;

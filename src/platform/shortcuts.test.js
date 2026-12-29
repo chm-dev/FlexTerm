@@ -1,5 +1,4 @@
-// P9: unit tests for the keyboard-shortcut helpers (plan §7 polish table).
-// Pure functions only — synthetic event objects, no DOM.
+// Keyboard-shortcut helpers (pure; synthetic event objects, no DOM).
 
 import { describe, it, expect } from 'vitest';
 import {
@@ -9,6 +8,7 @@ import {
   bindingToLabel,
   conflictingBindings,
   matchesChord,
+  isTypingTarget,
   cycleTabIndex,
   TOPBAR_CHORDS,
   DEFAULT_SHORTCUTS,
@@ -173,10 +173,8 @@ describe('conflictingBindings', () => {
     expect(Object.keys(DEFAULT_SHORTCUTS).sort()).toEqual([...ids].sort());
   });
 
-  it('no default binding conflicts with another (F23 rebind regression guard)', () => {
-    // The F23 rebind moved the tab keys to tab navigation and the component
-    // focus cycle to alt+arrows. Every default must stay mutually distinct —
-    // this fails if a future edit reintroduces a duplicate.
+  it('no default binding conflicts with another', () => {
+    // Every default must stay mutually distinct.
     for (const [id, binding] of Object.entries(DEFAULT_SHORTCUTS)) {
       const conflicts = conflictingBindings(DEFAULT_SHORTCUTS, binding, id);
       expect(conflicts, `${id} (${binding}) conflicts with ${conflicts.join(', ')}`).toEqual([]);
@@ -184,7 +182,7 @@ describe('conflictingBindings', () => {
   });
 });
 
-describe('matchesChord (F20 top-bar chords)', () => {
+describe('matchesChord (top-bar chords)', () => {
   it('maps each bare chord key to its action', () => {
     expect(matchesChord(ev('t'))).toBe('newTerminal');
     expect(matchesChord(ev('e'))).toBe('newEditor');
@@ -237,7 +235,7 @@ describe('matchesChord (F20 top-bar chords)', () => {
   });
 });
 
-describe('cycleTabIndex (F23 tab cycling within a tabset)', () => {
+describe('cycleTabIndex (tab cycling within a tabset)', () => {
   it('advances and wraps forward', () => {
     expect(cycleTabIndex(0, 3, 1)).toBe(1);
     expect(cycleTabIndex(1, 3, 1)).toBe(2);
@@ -268,5 +266,32 @@ describe('cycleTabIndex (F23 tab cycling within a tabset)', () => {
   it('returns -1 for an empty tabset', () => {
     expect(cycleTabIndex(0, 0, 1)).toBe(-1);
     expect(cycleTabIndex(-1, 0, -1)).toBe(-1);
+  });
+});
+
+describe('isTypingTarget', () => {
+  const el = (tag, inMonaco = false, inXterm = false) => ({
+    tagName: tag,
+    isContentEditable: false,
+    closest: (sel) =>
+      (inMonaco && sel === '.monaco-editor') || (inXterm && sel === '.xterm') ? {} : null,
+  });
+  it('is true for input, textarea, select and contenteditable', () => {
+    expect(isTypingTarget(el('INPUT'))).toBe(true);
+    expect(isTypingTarget(el('TEXTAREA'))).toBe(true);
+    expect(isTypingTarget(el('SELECT'))).toBe(true);
+    expect(isTypingTarget({ ...el('DIV'), isContentEditable: true })).toBe(true);
+  });
+  it('exempts Monaco internal input so Ctrl+S still reaches the app', () => {
+    expect(isTypingTarget(el('TEXTAREA', true))).toBe(false);
+  });
+  it('exempts the xterm helper textarea so terminal shortcuts still fire', () => {
+    expect(isTypingTarget(el('TEXTAREA', false, true))).toBe(false);
+    // Ordinary inputs (e.g. the terminal find box) still stand down.
+    expect(isTypingTarget(el('INPUT'))).toBe(true);
+  });
+  it('is false for other elements and null', () => {
+    expect(isTypingTarget(el('DIV'))).toBe(false);
+    expect(isTypingTarget(null)).toBe(false);
   });
 });

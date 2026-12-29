@@ -1,27 +1,32 @@
-// Ctrl+click file paths in terminal output → open in the Monaco editor.
-//
-// Pure parsing / resolution logic (no DOM, no IPC); TerminalComponent.jsx
-// feeds it buffer lines and forwards the resolved absolute path to App's
-// `openFilePathInEditor` funnel. The backend `read_text_file` guards
-// (regular file, ≤ 20 MiB, UTF-8) stay the final arbiter — a candidate
-// that does not resolve to a readable file just toasts, like Ctrl+O.
-//
-// Accepted shapes (see `isFileLinkCandidate`):
-//   - absolute: /home/u/x.rs, C:\x\y.rs, C:/x/y.rs, \\server\share\f.txt
-//   - relative: ./x.rs, ../x/y.rs, ~/x.rs
-//   - any path containing a separator, or a bare `name.ext`
-// Rejected: URLs (WebLinksAddon's job), bare words, `a/b` with no
-// extension, pure numbers (`1/2`), `C:` alone. Trailing `:line` /
-// `:line:col` is stripped and returned as `line` (the editor reveals it).
-// Surrounding quotes/brackets and trailing `,.!?;` punctuation are trimmed.
+// Ctrl+click file paths → editor. Backend `read_text_file` guards are the
+// final arbiter. Accepts absolute/relative/~/separator paths and bare
+// `name.ext`; rejects URLs, bare words, extensionless `a/b`, `1/2`.
+// Trailing `:line` / `:line:col` is returned as `line`.
 
-const TOKEN_RE = /[^\s"'`]+/g;
+// Quoted runs (with spaces) stay one token; unmatched quotes run to EOL.
+function tokenizeLine(lineText) {
+  const tokens = [];
+  let i = 0;
+  while (i < lineText.length) {
+    while (i < lineText.length && /\s/.test(lineText[i])) i++;
+    if (i >= lineText.length) break;
+    const start = i;
+    const quote = lineText[i];
+    if (quote === '"' || quote === "'" || quote === '`') {
+      i++;
+      while (i < lineText.length && lineText[i] !== quote) i++;
+      if (i < lineText.length) i++; // closing quote
+    } else {
+      while (i < lineText.length && !/\s/.test(lineText[i]) && !['"', "'", '`'].includes(lineText[i])) i++;
+    }
+    if (i > start) tokens.push({ text: lineText.slice(start, i), start });
+  }
+  return tokens;
+}
 
-// Characters that may surround a path in prose / shell output.
 const LEADING_TRIM = /^[\[(<]+/;
 const TRAILING_TRIM = /[,;]+$/;
-// A bare `name.ext`: non-empty stem, 1–10 char alphanumeric extension
-// that is not all digits (so `v1.2` and `1.2.3` are not files).
+// Bare `name.ext`: 1–10 char extension, not all digits (`v1.2` is not a file).
 const BARE_FILE_RE = /^[^/\\]+?\.([A-Za-z0-9]{1,10})$/;
 const DRIVE_RE = /^[A-Za-z]:[\\/]/;
 const UNC_RE = /^\\\\/;
@@ -34,8 +39,7 @@ function isFileLinkCandidate(path) {
     return true;
   }
   if (path.includes('/') || path.includes('\\')) {
-    // A separator alone is not enough (`a/b`, `1/2`): the basename needs a
-    // dot, as in `src/main.rs` or `foo/bar.txt`.
+    // Separator alone is not enough: basename needs a dot.
     const base = path.split(/[\\/]/).pop() || '';
     return base.includes('.');
   }
@@ -43,7 +47,7 @@ function isFileLinkCandidate(path) {
   return Boolean(match && /[A-Za-z]/.test(match[1]));
 }
 
-// Strip one trailing `:digits` (non-zero); returns [head, n] or null.
+// One trailing non-zero `:digits` → [head, n], or null.
 function numericTail(s) {
   const idx = s.lastIndexOf(':');
   if (idx < 0) return null;
@@ -57,11 +61,7 @@ function looksLikePath(s) {
   return s.includes('/') || s.includes('\\') || (s.split(/[\\/]/).pop() || '').includes('.');
 }
 
-/**
- * Parse one candidate token into `{ path, line }` or null when it is not a
- * file-link candidate. Trims surrounding brackets/quotes and trailing
- * `,;` punctuation, then strips a `:line` / `:line:col` suffix.
- */
+// One token → `{ path, line }`, or null when not a candidate.
 export function parseFileLinkText(raw) {
   if (!raw || typeof raw !== 'string') return null;
   let text = raw.trim().replace(/^["'`]+/, '').replace(/["'`]+$/, '')
@@ -73,7 +73,6 @@ export function parseFileLinkText(raw) {
     const [head, n] = first;
     const second = numericTail(head);
     if (second) {
-      // `path:line:col` — the line is the inner number.
       const [base, lineNo] = second;
       if (!looksLikePath(base)) return null;
       text = base;
@@ -83,14 +82,11 @@ export function parseFileLinkText(raw) {
       line = n;
     }
   }
-  // A sentence-final `.` is prose, not part of the path — drop it only
-  // when what remains is still a candidate.
+  // Sentence-final `.` is prose — drop only if still a candidate.
   if (text.endsWith('.') && isFileLinkCandidate(text.slice(0, -1))) {
     text = text.slice(0, -1);
   }
-  // A trailing `)` / `]` / `>` from enclosing prose was not part of the
-  // path; only drop it when what remains is still a candidate (a path may
-  // legitimately end in `)` on disk, but that is far rarer than prose).
+  // Trailing `)`/`]`/`>` from prose — drop only if still a candidate.
   if (/[)\]}>$]$/.test(text)) {
     const trimmed = text.replace(/[)\]}>$]+$/, '');
     if (isFileLinkCandidate(trimmed)) text = trimmed.replace(TRAILING_TRIM, '');
@@ -99,22 +95,17 @@ export function parseFileLinkText(raw) {
   return { path: text, line };
 }
 
-/**
- * Find every file link in one terminal buffer line. Returns
- * `[{ start, end, text, path, line }]` where `start`/`end` are 0-based
- * column offsets into `lineText` (the range the link provider underlines)
- * and `text` is the matched token (including any `:line` suffix).
- */
+// All links in a buffer line: 0-based `start`/`end` columns + parsed path.
 export function findFileLinks(lineText) {
   if (!lineText || typeof lineText !== 'string') return [];
   const links = [];
-  for (const match of lineText.matchAll(TOKEN_RE)) {
-    const parsed = parseFileLinkText(match[0]);
+  for (const { text, start } of tokenizeLine(lineText)) {
+    const parsed = parseFileLinkText(text);
     if (parsed) {
       links.push({
-        start: match.index,
-        end: match.index + match[0].length,
-        text: match[0],
+        start,
+        end: start + text.length,
+        text,
         path: parsed.path,
         line: parsed.line,
       });
@@ -123,16 +114,9 @@ export function findFileLinks(lineText) {
   return links;
 }
 
-/**
- * Resolve a parsed link's path to an absolute path against the source
- * terminal's cwd. Returns null when the path is relative and no cwd is
- * known (handing a relative path to the backend would resolve it against
- * the app process's directory, which is never what the user meant).
- * `~`/`~/` expands to the home directory inferred from the cwd's leading
- * segments (`/home/u/proj` → `/home/u`, `C:\Users\u\proj` →
- * `C:\Users\u`) — the only home information available without an extra
- * IPC round-trip. Windows drive paths and UNC are already absolute.
- */
+// Resolve to absolute against the source terminal's cwd. Relative with no
+// cwd → null (backend would resolve against the app process's dir).
+// `~` expands from cwd's leading segments — no extra IPC round-trip.
 export function resolveFileLinkPath(parsed, cwd) {
   if (!parsed || typeof parsed.path !== 'string') return null;
   const { path } = parsed;
@@ -151,8 +135,7 @@ export function resolveFileLinkPath(parsed, cwd) {
 }
 
 function homeOf(cwd, sep) {
-  // `/home/u/proj` → `/home/u`; `C:\Users\u\proj` → `C:\Users\u`.
-  // Home depth is two segments on POSIX, three on Windows (drive included).
+  // Home depth: 2 POSIX segments, 3 Windows (drive included).
   const parts = cwd.split(/[\\/]/).filter(Boolean);
   const depth = /^[A-Za-z]:$/.test(parts[0] || '') ? 3 : 2;
   const prefix = cwd.startsWith('/') ? '/' : '';

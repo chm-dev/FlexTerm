@@ -1,10 +1,7 @@
-// Unit tests for the dirty-buffer (unsaved-changes) helpers. Pure logic only —
-// the buffer-vs-baseline comparison that decides whether a file-backed editor
-// tab is dirty, and the close-prompt decision that picks between the
-// unsaved-changes / changed-on-disk (F14) / combined confirmations.
+// Buffer-vs-baseline dirty decision and close-prompt selection.
 
 import { describe, it, expect } from 'vitest';
-import { isBufferDirty, initialDirtyBaseline, resolveEditorClosePrompt } from './dirtyBuffer';
+import { isBufferDirty, initialDirtyBaseline, resolveEditorClosePrompt, dirtyEditorIds } from './dirtyBuffer';
 
 describe('isBufferDirty', () => {
   it('is false when the buffer matches the baseline (no unsaved changes)', () => {
@@ -73,6 +70,17 @@ describe('initialDirtyBaseline', () => {
   });
 });
 
+describe('dirtyEditorIds', () => {
+  it('lists only dirty ids, in insertion order', () => {
+    expect(dirtyEditorIds({ 'editor-1': true, 'editor-2': false, 'editor-3': true })).toEqual(['editor-1', 'editor-3']);
+  });
+  it('is empty for no map / all clean', () => {
+    expect(dirtyEditorIds({})).toEqual([]);
+    expect(dirtyEditorIds(null)).toEqual([]);
+    expect(dirtyEditorIds({ 'editor-1': false })).toEqual([]);
+  });
+});
+
 describe('resolveEditorClosePrompt', () => {
   it('returns "none" when neither flag is set (close immediately)', () => {
     expect(resolveEditorClosePrompt(false, false)).toBe('none');
@@ -82,7 +90,7 @@ describe('resolveEditorClosePrompt', () => {
     expect(resolveEditorClosePrompt(true, false)).toBe('dirty');
   });
 
-  it('returns "external" for a changed-on-disk file only (F14 unchanged)', () => {
+  it('returns "external" for a changed-on-disk file only', () => {
     expect(resolveEditorClosePrompt(false, true)).toBe('external');
   });
 

@@ -1,29 +1,21 @@
-//! Minimal append-only startup/diagnostic log (plan R4: "log to a file").
-//!
-//! The app ships as `#![windows_subsystem = "windows"]` (`main.rs`), so
-//! `eprintln!` goes nowhere unless a console happens to be attached. Anything
-//! an operator needs to see after the fact — startup mode, global-shortcut
-//! registration failures, config write errors — is appended here:
-//! `<app config dir>/app.log`, one `<UTC timestamp> <message>` line per call.
-//!
-//! Best-effort by design: a log that cannot be written must never take the
-//! app down, so failures degrade to `eprintln!`.
-//!
-//! Size-capped rotation (roadmap P2): when `app.log` reaches
-//! [`MAX_LOG_BYTES`], it is renamed to `app.log.1` (shifting `app.log.1` →
-//! `app.log.2` and dropping anything older) before the line is appended.
-//! One writer at a time (single-instance plugin), so no locking is needed.
+//! Append-only diagnostic log at `<app config dir>/app.log`, one
+//! `<UTC timestamp> <message>` line per call. The app has no console
+//! (`main.rs`), so `eprintln!` would be lost; failures degrade to it.
+//! Rotation at [`MAX_LOG_BYTES`] is serialised with the append by
+//! [`WRITE_LOCK`], since callers run on many threads.
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Rotate once `app.log` reaches this size (~5 MB ≈ tens of thousands of
-/// startup/config/exit lines for a quake app that runs for months).
+/// Rotate once `app.log` reaches this size (~5 MB).
 const MAX_LOG_BYTES: u64 = 5 * 1024 * 1024;
 /// Keep this many rotated files (`app.log.1` newest … `app.log.N` oldest).
 const KEEP_OLD_LOGS: usize = 2;
+
+/// Serialises rotate + append across threads.
+static WRITE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn log_path(dir: &Path) -> PathBuf {
     dir.join("app.log")
@@ -53,6 +45,9 @@ fn rotate_if_needed(dir: &Path) {
 
 /// Appends one timestamped line. Never panics, never blocks startup for long.
 pub fn line(dir: &Path, message: &str) {
+    // Hold the lock for rotate+append so no caller renames the file
+    // between the size check and the append; a poisoned lock still works.
+    let _guard = WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let stamp = utc_stamp(SystemTime::now());
     let text = format!("{stamp} {message}\n");
 
@@ -66,9 +61,8 @@ pub fn line(dir: &Path, message: &str) {
     }
 }
 
-/// `YYYY-MM-DDTHH:MM:SSZ` from a `SystemTime`. Hand-rolled (civil-from-days,
-/// Howard Hinnant's algorithm) to keep the dependency surface at zero — the
-/// `windows`/`chrono` crates are not worth it for one log line.
+/// `YYYY-MM-DDTHH:MM:SSZ` from a `SystemTime`, hand-rolled
+/// (civil-from-days) to avoid a date crate for one log line.
 fn utc_stamp(now: SystemTime) -> String {
     let secs = now
         .duration_since(UNIX_EPOCH)
@@ -109,16 +103,14 @@ mod tests {
 
     #[test]
     fn known_dates() {
-        // Anchors checked against `Get-Date -UFormat %s` on this machine.
         // 2026-12-13T00:00:00Z = epoch 1797120000 = day 20800.
         assert_eq!(civil_from_days(1_797_120_000 / 86_400), (2026, 12, 13));
         // 2024-02-29 (leap year) = day 19782.
         assert_eq!(civil_from_days(19_782), (2024, 2, 29));
-        // 2000-01-01, the 2000-century leap case.
+        // 2000-01-01: century leap-year case.
         assert_eq!(civil_from_days(10_957), (2000, 1, 1));
     }
 
-    // ── Rotation (P2) ──
     // Each test gets its own temp dir; the counter keeps parallel tests apart.
 
     fn temp_dir(tag: &str) -> PathBuf {
@@ -170,9 +162,12 @@ mod tests {
 
         line(&dir, "msg");
 
-        assert_eq!(read_file(&old_log_path(&dir, 1)), "x".repeat(MAX_LOG_BYTES as usize));
+        assert_eq!(
+            read_file(&old_log_path(&dir, 1)),
+            "x".repeat(MAX_LOG_BYTES as usize)
+        );
         assert_eq!(read_file(&old_log_path(&dir, 2)), "old1");
-        // The pre-existing app.log.2 ("old2") was dropped, not kept.
+        // The pre-existing app.log.2 was dropped, not kept.
         assert!(!read_file(&old_log_path(&dir, 2)).contains("old2"));
         fs::remove_dir_all(&dir).ok();
     }
@@ -189,6 +184,35 @@ mod tests {
         assert!(log.starts_with("small\n"));
         assert!(log.ends_with("another\n"));
         fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn concurrent_lines_are_not_interleaved_or_lost() {
+        let dir = temp_dir("concurrent");
+        let handles: Vec<_> = (0..8u32)
+            .map(|t| {
+                let dir = dir.clone();
+                std::thread::spawn(move || {
+                    for n in 0..25 {
+                        line(&dir, &format!("thread-{t} line-{n}"));
+                    }
+                })
+            })
+            .collect();
+        for h in handles {
+            h.join().unwrap();
+        }
+        let content = read_file(&log_path(&dir));
+        let lines: Vec<&str> = content.lines().collect();
+        assert_eq!(lines.len(), 200, "{lines:?}");
+        for line in &lines {
+            // One complete `<stamp> <message>` per line, no interleaving.
+            assert!(
+                line.starts_with("20") && line.contains(" thread-"),
+                "{line}"
+            );
+        }
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

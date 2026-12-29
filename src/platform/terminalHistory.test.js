@@ -1,6 +1,5 @@
-// #56: opt-in scrollback history — per-terminal `saveHistory` flag in
-// the tab config, global `saveHistoryAuto` seeding only new terminals,
-// legacy tabs defaulting OFF, and the status-bar HST visibility rules.
+// Per-terminal `saveHistory` flag: global seeds only new terminals,
+// legacy tabs default OFF, HST visibility is terminal-only.
 
 import { describe, it, expect } from 'vitest';
 import {
@@ -10,7 +9,6 @@ import {
   historyModuleLabel,
   historyModuleTitle,
   historyModuleVisible,
-  historySeparatorVisible,
   normalizeTerminalHistoryConfig,
   saveHistoryForNewTerminal,
   shouldLoadHistory,
@@ -99,11 +97,6 @@ describe('status-bar HST module', () => {
     expect(historyModuleVisible(undefined)).toBe(false);
   });
 
-  it('separator appears exactly when the HST module does', () => {
-    for (const component of ['terminal', 'editor', 'spreadsheet', null, undefined]) {
-      expect(historySeparatorVisible(component)).toBe(historyModuleVisible(component));
-    }
-  });
 
   it('uses the exact HST: ON / HST: OFF text', () => {
     expect(historyModuleLabel(true)).toBe('HST: ON');

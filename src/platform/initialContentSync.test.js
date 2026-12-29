@@ -1,7 +1,5 @@
-// Unit tests for the bug-9 editorStates ↔ editor-component contract. Pure
-// logic only: the `initialContent` sync gate that stops a language change
-// from clobbering a restored file-backed tab's buffer, and the language
-// merge that never fabricates content.
+// `initialContent` sync gate and language merge that never
+// fabricates content for file-backed tabs.
 
 import { describe, it, expect } from 'vitest';
 import { shouldSyncInitialContent, mergeLanguageState } from './initialContentSync';
@@ -9,9 +7,8 @@ import { isBufferDirty, initialDirtyBaseline } from './dirtyBuffer';
 
 describe('shouldSyncInitialContent', () => {
   it('never syncs a file-backed tab — the bug-9 restored-tab clobber', () => {
-    // Restored file-backed tab: the buffer holds the file's content, and the
-    // pre-fix language handler seeded editorStates[id] = { content: '' },
-    // feeding initialContent = '' into the sync effect. The gate refuses it.
+    // A language change must not feed `initialContent = ''` into the sync
+    // effect and wipe a restored file-backed buffer.
     expect(
       shouldSyncInitialContent({
         filePath: 'C:\\work\\notes.txt',
@@ -61,25 +58,23 @@ describe('mergeLanguageState', () => {
     });
   });
 
-  it('never fabricates content for a tab with no entry (bug 9)', () => {
+  it('never fabricates content for a tab with no entry', () => {
     const merged = mergeLanguageState(undefined, 'bat');
     expect(merged).toEqual({ language: 'bat' });
     expect('content' in merged).toBe(false);
   });
 });
 
-describe('bug 9 end-to-end (pure logic)', () => {
+describe('language change on a restored file-backed tab (pure logic)', () => {
   it('a language change on a restored file-backed tab leaves buffer, baseline and dirty state untouched', () => {
     const filePath = 'C:\\work\\restore.bat';
     const bufferFromDisk = 'echo hi';
-    // Restored tab (bug 10 seeds a language-only entry, no content): the pre-
-    // fix language handler seeded editorStates[id] = { content: '' }, feeding
-    // initialContent = '' into the sync effect. The gate refuses it.
+    // Restored tab: language-only entry (no content); the gate refuses
+    // to fabricate `content: ''` for it.
     expect(initialDirtyBaseline(filePath, undefined)).toBe(null);
     const baseline = bufferFromDisk; // post-read baseline
 
-    // Language change: the pre-fix handler seeded { content: '' }; the fixed
-    // merge creates a language-only entry.
+    // Language change creates a language-only entry, never `content: ''`.
     const entry = mergeLanguageState(undefined, 'bat');
     expect('content' in entry).toBe(false);
 

@@ -1,43 +1,36 @@
 //! `flexterm <path>[:line]` — open files / start terminals from a shell.
-//!
-//! The binary is its own CLI entry point: a second launch forwards its args
-//! to the running instance through the single-instance plugin (see
-//! `lib.rs`), which parses them here and queues the resulting requests for
-//! the renderer. A first launch parses its own argv the same way in
-//! `setup`. The renderer drains the queue via `take_pending_opens` (once on
-//! mount and again whenever the `flexterm-open-requests` event fires) and
-//! funnels each request through the existing `openFilePathInEditor` /
-//! `addNewTerminal` paths — no PTY or layout logic is duplicated here.
-//!
-//! Disambiguation is by stat: an existing regular file opens in the editor,
-//! an existing directory starts a terminal there. `--editor` / `--terminal`
-//! / `--cwd` force the kind; `--shell <id>` applies to terminal requests.
-//! Relative paths resolve against the launching process's cwd (the
-//! single-instance callback supplies it; a first launch uses
-//! `std::env::current_dir`). A path that is neither file nor directory
-//! becomes an `Error` request so the renderer can toast it instead of the
-//! second process failing silently.
-//!
-//! The pending queue is a process-global `OnceLock`, not `AppState`: the
-//! single-instance callback runs during plugin init, before `setup` manages
-//! state, so it cannot reach `AppState` — but it can always queue.
+//! A second launch forwards its args via the single-instance plugin, which
+//! parses them here and queues requests for the renderer (which drains
+//! via `take_pending_opens`). Disambiguation is by stat: file → editor,
+//! directory → terminal; `--editor`/`--terminal`/`--cwd` force the kind,
+//! `--shell` applies to terminals. `--from-inside` marks a launch typed
+//! in a FlexTerm-spawned shell: the callback runs in the first instance,
+//! so the launching shell cannot be detected from its environment.
+//! Relative paths resolve against the launching process's cwd. The
+//! pending queue is a process-global `OnceLock`, not `AppState`: the
+//! single-instance callback runs before `setup` manages state.
 
 use serde::Serialize;
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
-/// Event pinged (unit payload) after new requests are queued; the renderer
-/// drains the queue on receipt. The queue is the source of truth, so a ping
-/// that arrives before the renderer has subscribed is never lost.
+/// Event pinged after requests are queued; the renderer drains on
+/// receipt. The queue is the source of truth, so an early ping is
+/// never lost.
 pub const OPEN_REQUESTS_EVENT: &str = "flexterm-open-requests";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase", tag = "kind")]
+#[serde(
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    tag = "kind"
+)]
 pub enum OpenRequest {
     /// Open `path` (absolute) in the editor, optionally at `line` (1-based).
-    /// `from_inside` marks a launch from a FlexTerm-spawned shell (the
-    /// `FLEXTERM_BIN` spawn marker was inherited): those opens land in the
-    /// next tabset, while outside launches use the active/last-active one.
+    /// `from_inside`: launches from a FlexTerm-spawned shell land in the
+    /// next tabset; outside launches use the active one. `rename_all_fields`
+    /// is required: `rename_all` alone does not rename struct-variant
+    /// fields, so the renderer would miss `fromInside`.
     #[serde(rename = "file")]
     File {
         path: String,
@@ -45,14 +38,14 @@ pub enum OpenRequest {
         from_inside: bool,
     },
     /// Start a terminal in `cwd` (absolute), with `shell` when given.
-    /// `from_inside` carries the same placement meaning as for `File`.
+    /// `from_inside` means the same as for `File`.
     #[serde(rename = "terminal")]
     Terminal {
         cwd: String,
         shell: Option<String>,
         from_inside: bool,
     },
-    /// The argument named no file or directory; the renderer toasts this.
+    /// The argument named no file or directory; rendered as a toast.
     #[serde(rename = "error")]
     Error { message: String },
 }
@@ -63,8 +56,8 @@ fn pending() -> &'static Mutex<Vec<OpenRequest>> {
     PENDING_OPENS.get_or_init(|| Mutex::new(Vec::new()))
 }
 
-/// Queue requests for the renderer. Append (not replace): a second launch
-/// while the first is still starting must not drop earlier requests.
+/// Queue requests, appending: a second launch must not drop earlier
+/// requests still starting.
 pub fn queue_open_requests(requests: Vec<OpenRequest>) {
     if requests.is_empty() {
         return;
@@ -74,9 +67,8 @@ pub fn queue_open_requests(requests: Vec<OpenRequest>) {
     }
 }
 
-/// Drain every queued request (in arrival order). Idempotent: a second
-/// drain returns an empty vec, so the mount drain and the event drain can
-/// both run without double-opening.
+/// Drain every queued request in arrival order. Idempotent, so the
+/// mount and event drains cannot double-open.
 pub fn take_pending_opens() -> Vec<OpenRequest> {
     pending()
         .lock()
@@ -93,22 +85,20 @@ pub fn take_pending_opens_cmd() -> serde_json::Value {
     })
 }
 
-/// True for the program-name token (`flexterm` / `flexterm.exe`), which the
-/// single-instance callback may include as argv[0] (Linux) and which must
-/// never be treated as a path.
+/// True for the program-name token (`flexterm[.exe]`), which may appear
+/// as argv[0] and must never be treated as a path.
 fn is_program_name(token: &str) -> bool {
     let base = token.rsplit(['/', '\\']).next().unwrap_or(token);
     base.eq_ignore_ascii_case("flexterm") || base.eq_ignore_ascii_case("flexterm.exe")
 }
 
-/// Does `s` look like a path for the line-suffix rule: a separator, or a
-/// dot in the last segment (so `C:` and bare words are not misread, while
-/// `C:/x.rs` and `main.rs` are).
+/// Path-like for the line-suffix rule: a separator, or a dot in the
+/// last segment (so `C:` and bare words are not misread).
 fn looks_like_path(s: &str) -> bool {
     s.contains('/') || s.contains('\\') || s.rsplit(['/', '\\']).next().unwrap_or(s).contains('.')
 }
 
-/// Strip one trailing `:digits` (non-zero), if present.
+/// Strip one trailing non-zero `:digits`, if present.
 fn numeric_tail(s: &str) -> Option<(String, u32)> {
     let (head, tail) = s.rsplit_once(':')?;
     if tail.is_empty() || !tail.bytes().all(|b| b.is_ascii_digit()) {
@@ -118,15 +108,14 @@ fn numeric_tail(s: &str) -> Option<(String, u32)> {
     (n != 0).then_some((head.to_owned(), n))
 }
 
-/// Split a trailing `:line` / `:line:col` suffix off `s`, when it really
-/// looks like one (see [`looks_like_path`]). Returns `(path, line)`; the
-/// column, when present, is dropped (the editor reveals a line, not a
-/// column).
+/// Split a trailing `:line` / `:line:col` suffix off `s` (see
+/// [`looks_like_path`]). The column is dropped: the editor reveals a
+/// line, not a column.
 fn split_line_suffix(s: &str) -> (String, Option<u32>) {
     let Some((head, line)) = numeric_tail(s) else {
         return (s.to_owned(), None);
     };
-    // `path:42:3` — the first tail was the column; the line is in `head`.
+    // `path:42:3`: the first tail was the column; the line is in `head`.
     if let Some((base, first_line)) = numeric_tail(&head) {
         return if looks_like_path(&base) {
             (base, Some(first_line))
@@ -141,17 +130,15 @@ fn split_line_suffix(s: &str) -> (String, Option<u32>) {
     }
 }
 
-/// Resolve `p` against `cwd` when relative; absolute paths pass through.
-/// No canonicalisation: a non-existent path must still surface as an
-/// `Error` naming what the user typed, and symlinks are the user's business.
+/// Resolve `p` against `cwd` when relative. No canonicalisation: a
+/// non-existent path must surface as an `Error` naming what was typed.
 fn resolve_path(p: &str, cwd: &str) -> String {
     let joined = if Path::new(p).is_absolute() || cwd.is_empty() {
         std::path::PathBuf::from(p)
     } else {
         Path::new(cwd).join(p)
     };
-    // Drop `.` segments so `--cwd .` yields cwd itself and `./x` yields
-    // `cwd/x`, matching what a shell would report.
+    // Drop `.` segments so `--cwd .` yields cwd itself.
     let mut out = std::path::PathBuf::new();
     for comp in joined.components() {
         if comp != std::path::Component::CurDir {
@@ -161,8 +148,7 @@ fn resolve_path(p: &str, cwd: &str) -> String {
     out.to_string_lossy().into_owned()
 }
 
-/// Build a file request from an explicit or positional argument, validating
-/// against the filesystem (relative paths resolved first).
+/// Build a file request, validating against the filesystem.
 fn file_request(raw: &str, cwd: &str, from_inside: bool) -> OpenRequest {
     let (path_part, line) = split_line_suffix(raw);
     let resolved = resolve_path(&path_part, cwd);
@@ -179,9 +165,11 @@ fn file_request(raw: &str, cwd: &str, from_inside: bool) -> OpenRequest {
     }
 }
 
-/// Build a terminal request, validating the directory exists.
+/// Build a terminal request, validating the directory exists. A
+/// trailing `:line` is stripped first: `<dir>:42` names the directory.
 fn terminal_request(raw: &str, cwd: &str, shell: Option<&str>, from_inside: bool) -> OpenRequest {
-    let resolved = resolve_path(raw, cwd);
+    let (path_part, _) = split_line_suffix(raw);
+    let resolved = resolve_path(&path_part, cwd);
     if Path::new(&resolved).is_dir() {
         OpenRequest::Terminal {
             cwd: resolved,
@@ -214,26 +202,23 @@ fn positional_request(raw: &str, cwd: &str, shell: Option<&str>, from_inside: bo
 /// `(flag, None)`.
 fn split_flag(token: &str) -> (String, Option<String>) {
     match token.split_once('=') {
-        Some((flag, value)) if flag.starts_with("--") => {
-            (flag.to_owned(), Some(value.to_owned()))
-        }
+        Some((flag, value)) if flag.starts_with("--") => (flag.to_owned(), Some(value.to_owned())),
         _ => (token.to_owned(), None),
     }
 }
 
-/// Parse CLI args (argv[0] tolerated but not required) into open requests.
-/// `--toggle` / `--hidden` / `--webgl` are window flags handled elsewhere
-/// and produce no requests; unknown flags are skipped. A `--shell` value
-/// applies to every terminal request in this invocation, regardless of
-/// position. A flag missing its value yields an `Error` request.
-/// `from_inside` is stamped onto every file/terminal request: true only
-/// when the launching process inherited the `FLEXTERM_BIN` spawn marker
-/// (see `lib.rs`), i.e. it was typed inside a FlexTerm-spawned shell.
-pub fn parse_cli_args(args: &[String], cwd: &str, from_inside: bool) -> Vec<OpenRequest> {
+/// Parse CLI args (argv[0] tolerated) into open requests. Window flags
+/// (`--toggle`/`--hidden`/`--webgl`) and unknown flags produce none.
+/// The last `--shell` wins for every terminal request, regardless of
+/// position; a flag missing its value yields an `Error` request.
+pub fn parse_cli_args(args: &[String], cwd: &str) -> Vec<OpenRequest> {
     let mut rest: &[String] = args;
     if rest.first().map(|t| is_program_name(t)).unwrap_or(false) {
         rest = &rest[1..];
     }
+    let from_inside = rest
+        .iter()
+        .any(|token| token == "--from-inside" || token.starts_with("--from-inside="));
     let mut requests: Vec<OpenRequest> = Vec::new();
     let mut shell: Option<String> = None;
     let mut i = 0;
@@ -248,7 +233,7 @@ pub fn parse_cli_args(args: &[String], cwd: &str, from_inside: bool) -> Vec<Open
             rest.get(*i).cloned()
         };
         match flag.as_str() {
-            "--toggle" | "--hidden" | "--webgl" => {}
+            "--toggle" | "--hidden" | "--webgl" | "--from-inside" => {}
             "--editor" | "-e" => match take_value(&mut i) {
                 Some(v) => requests.push(file_request(&v, cwd, from_inside)),
                 None => requests.push(OpenRequest::Error {
@@ -257,9 +242,8 @@ pub fn parse_cli_args(args: &[String], cwd: &str, from_inside: bool) -> Vec<Open
             },
             "--terminal" | "-t" | "--cwd" | "-C" => match take_value(&mut i) {
                 Some(v) => {
-                    // Terminal requests are built at the end so a later
-                    // `--shell` applies to them too; stash via a marker by
-                    // resolving now and patching the shell below.
+                    // Resolve now, patch the shell below so a later
+                    // `--shell` still applies.
                     requests.push(terminal_request(&v, cwd, shell.as_deref(), from_inside));
                 }
                 None => requests.push(OpenRequest::Error {
@@ -273,19 +257,24 @@ pub fn parse_cli_args(args: &[String], cwd: &str, from_inside: bool) -> Vec<Open
                 }),
             },
             _ if flag.starts_with('-') && flag.len() > 1 => {
-                // Unknown flag: skip (forward-compatible; a future flag
-                // must not turn a file open into a spurious error).
+                // Unknown flag: skip, so a future flag cannot turn a
+                // file open into a spurious error.
             }
-            _ => requests.push(positional_request(&flag, cwd, shell.as_deref(), from_inside)),
+            _ => requests.push(positional_request(
+                &flag,
+                cwd,
+                shell.as_deref(),
+                from_inside,
+            )),
         }
         i += 1;
     }
+    // Re-apply unconditionally: a later `--shell` must win over the
+    // shell attached at build time.
     if let Some(shell) = shell {
         for request in &mut requests {
             if let OpenRequest::Terminal { shell: target, .. } = request {
-                if target.is_none() {
-                    *target = Some(shell.clone());
-                }
+                *target = Some(shell.clone());
             }
         }
     }
@@ -331,7 +320,6 @@ mod tests {
             split_line_suffix("C:/Users/x/main.rs:42"),
             ("C:/Users/x/main.rs".to_owned(), Some(42))
         );
-        // No suffix, drive letter alone, and zero line are not suffixes.
         assert_eq!(split_line_suffix("main.rs"), ("main.rs".to_owned(), None));
         assert_eq!(split_line_suffix("C:"), ("C:".to_owned(), None));
         assert_eq!(
@@ -354,7 +342,7 @@ mod tests {
         let cwd = dir.to_string_lossy().into_owned();
 
         assert_eq!(
-            parse_cli_args(&args(&["flexterm", &file.to_string_lossy()]), &cwd, false),
+            parse_cli_args(&args(&["flexterm", &file.to_string_lossy()]), &cwd),
             vec![OpenRequest::File {
                 path: file.to_string_lossy().into_owned(),
                 line: None,
@@ -362,25 +350,23 @@ mod tests {
             }]
         );
         assert_eq!(
-            parse_cli_args(&args(&["flexterm", &sub.to_string_lossy()]), &cwd, false),
+            parse_cli_args(&args(&["flexterm", &sub.to_string_lossy()]), &cwd),
             vec![OpenRequest::Terminal {
                 cwd: sub.to_string_lossy().into_owned(),
                 shell: None,
                 from_inside: false,
             }]
         );
-        // Relative path resolves against the supplied cwd.
         assert_eq!(
-            parse_cli_args(&args(&["flexterm", "notes.txt:7"]), &cwd, false),
+            parse_cli_args(&args(&["flexterm", "notes.txt:7"]), &cwd),
             vec![OpenRequest::File {
                 path: file.to_string_lossy().into_owned(),
                 line: Some(7),
                 from_inside: false,
             }]
         );
-        // argv[0] absent is fine too.
         assert_eq!(
-            parse_cli_args(&args(&["notes.txt"]), &cwd, false),
+            parse_cli_args(&args(&["notes.txt"]), &cwd),
             vec![OpenRequest::File {
                 path: file.to_string_lossy().into_owned(),
                 line: None,
@@ -397,13 +383,10 @@ mod tests {
         std::fs::write(&file, "").unwrap();
         let cwd = dir.to_string_lossy().into_owned();
 
-        // --editor on a file, --cwd on the dir, --shell after them still
-        // applies to the terminal request.
         assert_eq!(
             parse_cli_args(
                 &args(&["--editor", "a.rs:3", "--cwd", ".", "--shell", "zsh"]),
-                &cwd,
-                false
+                &cwd
             ),
             vec![
                 OpenRequest::File {
@@ -418,9 +401,8 @@ mod tests {
                 },
             ]
         );
-        // `--flag=value` form.
         assert_eq!(
-            parse_cli_args(&args(&["--editor=a.rs"]), &cwd, false),
+            parse_cli_args(&args(&["--editor=a.rs"]), &cwd),
             vec![OpenRequest::File {
                 path: file.to_string_lossy().into_owned(),
                 line: None,
@@ -431,13 +413,13 @@ mod tests {
     }
 
     #[test]
-    fn from_inside_is_stamped_on_file_and_terminal_requests() {
+    fn from_inside_flag_is_stamped_on_file_and_terminal_requests() {
         let dir = temp_dir("inside");
         let file = dir.join("x.rs");
         std::fs::write(&file, "").unwrap();
         let cwd = dir.to_string_lossy().into_owned();
         assert_eq!(
-            parse_cli_args(&args(&["x.rs", "."]), &cwd, true),
+            parse_cli_args(&args(&["--from-inside", "x.rs", "."]), &cwd),
             vec![
                 OpenRequest::File {
                     path: file.to_string_lossy().into_owned(),
@@ -451,6 +433,88 @@ mod tests {
                 },
             ]
         );
+        assert_eq!(
+            parse_cli_args(&args(&["x.rs"]), &cwd),
+            vec![OpenRequest::File {
+                path: file.to_string_lossy().into_owned(),
+                line: None,
+                from_inside: false,
+            }]
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn open_requests_serialise_from_inside_as_from_inside() {
+        // The renderer reads `fromInside`; `rename_all` alone would emit
+        // the Rust field name `from_inside` for struct-variant fields.
+        let json = serde_json::to_value(OpenRequest::File {
+            path: "/tmp/x.rs".to_owned(),
+            line: Some(3),
+            from_inside: true,
+        })
+        .unwrap();
+        assert_eq!(json["kind"], "file");
+        assert_eq!(json["fromInside"], true);
+        assert!(json.get("from_inside").is_none(), "{json}");
+        let json = serde_json::to_value(OpenRequest::Terminal {
+            cwd: "/tmp".to_owned(),
+            shell: None,
+            from_inside: false,
+        })
+        .unwrap();
+        assert_eq!(json["fromInside"], false);
+    }
+
+    #[test]
+    fn directory_with_line_suffix_opens_terminal_in_the_directory() {
+        let dir = temp_dir("dirline");
+        let sub = dir.join("sub");
+        std::fs::create_dir(&sub).unwrap();
+        let cwd = dir.to_string_lossy().into_owned();
+        let raw = format!("{}:42", sub.display());
+        assert_eq!(
+            parse_cli_args(&args(&[&raw]), &cwd),
+            vec![OpenRequest::Terminal {
+                cwd: sub.to_string_lossy().into_owned(),
+                shell: None,
+                from_inside: false,
+            }]
+        );
+        assert_eq!(
+            parse_cli_args(&args(&["--cwd", &raw]), &cwd),
+            vec![OpenRequest::Terminal {
+                cwd: sub.to_string_lossy().into_owned(),
+                shell: None,
+                from_inside: false,
+            }]
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn explicit_shell_flag_wins_regardless_of_position() {
+        let dir = temp_dir("shellprec");
+        let cwd = dir.to_string_lossy().into_owned();
+        assert_eq!(
+            parse_cli_args(&args(&["--shell", "zsh", "--cwd", "."]), &cwd),
+            vec![OpenRequest::Terminal {
+                cwd: cwd.clone(),
+                shell: Some("zsh".to_owned()),
+                from_inside: false,
+            }]
+        );
+        assert_eq!(
+            parse_cli_args(
+                &args(&["--shell", "bash", "--cwd", ".", "--shell", "fish"]),
+                &cwd
+            ),
+            vec![OpenRequest::Terminal {
+                cwd,
+                shell: Some("fish".to_owned()),
+                from_inside: false,
+            }]
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -459,19 +523,19 @@ mod tests {
         let dir = temp_dir("err");
         let cwd = dir.to_string_lossy().into_owned();
         assert_eq!(
-            parse_cli_args(&args(&["nope.txt"]), &cwd, false),
+            parse_cli_args(&args(&["nope.txt"]), &cwd),
             vec![OpenRequest::Error {
                 message: "nope.txt is not a file or directory".to_owned()
             }]
         );
         assert_eq!(
-            parse_cli_args(&args(&["--cwd", "nope"]), &cwd, false),
+            parse_cli_args(&args(&["--cwd", "nope"]), &cwd),
             vec![OpenRequest::Error {
                 message: "nope is not a directory".to_owned()
             }]
         );
         assert_eq!(
-            parse_cli_args(&args(&["--editor"]), &cwd, false),
+            parse_cli_args(&args(&["--editor"]), &cwd),
             vec![OpenRequest::Error {
                 message: "--editor needs a file path".to_owned()
             }]
@@ -481,9 +545,9 @@ mod tests {
 
     #[test]
     fn window_flags_and_unknown_flags_produce_no_requests() {
-        assert!(parse_cli_args(&args(&["flexterm", "--toggle"]), "/tmp", false).is_empty());
-        assert!(parse_cli_args(&args(&["--hidden", "--future-flag"]), "/tmp", false).is_empty());
-        assert!(parse_cli_args(&[], "/tmp", false).is_empty());
+        assert!(parse_cli_args(&args(&["flexterm", "--toggle"]), "/tmp").is_empty());
+        assert!(parse_cli_args(&args(&["--hidden", "--future-flag"]), "/tmp").is_empty());
+        assert!(parse_cli_args(&[], "/tmp").is_empty());
     }
 
     #[test]
@@ -512,7 +576,6 @@ mod tests {
             }),
             "queued request missing: {drained:?}"
         );
-        // The sentinel itself is gone after the drain.
         assert!(!take_pending_opens().iter().any(|r| matches!(
             r,
             OpenRequest::File { path, .. } if path.contains("flexterm-cli-drain-")

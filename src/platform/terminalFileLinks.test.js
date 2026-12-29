@@ -56,6 +56,25 @@ describe('findFileLinks', () => {
     expect(findFileLinks('hello world, nothing here')).toEqual([]);
     expect(findFileLinks('')).toEqual([]);
   });
+
+  it('keeps quoted paths with spaces as one token', () => {
+    const links = findFileLinks(`open 'my file.txt:12' and "src/my file.rs:3" now`);
+    expect(links).toHaveLength(2);
+    expect(links[0]).toMatchObject({ text: `'my file.txt:12'`, path: 'my file.txt', line: 12 });
+    expect(links[1]).toMatchObject({ path: 'src/my file.rs', line: 3 });
+    expect(resolveFileLinkPath(links[0], '/home/u/proj')).toBe('/home/u/proj/my file.txt');
+  });
+
+  it('handles quoted absolute paths and punctuation inside the quotes', () => {
+    const links = findFileLinks(`see '/home/u/my file (v2).txt:4'`);
+    expect(links).toHaveLength(1);
+    expect(links[0]).toMatchObject({ path: '/home/u/my file (v2).txt', line: 4 });
+  });
+
+  it('handles an unmatched opening quote', () => {
+    expect(findFileLinks(`open 'my file.txt:12`)).toHaveLength(1);
+    expect(findFileLinks(`open 'my file.txt:12`)[0]).toMatchObject({ path: 'my file.txt', line: 12 });
+  });
 });
 
 describe('resolveFileLinkPath', () => {

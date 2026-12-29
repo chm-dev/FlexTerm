@@ -1,70 +1,26 @@
 //! Process-wide teardown for the shells the app spawns and their
-//! descendants.
-//!
-//! # Windows
-//!
-//! One process-wide Job Object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`.
-//! Every spawned shell is assigned to it (plan R5, decision D20 — which
-//! declined this *for parity with Electron's single-PID kill*; parity was
-//! dropped 2026-12-13, decision D22). Job membership is inherited by child
-//! processes, so a shell's detached grandchildren (`Start-Process` with its
-//! own console — the one case that survived an app kill, HANDOFF "Known
-//! rough edges") die with the app: the OS closes the job handle when the
-//! process terminates — including a hard `taskkill /F` — and terminates
-//! everything left inside.
-//!
-//! Failure to create the job is non-fatal: logging and carrying on degrades
-//! back to the old behaviour, never blocks startup.
-//!
-//! # Unix (issue #26): cooperative SessionReaper
-//!
-//! portable-pty calls `setsid()` in its forked child, so every shell is a
-//! session leader of its own session (`sid == pid`). `Job` is a shared
-//! registry (`Arc<Inner>`, cloned into each terminal) of `sid -> starttime`,
-//! where starttime is field 22 of `/proc/<pid>/stat` (clock ticks since
-//! boot). The starttime is the pid-reuse guard: a shell that exits can have
-//! its pid recycled by an unrelated process, which must never be signalled.
-//!
-//! `kill_session(sid)` (tab close) looks up the registered starttime, then
-//! scans `/proc/[0-9]*/stat` and sends `SIGKILL` to every process whose
-//! session id equals `sid` — the shell plus background jobs still in its
-//! session. That scan-and-kill pass is repeated a bounded number of times
-//! (`MAX_SWEEP_PASSES`, currently 4) until a scan finds no members, so a
-//! process that forks between a scan and its signals is caught on the next
-//! pass without ever letting a fork loop or an unreaped zombie hold a tab
-//! close or app exit open. `kill_all()` does the same for every registered
-//! session on the app's exit paths (`lib.rs`) and clears the registry.
-//!
-//! Registry entries are removed *only* by `kill_all`: a tab close or a
-//! natural shell exit leaves the entry in place so background jobs that
-//! outlived the shell are still swept at quit. Repeated sweeps are safe
-//! because the starttime guard — re-checked at the start of every pass, not
-//! registry presence — decides whether a pid still belongs to the registered
-//! shell. The registry mutex is never held while `/proc` is scanned or
-//! signals are sent.
-//!
-//! Cooperative limitations (by design, not bugs):
-//!
-//! - A process that calls `setsid()` — a daemonised program — leaves the
-//!   shell's session and is invisible to the session scan.
-//! - `SIGKILL` only reaches processes owned by the same user. Another user's
-//!   child (e.g. a `sudo` child) cannot be signalled; `EPERM` is ignored.
-//! - The sweep runs only on the app's clean exit paths. A crashed or
-//!   force-killed app (SIGKILL, OOM killer, ...) runs no code, so its shells
-//!   survive until they exit on their own. A kernel-enforced scope
-//!   (systemd/cgroup) is post-v1 work (#31).
-//!
-//! Unlike Windows, creation cannot fail on Unix (`create` always returns
-//! `Ok`); the `Result` keeps the cross-platform call site uniform.
+//! descendants. **Windows:** one Job Object with
+//! `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` — membership is inherited, so
+//! detached grandchildren die when the OS closes the job handle on
+//! termination (including hard kills). Creation failure is non-fatal.
+//! **Unix:** a cooperative SessionReaper. Each shell is a `setsid()`
+//! session leader (`sid == pid`); the registry maps `sid` to the
+//! `/proc/<pid>/stat` starttime (field 22) as a pid-reuse guard, and
+//! `kill_session`/`kill_all` `SIGKILL` session members in bounded
+//! scan passes. Entries are removed only by `kill_all` (so jobs that
+//! outlive the shell are swept at quit), and the registry mutex is
+//! never held while `/proc` is scanned or signals are sent. Limits:
+//! `setsid` daemons leave the session, other users' children cannot be
+//! signalled, and no sweep runs on a crash.
 
 #[cfg(windows)]
+use windows::core::PCWSTR;
+#[cfg(windows)]
 use windows::Win32::System::JobObjects::{
-    AssignProcessToJobObject, CreateJobObjectW, SetInformationJobObject,
-    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+    AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+    SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
 };
-#[cfg(windows)]
-use windows::core::PCWSTR;
 
 #[cfg(not(windows))]
 use std::collections::HashMap;
@@ -345,10 +301,8 @@ mod tests {
     impl TempPath {
         fn new(tag: &str) -> Self {
             let n = NEXT_TAG.fetch_add(1, Ordering::Relaxed);
-            let path = std::env::temp_dir().join(format!(
-                "flexterm-reaper-{}-{tag}-{n}",
-                std::process::id()
-            ));
+            let path = std::env::temp_dir()
+                .join(format!("flexterm-reaper-{}-{tag}-{n}", std::process::id()));
             let _ = std::fs::remove_file(&path);
             Self(path)
         }
@@ -585,7 +539,10 @@ mod tests {
         let err = job
             .assign(helpers.leader())
             .expect_err("non-session-leader pid must be rejected");
-        assert!(err.contains("not a session leader"), "unexpected error: {err}");
+        assert!(
+            err.contains("not a session leader"),
+            "unexpected error: {err}"
+        );
         assert!(registered(&job).is_empty());
     }
 
@@ -607,10 +564,7 @@ mod tests {
     fn assign_and_kill_session_kills_shell_and_background_job() {
         let job = Job::create().expect("create");
         let pid_file = TempPath::new("pid");
-        let script = format!(
-            "sleep 60 & echo $! > '{}'; wait",
-            pid_file.path().display()
-        );
+        let script = format!("sleep 60 & echo $! > '{}'; wait", pid_file.path().display());
         let child = spawn_in_new_session("bash", &["-c", &script]);
         let mut helpers = Helpers::new(child);
         let leader = helpers.leader();
@@ -746,10 +700,7 @@ mod tests {
     fn kill_session_skips_when_session_leader_pid_was_recycled() {
         let job = Job::create().expect("create");
         let pid_file = TempPath::new("pid");
-        let script = format!(
-            "sleep 60 & echo $! > '{}'; wait",
-            pid_file.path().display()
-        );
+        let script = format!("sleep 60 & echo $! > '{}'; wait", pid_file.path().display());
         let child = spawn_in_new_session("bash", &["-c", &script]);
         let mut helpers = Helpers::new(child);
         let leader = helpers.leader();
@@ -784,7 +735,10 @@ mod tests {
         // cleared regardless.
         job.kill_all();
         std::thread::sleep(Duration::from_millis(100));
-        assert!(is_alive(leader), "kill_all must honour the recycled-pid guard");
+        assert!(
+            is_alive(leader),
+            "kill_all must honour the recycled-pid guard"
+        );
         assert!(is_alive(member));
         assert!(registered(&job).is_empty());
 

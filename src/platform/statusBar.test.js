@@ -1,22 +1,11 @@
-// Bug 12 (BACKLOG): the status-bar dirty dot (●) must show only when the
-// FOCUSED component is an editor with unsaved changes — it used to persist
-// forever once any editor went dirty, because StatusBar.jsx computed `isDirty`
-// only in its editor branch and the terminal branch never cleared it.
-//
-// Two layers are tested here:
-//   1. The pure decision helper statusBarDirtyFor (platform/statusBar.js)
-//      against the decision table — including the bug-12 regression case: a
-//      terminal focus with a stale dirty flag must be false.
-//   2. The library facts the status bar relies on, verified against the real
-//      flexlayout-react Model: `getActiveTabset().getSelectedNode().getComponent()`
-//      (the exact read StatusBar.jsx performs) is the focused component kind,
-//      and it follows tab selection and tab close.
+// Dirty dot only for a focused editor with unsaved changes — a
+// terminal focus with a stale dirty flag must be false.
 
 import { describe, it, expect } from 'vitest';
 import { Model, Actions } from 'flexlayout-react';
 import { statusBarDirtyFor, isFocusOnlyModelChange } from './statusBar';
 
-describe('isFocusOnlyModelChange (#55 follow-up: focusRevision signal)', () => {
+describe('isFocusOnlyModelChange (focusRevision signal)', () => {
   it('is true only for SET_ACTIVE_TABSET', () => {
     expect(isFocusOnlyModelChange({ type: Actions.SET_ACTIVE_TABSET }, Actions.SET_ACTIVE_TABSET)).toBe(true);
   });
@@ -44,7 +33,7 @@ describe('statusBarDirtyFor', () => {
     expect(statusBarDirtyFor('editor', false)).toBe(false);
   });
 
-  it('hides the dot for a terminal even when a stale dirty flag is passed (bug 12)', () => {
+  it('hides the dot for a terminal even when a stale dirty flag is passed', () => {
     // The regression: once an editor was dirty, the dot stayed on after focus
     // moved to a terminal. A terminal focus must never show it, whatever the
     // (stale) dirty flag says.
@@ -123,7 +112,7 @@ describe('status-bar focus semantics against the real flexlayout Model', () => {
     expect(statusBarDirtyFor(focusedComponent(model), true)).toBe(true);
   });
 
-  it('clears the dot when focus moves editor → terminal (bug 12)', () => {
+  it('clears the dot when focus moves editor → terminal', () => {
     const model = buildModel();
     model.doAction(Actions.selectTab('editor-1'));
     expect(statusBarDirtyFor(focusedComponent(model), true)).toBe(true);

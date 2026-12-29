@@ -1,22 +1,16 @@
-//! Port of the Electron app's `src/shellConfig.js` (Windows and Unix branches).
-//!
-//! The list is an **ordered** array, not a map: the renderer maps it in order
-//! and the fallback shell is "whatever is available" (`AGENTS.md` IPC
-//! contract, plan §1.5). The Electron source gets that order for free from JS
-//! object key insertion order (`shellConfig.js:289-293`); here it is explicit.
-//!
-//! Windows keeps the four cmd/pwsh/wps/wsl profiles, `where` existence checks
-//! and OSC 7 cwd hooks. Unix (issue #27) mirrors `DEFAULT_SHELLS_UNIX`:
-//! bash/zsh/fish/sh, `$SHELL` detected and reordered first, `/etc/shells`
-//! extras after the defaults, and a pure PATH/executable-bit scan instead of
-//! spawning `which`. Cwd tracking there comes from `/proc/<pid>/cwd`
-//! (`pty/peb_cwd.rs`), so no prompt hooks are injected.
+//! The shell list is an **ordered** array, not a map: the renderer maps
+//! it in order and the fallback shell is "whatever is available", so
+//! order is explicit here. Windows keeps cmd/pwsh/wps/wsl, `where`
+//! existence checks and OSC 7 cwd hooks. Unix: bash/zsh/fish/sh,
+//! `$SHELL` detected and reordered first, `/etc/shells` extras after
+//! the defaults, and a pure PATH/executable-bit scan instead of
+//! spawning `which`. Cwd there comes from `/proc/<pid>/cwd`.
 
 use std::collections::BTreeMap;
 use std::path::Path;
 #[cfg(not(windows))]
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::Mutex;
 
 #[cfg(windows)]
 use std::process::Command;
@@ -50,20 +44,28 @@ impl ShellDef {
     }
 }
 
-/// The four Windows shells in the order the Electron app lists them
-/// (`shellConfig.js:9-46`).
 #[cfg(windows)]
 fn defaults() -> Vec<ShellDef> {
     vec![
         ShellDef::new("cmd", "Command Prompt", "cmd.exe", &["/k"], "cmd"),
-        ShellDef::new("powershell", "PowerShell 7", "pwsh.exe", &["-NoExit"], "powershell"),
-        ShellDef::new("wps", "Windows PowerShell", "powershell.exe", &["-NoExit"], "powershell"),
+        ShellDef::new(
+            "powershell",
+            "PowerShell 7",
+            "pwsh.exe",
+            &["-NoExit"],
+            "powershell",
+        ),
+        ShellDef::new(
+            "wps",
+            "Windows PowerShell",
+            "powershell.exe",
+            &["-NoExit"],
+            "powershell",
+        ),
         ShellDef::new("wsl", "WSL", "wsl.exe", &[], "wsl"),
     ]
 }
 
-/// The four Unix shells in the Electron order (`DEFAULT_SHELLS_UNIX`,
-/// `shellConfig.js:48-85`).
 #[cfg(not(windows))]
 fn defaults() -> Vec<ShellDef> {
     vec![
@@ -74,10 +76,9 @@ fn defaults() -> Vec<ShellDef> {
     ]
 }
 
-/// Expands `${VAR}` placeholders (`shellConfig.js:167-176`). `HOMEPATH` maps to
-/// the real home directory, matching `os.homedir()`; the `HOMEPATH` *env var*
-/// on Windows is only the relative part (`\Users\name`), so it is not used.
-/// An unresolvable placeholder is left verbatim, as in the source.
+/// Expands `${VAR}` placeholders. `HOMEPATH` maps to the real home
+/// directory — the `HOMEPATH` *env var* is only the relative part.
+/// An unresolvable placeholder is left verbatim.
 pub fn resolve_env_variables(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
@@ -121,8 +122,7 @@ fn home_dir() -> Option<String> {
     std::env::var_os("HOME").map(|p| p.to_string_lossy().into_owned())
 }
 
-/// `shellConfig.js:144-160`: absolute paths are checked on disk, bare names
-/// through `where`.
+/// Absolute paths are checked on disk, bare names through `where`.
 #[cfg(windows)]
 fn shell_exists(executable: &str) -> bool {
     let path = Path::new(executable);
@@ -154,8 +154,8 @@ fn is_executable_file(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// Unix: search a colon-separated `PATH` value for a bare name. Pure (the
-/// caller injects the PATH), so tests use temp dirs instead of `set_var`.
+/// Unix: search a colon-separated `PATH` value for a bare name. Pure
+/// (the caller injects the PATH), so tests use temp dirs.
 #[cfg(not(windows))]
 fn find_executable_in_path(name: &str, path_var: &str) -> Option<std::path::PathBuf> {
     for dir in std::env::split_paths(path_var) {
@@ -170,8 +170,6 @@ fn find_executable_in_path(name: &str, path_var: &str) -> Option<std::path::Path
     None
 }
 
-/// Unix: existence without a `which` subprocess (`shellConfig.js:144-160`
-/// used `which`; issue #27 prefers the PATH/executable-bit scan).
 #[cfg(not(windows))]
 fn shell_exists(executable: &str) -> bool {
     let path = Path::new(executable);
@@ -183,35 +181,28 @@ fn shell_exists(executable: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// Unix: the absolute path to advertise in `SHELL` for the selected shell
-/// (issue #27). An absolute executable is used as-is; a bare name is resolved
-/// through `PATH`; if it cannot be resolved the configured executable is kept
-/// (the spawn itself will fail with a clear error).
+/// Unix: the absolute path to advertise in `SHELL` for the selected
+/// shell. An absolute executable is used as-is; a bare name is resolved
+/// through `PATH`; if it cannot be resolved the configured executable
+/// is kept (the spawn itself will fail with a clear error).
 #[cfg(not(windows))]
 pub fn resolve_executable(executable: &str) -> String {
     if Path::new(executable).is_absolute() {
         return executable.to_owned();
     }
     std::env::var_os("PATH")
-        .and_then(|path_var| {
-            find_executable_in_path(executable, &path_var.to_string_lossy())
-        })
-    .map(|p| p.to_string_lossy().into_owned())
-    .unwrap_or_else(|| executable.to_owned())
+        .and_then(|path_var| find_executable_in_path(executable, &path_var.to_string_lossy()))
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|| executable.to_owned())
 }
 
-/// Unix: prepend the conventional user private-bin dirs (`$HOME/bin` then
-/// `$HOME/.local/bin`, in the order `~/.profile` adds them) to `current_path`,
-/// returning the augmented value — or `None` when nothing would change.
-///
-/// FlexTerm spawns interactive **non-login** shells, so `~/.profile` never
-/// runs and the app's inherited desktop-session `PATH` often lacks these
-/// dirs. Tools installed per-user (e.g. `oh-my-posh` in `~/.local/bin`, whose
-/// `~/.bashrc` `eval "$(oh-my-posh init …)"` then fails with
-/// `oh-my-posh: command not found`) only resolve in login shells / system
-/// terminals. Only existing directories are added, and a dir already on the
-/// path is never duplicated. Pure: `exists` is injected so tests do not
-/// touch the filesystem.
+/// Unix: prepend `$HOME/bin` and `$HOME/.local/bin` to `current_path`
+/// (inserted at the front, so `.local/bin` ends up first), returning
+/// the augmented value — or `None` when nothing would change.
+/// Non-login shells never run `~/.profile`, so the inherited desktop
+/// `PATH` often lacks these dirs and per-user tools (e.g.
+/// `oh-my-posh` in `~/.local/bin`) would not resolve. Only existing,
+/// non-duplicate directories are added. Pure: `exists` is injected.
 #[cfg(not(windows))]
 pub fn with_user_bin_dirs(
     home: &Path,
@@ -231,8 +222,6 @@ pub fn with_user_bin_dirs(
     std::env::join_paths(parts).ok()
 }
 
-/// Unix: [`with_user_bin_dirs`] against the live `HOME`/`PATH`, checking
-/// `is_dir`. `None` when `HOME` is unset/empty or no dir needs adding.
 #[cfg(not(windows))]
 pub fn augment_user_bin_path() -> Option<std::ffi::OsString> {
     let home = std::env::var_os("HOME")?;
@@ -243,36 +232,18 @@ pub fn augment_user_bin_path() -> Option<std::ffi::OsString> {
     with_user_bin_dirs(Path::new(&home), &current, &|dir| dir.is_dir())
 }
 
-/// F1/F16: cwd-tracking hooks. Each built-in shell gets a spawn-time hook
-/// that reports its working directory over OSC 7 (`ESC ] 7 ; file://… `),
-/// which the PTY reader parses (`pty/session.rs`) so a split or new tab can
-/// inherit it. Custom shells (`custom-N`) get no hook (F11): their cwd stays
-/// unknown and splits from them fall back to home.
-///
-/// The same hooks also define the `ft` shortcut (`flexterm <file>[:line]`
-/// via `$FLEXTERM_BIN`, set by `pty/session.rs` on every spawn) — only in
-/// FlexTerm-spawned shells, never in the user's rc files. Unix built-ins
-/// get their own startup mechanisms (see the `ft` helpers below); the
-/// `with_cwd_hook` Unix arm stays a no-op for cwd, as before.
-///
-/// - **pwsh/wps** (F1): a `-Command` preamble wraps the `prompt` function so
-///   every prompt render writes an OSC 7 file URI. The wrapper *chains* to the
-///   user's prompt (profile or built-in default) — it never replaces it — and
-///   is installed after the profile loads, so it wins over profile prompts
-///   without clobbering them.
-/// - **cmd** (F16): `cmd /k` gains a `prompt` command whose template opens
-///   with an OSC 7 sequence (`$e]7;file:///$p$e\` — `$e` is ESC, `$p` the
-///   current drive+path with backslashes, terminated by ST `$e\`). An
-///   `if defined PROMPT` guard chains to a user-set `%PROMPT%` instead of
-///   clobbering it; otherwise the default `$p$g` prompt is used. The scanner
-///   normalises the backslashes (`C:\x` → `C:/x`).
-/// - **wsl** (F16): `wsl.exe -e bash -c '<hook>'` defines a `__fc_osc7`
-///   function (prints OSC 7 for `$PWD`), exports it and `PROMPT_COMMAND`, then
-///   `exec -l bash` — the login shell imports both from the environment
-///   (verified: bash imports `PROMPT_COMMAND` from env) and fires the hook on
-///   every prompt. The reported cwd is a Linux path, which the scanner accepts.
-///   An inherited Linux cwd is prepended as `cd -- '<path>' 2>/dev/null` so a
-///   split starts there; a stale path falls back to the default, not an error.
+/// Cwd-tracking hooks: each Windows built-in shell gets a spawn-time
+/// hook reporting its directory over OSC 7, parsed by the PTY reader
+/// so a split or new tab can inherit it. Custom shells get no hook.
+/// - **pwsh/wps**: a `-Command` preamble wraps `prompt`, chaining to
+///   the user's prompt and installed after the profile loads.
+/// - **cmd**: `cmd /k` gains a `prompt` template opening with OSC 7;
+///   an `if defined PROMPT` guard chains to a user-set `%PROMPT%`.
+/// - **wsl**: defines `__fc_osc7`, exports it and `PROMPT_COMMAND`,
+///   then `exec -l bash`, which imports both and fires the hook on
+///   every prompt. An inherited Linux cwd is prepended as `cd`.
+/// Unix built-ins get their own `ft` startup mechanisms; no OSC 7
+/// hook is injected — cwd is read from `/proc/<pid>/cwd`.
 #[cfg(windows)]
 const CWD_HOOK: &str = concat!(
     "$__fc_orig = $function:prompt; ",
@@ -283,31 +254,27 @@ const CWD_HOOK: &str = concat!(
     "} catch {}; ",
     "if ($__fc_orig) { & $__fc_orig } else { \"PS $(Get-Location)> \" } ",
     "} ",
-    "function global:ft { & $env:FLEXTERM_BIN @args } ",
+    "function global:ft { & $env:FLEXTERM_BIN --from-inside @args } ",
 );
 
-/// F16: cmd.exe prompt template that opens with an OSC 7 file URI. `$e` is
-/// ESC, `$p` the current drive+path (backslashes), `$g` `>`. The
-/// `if defined PROMPT` guard preserves a user-set `%PROMPT%`; the else branch
-/// reproduces the default `$P$G` prompt. Passed as the single argument of
-/// `cmd /k` (the built-in's base args are `["/k"]`).
+/// cmd.exe prompt template opening with an OSC 7 file URI. `$e` is ESC,
+/// `$p` the current drive+path, `$g` `>`. The `if defined PROMPT` guard
+/// preserves a user-set `%PROMPT%`.
 #[cfg(windows)]
 const CMD_CWD_HOOK: &str =
-    "if defined PROMPT (prompt $e]7;file:///$p$e\\%PROMPT%) else (prompt $e]7;file:///$p$e\\$p$g) & doskey ft=flexterm $*";
+    "if defined PROMPT (prompt $e]7;file:///$p$e\\%PROMPT%) else (prompt $e]7;file:///$p$e\\$p$g) & doskey ft=%FLEXTERM_BIN% --from-inside $*";
 
-/// F16: bash hook for WSL. Defines `__fc_osc7` (prints an OSC 7 file URI for
-/// `$PWD`), exports the function and `PROMPT_COMMAND` so the `exec -l bash`
-/// login shell imports both from the environment and fires the hook on every
-/// prompt. `\033`/`\007` are literal — bash's printf interprets them.
+/// bash hook for WSL. Defines `__fc_osc7` (OSC 7 file URI for `$PWD`),
+/// exports the function and `PROMPT_COMMAND` so the `exec -l bash`
+/// login shell imports both. `\033`/`\007` are literal — `printf`
+/// interprets them.
 #[cfg(windows)]
-const WSL_CWD_HOOK: &str = r#"__fc_osc7() { printf '\033]7;file://%s\007' "$PWD"; }; export -f __fc_osc7; PROMPT_COMMAND=__fc_osc7; export PROMPT_COMMAND; ft() { [ -n "${FLEXTERM_BIN_WSL:-}" ] && "$FLEXTERM_BIN_WSL" "$@"; }; export -f ft; exec -l bash"#;
+const WSL_CWD_HOOK: &str = r#"__fc_osc7() { printf '\033]7;file://%s\007' "$PWD"; }; export -f __fc_osc7; PROMPT_COMMAND=__fc_osc7; export PROMPT_COMMAND; ft() { [ -n "${FLEXTERM_BIN_WSL:-}" ] && "$FLEXTERM_BIN_WSL" --from-inside "$@"; }; export -f ft; exec -l bash"#;
 
-/// F16: a Linux cwd is safe to embed in the WSL spawn command (single-quoted)
-/// when it is absolute, bounded, and free of characters that could break out
-/// of the quotes or the command line. Everything else (Windows paths, quotes,
-/// `$`, backslash, control characters) is rejected — the split then falls back
-/// to the shell default rather than risking a broken spawn. Windows uses it in
-/// `commands/terminal.rs`; on Unix it remains for the shared unit tests.
+/// A Linux cwd is safe to embed in the WSL spawn command (single-quoted)
+/// when absolute, bounded and free of characters that could break out
+/// of the quotes. Everything else is rejected — the split falls back
+/// to the shell default rather than risking a broken spawn.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn wsl_cwd_is_safe(p: &str) -> bool {
     !p.is_empty()
@@ -318,18 +285,11 @@ pub fn wsl_cwd_is_safe(p: &str) -> bool {
             .any(|c| c == '\'' || c == '"' || c == '`' || c == '$' || c == '\\' || c < ' ')
 }
 
-/// Returns `shell` with the OSC 7 cwd hook added (F1/F16, Windows only).
-/// `inherited_cwd` is the directory a split/new tab should start in; for WSL
-/// it is a Linux path baked into the hook as a `cd`, for the other shells it
-/// is ignored (the caller passes it to CreateProcess instead).
-///
-/// Unix (issue #27): no hooks are injected — the cwd is read from
-/// `/proc/<pid>/cwd` (`pty/peb_cwd.rs`), so the shell is returned unchanged.
-///
-/// F11: custom profiles never match here (their ids are `custom-N` or
-/// user-chosen but never `powershell`/`wps`/`cmd`/`wsl` — reserved ids are
-/// rejected by [`normalize_custom`]), so they get no hook: their cwd stays
-/// unknown and splits from them fall back to home.
+/// Returns `shell` with the OSC 7 cwd hook added (Windows only).
+/// `inherited_cwd` is baked into the WSL hook as a `cd`; for other
+/// shells it is ignored (the caller passes it to CreateProcess).
+/// Unix: no hooks are injected — cwd comes from `/proc/<pid>/cwd`.
+/// Custom profiles never match here, so they get no hook.
 pub fn with_cwd_hook(shell: &ShellDef, inherited_cwd: Option<&str>) -> ShellDef {
     #[cfg(windows)]
     {
@@ -340,7 +300,6 @@ pub fn with_cwd_hook(shell: &ShellDef, inherited_cwd: Option<&str>) -> ShellDef 
                 out.args.push(CWD_HOOK.to_owned());
             }
             "cmd" => {
-                // Base args are `["/k"]`; the hook is the command `/k` runs.
                 out.args.push(CMD_CWD_HOOK.to_owned());
             }
             "wsl" => {
@@ -366,9 +325,8 @@ pub fn with_cwd_hook(shell: &ShellDef, inherited_cwd: Option<&str>) -> ShellDef 
     }
 }
 
-/// Convert a Windows path to its WSL `/mnt/<drive>/…` form, for the WSL
-/// `ft` definition (`$FLEXTERM_BIN_WSL`). `None` for UNC / relative paths.
-/// Pure so it stays unit-testable on Linux (like `explorer_param_path`).
+/// Convert a Windows path to its WSL `/mnt/<drive>/…` form. `None`
+/// for UNC / relative paths.
 #[cfg(any(windows, test))]
 pub fn windows_path_to_wsl(path: &str) -> Option<String> {
     let bytes = path.as_bytes();
@@ -384,34 +342,27 @@ pub fn windows_path_to_wsl(path: &str) -> Option<String> {
     Some(format!("/mnt/{drive}/{tail}"))
 }
 
-/// `ft` definition for fish's `--init-command` (runs after `config.fish`
-/// loads, before interactive input). `$FLEXTERM_BIN` is the spawn env var
-/// `pty/session.rs` sets on every shell.
 #[cfg(not(windows))]
-pub const FT_FISH_INIT: &str = "function ft; \"$FLEXTERM_BIN\" $argv; end";
+pub const FT_FISH_INIT: &str = "function ft; \"$FLEXTERM_BIN\" --from-inside $argv; end";
+
+#[cfg(not(windows))]
+pub fn bash_hook_content() -> &'static str {
+    "if [ -f \"$HOME/.bashrc\" ]; then\n  . \"$HOME/.bashrc\"\nfi\nft() { \"$FLEXTERM_BIN\" --from-inside \"$@\"; }\n"
+}
 
 /// `ft` hook file for bash: read via `--rcfile` instead of `~/.bashrc`,
 /// so it sources the user's real `.bashrc` first, then defines `ft`.
-/// Written once into the app config dir by `prepare_bash_hook_file`.
-#[cfg(not(windows))]
-pub fn bash_hook_content() -> &'static str {
-    "if [ -f \"$HOME/.bashrc\" ]; then\n  . \"$HOME/.bashrc\"\nfi\nft() { \"$FLEXTERM_BIN\" \"$@\"; }\n"
-}
-
-/// `ft` hook file for `sh` (dash): read via the `ENV` variable on entry
-/// to an interactive shell. Written once by `prepare_sh_hook_file`.
 #[cfg(not(windows))]
 pub fn sh_hook_content() -> &'static str {
-    "ft() { \"$FLEXTERM_BIN\" \"$@\"; }\n"
+    "ft() { \"$FLEXTERM_BIN\" --from-inside \"$@\"; }\n"
 }
 
 /// `ft` wrapper `.zshrc` for the `ZDOTDIR` redirect: sources the user's
 /// real `.zshrc` (via `$HOME`), then defines `ft`. The other startup
-/// files are symlinked into the dotdir by `prepare_zsh_dotdir` so
-/// `$ZDOTDIR` redirection does not hide them.
+/// files are symlinked into the dotdir by `prepare_zsh_dotdir`.
 #[cfg(not(windows))]
 fn zsh_hook_content() -> &'static str {
-    "if [ -f \"$HOME/.zshrc\" ]; then\n  source \"$HOME/.zshrc\"\nfi\nft() { \"$FLEXTERM_BIN\" \"$@\"; }\n"
+    "if [ -f \"$HOME/.zshrc\" ]; then\n  source \"$HOME/.zshrc\"\nfi\nft() { \"$FLEXTERM_BIN\" --from-inside \"$@\"; }\n"
 }
 
 /// Write `content` to `dir/file_name` when missing or changed; returns
@@ -426,13 +377,11 @@ fn prepare_hook_file(dir: &Path, file_name: &str, content: &str) -> Option<PathB
     Some(path)
 }
 
-/// Prepare the bash `--rcfile` hook file in the app config dir.
 #[cfg(not(windows))]
 pub fn prepare_bash_hook_file(dir: &Path) -> Option<PathBuf> {
     prepare_hook_file(dir, "flexterm-bashrc.sh", bash_hook_content())
 }
 
-/// Prepare the `sh` `$ENV` hook file in the app config dir.
 #[cfg(not(windows))]
 pub fn prepare_sh_hook_file(dir: &Path) -> Option<PathBuf> {
     prepare_hook_file(dir, "flexterm-sh-hook", sh_hook_content())
@@ -440,8 +389,8 @@ pub fn prepare_sh_hook_file(dir: &Path) -> Option<PathBuf> {
 
 /// Prepare the `ZDOTDIR` redirect for zsh: symlinks the user's
 /// `.zshenv` / `.zprofile` / `.zlogin` into `dir/flexterm-zsh` (so the
-/// redirect hides nothing) and writes a `.zshrc` wrapper that sources
-/// the real one and defines `ft`. `None` when there is no home dir.
+/// redirect hides nothing) and writes a `.zshrc` wrapper. `None`
+/// when there is no home dir.
 #[cfg(not(windows))]
 pub fn prepare_zsh_dotdir(dir: &Path, home: &Path) -> Option<PathBuf> {
     let dotdir = dir.join("flexterm-zsh");
@@ -457,8 +406,8 @@ pub fn prepare_zsh_dotdir(dir: &Path, home: &Path) -> Option<PathBuf> {
     Some(dotdir)
 }
 
-/// Unix: `path.basename`-like shell id (`/bin/bash` → `bash`). `None` when the
-/// path has no file name (`""`, `/`).
+/// Unix: `path.basename`-like shell id (`/bin/bash` → `bash`). `None`
+/// when the path has no file name.
 #[cfg(not(windows))]
 fn shell_basename(path: &str) -> Option<&str> {
     Path::new(path)
@@ -467,8 +416,8 @@ fn shell_basename(path: &str) -> Option<&str> {
         .filter(|name| !name.is_empty())
 }
 
-/// Unix: shells that must never be offered or reserved as usable shells
-/// (`/etc/shells` commonly lists them to document disabled login accounts).
+/// Shells that must never be offered or reserved as usable shells
+/// (`/etc/shells` commonly lists them for disabled login accounts).
 #[cfg(not(windows))]
 fn is_disabled_shell_name(name: &str) -> bool {
     matches!(name, "nologin" | "false")
@@ -483,14 +432,13 @@ fn capitalize(name: &str) -> String {
     }
 }
 
-/// Unix `$SHELL` detection, mirroring `detectSystemShell` (`shellConfig.js:98-114`)
-/// plus the issue #27 validation: the path must name an existing executable
-/// and its basename must not be `nologin`/`false`. When the basename is a
-/// default id **and that default's bare executable exists** (is on PATH), the
-/// default's definition is reused (it is only reordered first); otherwise the
+/// Unix `$SHELL` detection: the path must name an existing executable
+/// and its basename must not be `nologin`/`false`. When the basename
+/// is a default id **and** that default's bare executable is on PATH,
+/// the default's definition is reused (reordered first); otherwise the
 /// exact `$SHELL` path becomes the executable, so an off-PATH
-/// `$SHELL=/opt/zsh/bin/zsh` is not replaced by a bare `zsh` that cannot
-/// spawn. Pure: `exists` is injected so tests do not touch the environment.
+/// `$SHELL=/opt/zsh/bin/zsh` is not replaced by a bare `zsh` that
+/// cannot spawn. Pure: `exists` is injected.
 #[cfg(not(windows))]
 fn detected_shell(
     shell_env: Option<&str>,
@@ -519,9 +467,8 @@ fn detected_shell(
     })
 }
 
-/// Unix `/etc/shells` parser: trim each line, drop blanks, `#` comments,
-/// non-absolute entries and `nologin`/`false` basenames. Existence and id
-/// dedupe happen in [`build_available`]. Pure for tests.
+/// Unix `/etc/shells` parser: trim each line, drop blanks, `#`
+/// comments, non-absolute entries and `nologin`/`false` basenames.
 #[cfg(not(windows))]
 fn parse_etc_shells(content: &str) -> Vec<String> {
     content
@@ -529,14 +476,11 @@ fn parse_etc_shells(content: &str) -> Vec<String> {
         .map(str::trim)
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
         .filter(|line| Path::new(line).is_absolute())
-        .filter(|line| {
-            !shell_basename(line).is_some_and(is_disabled_shell_name)
-        })
+        .filter(|line| !shell_basename(line).is_some_and(is_disabled_shell_name))
         .map(str::to_owned)
         .collect()
 }
 
-/// Unix: read `/etc/shells`; missing or unreadable is non-fatal (no extras).
 #[cfg(not(windows))]
 fn etc_shells() -> Vec<String> {
     std::fs::read_to_string("/etc/shells")
@@ -544,12 +488,11 @@ fn etc_shells() -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Unix available-shell construction, pure apart from the injected `exists`:
-/// detected `$SHELL` first (its default definition when the basename matches
-/// a default id), then the remaining existing defaults in order, then
-/// `/etc/shells` extras after them. Dedupe is by id against everything already
-/// emitted (and between extras); `nologin`/`false` and non-executable entries
-/// are skipped.
+/// Unix available-shell construction: detected `$SHELL` first (its
+/// default definition when the basename matches a default id), then
+/// the remaining existing defaults in order, then `/etc/shells`
+/// extras. Dedupe is by id against everything already emitted;
+/// `nologin`/`false` and non-executable entries are skipped.
 #[cfg(not(windows))]
 fn build_available(
     defaults: Vec<ShellDef>,
@@ -596,11 +539,8 @@ fn build_available(
     out
 }
 
-/// Unix default selection: the `$SHELL` basename when it is available, else
-/// the first available built-in (defaults order). Pure; [`get`] adds the
-/// custom-profile fallback. `available` from [`available`] already starts with
-/// the detected shell, but the explicit preference keeps this correct for any
-/// list a caller passes.
+/// Unix default selection: the `$SHELL` basename when it is available,
+/// else the first available built-in. `get` adds the custom fallback.
 #[cfg(not(windows))]
 fn select_default(available: &[ShellDef], shell_env: Option<&str>) -> Option<ShellDef> {
     shell_env
@@ -610,39 +550,62 @@ fn select_default(available: &[ShellDef], shell_env: Option<&str>) -> Option<She
         .cloned()
 }
 
-/// Available shells, in order. Computed once per process: the Electron app
-/// re-runs `where`/`which` for every shell on each spawn, which is pure waste
-/// and does not change anything observable within a session.
-pub fn available() -> &'static [ShellDef] {
-    static CACHE: OnceLock<Vec<ShellDef>> = OnceLock::new();
-    CACHE.get_or_init(|| {
-        #[cfg(windows)]
-        {
-            defaults()
-                .into_iter()
-                .filter(|shell| shell_exists(&shell.executable))
-                .collect()
-        }
-        #[cfg(not(windows))]
-        {
-            let shell_env = std::env::var("SHELL").ok();
-            build_available(defaults(), shell_env.as_deref(), &etc_shells(), &|executable| {
-                shell_exists(executable)
-            })
-        }
-    })
+/// Detection probe: existence checks spawn `where` (Windows) or scan
+/// PATH (Unix), so callers that can block must not call it on the
+/// main thread.
+fn compute_available() -> Vec<ShellDef> {
+    #[cfg(windows)]
+    {
+        defaults()
+            .into_iter()
+            .filter(|shell| shell_exists(&shell.executable))
+            .collect()
+    }
+    #[cfg(not(windows))]
+    {
+        let shell_env = std::env::var("SHELL").ok();
+        build_available(
+            defaults(),
+            shell_env.as_deref(),
+            &etc_shells(),
+            &|executable| shell_exists(executable),
+        )
+    }
 }
 
-/// F11 (plan §7): a user-defined shell profile, stored under the top-level
-/// `shells` key of `config.json` — the key the Electron app defined but never
-/// wrote (`shellConfig.js:235-237`, `main.js:21`; plan §1.6/C9). Unlike the
-/// Electron shape (a map that could also *override* built-ins), built-ins are
-/// immutable here and this is a plain ordered list of additions.
+/// Available shells, in order, from the process cache (computed lazily
+/// on first use). The picker refreshes it via [`refresh_available`] so
+/// a shell installed mid-session appears on the next picker open.
+static AVAILABLE_CACHE: Mutex<Option<Vec<ShellDef>>> = Mutex::new(None);
+
+pub fn available() -> Vec<ShellDef> {
+    let mut cache = AVAILABLE_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(cached) = &*cache {
+        return cached.clone();
+    }
+    let detected = compute_available();
+    cache.replace(detected.clone());
+    detected
+}
+
+/// Re-probe and replace the cache, returning the fresh list. Picker
+/// commands call this from a worker thread, keeping detection off the
+/// main thread.
+pub fn refresh_available() -> Vec<ShellDef> {
+    let detected = compute_available();
+    *AVAILABLE_CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some(detected.clone());
+    detected
+}
+
+/// A user-defined shell profile, stored under the top-level `shells`
+/// key of `config.json` as a plain ordered list of additions.
+/// Unlike the Electron shape (a map that could override built-ins),
+/// built-ins are immutable here.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CustomShell {
-    /// Backend-assigned `custom-N` when the renderer sends none; reserved and
-    /// duplicate ids are rejected by [`normalize_custom`].
+    /// Backend-assigned `custom-N` when the renderer sends none; reserved
+    /// and duplicate ids are rejected by [`normalize_custom`].
     #[serde(default)]
     pub id: String,
     #[serde(default)]
@@ -654,10 +617,9 @@ pub struct CustomShell {
 }
 
 impl CustomShell {
-    /// The picker/spawn view. `cwd` follows the built-in convention (home via
-    /// `${HOMEPATH}`); custom shells get no OSC 7 hook (`with_cwd_hook` is a
-    /// no-op on Unix, where `/proc/<pid>/cwd` covers every shell). On Windows
-    /// they have no PEB hook either, so splits from them fall back to home.
+    /// The picker/spawn view. `cwd` follows the built-in convention
+    /// (home via `${HOMEPATH}`); custom shells get no OSC 7 hook, and
+    /// on Unix `/proc/<pid>/cwd` covers every shell anyway.
     fn to_shell_def(&self) -> ShellDef {
         ShellDef {
             id: self.id.clone(),
@@ -671,29 +633,27 @@ impl CustomShell {
     }
 }
 
-/// Built-in ids are reserved: built-ins stay immutable (F11).
 #[cfg(windows)]
 fn is_builtin_id(id: &str) -> bool {
     matches!(id, "cmd" | "powershell" | "wps" | "wsl")
 }
 
-/// Unix built-in ids: the defaults plus every shell actually exposed by
-/// `$SHELL` detection and `/etc/shells` extras, so a custom profile cannot
-/// shadow one and make the picker ambiguous.
+/// Unix built-in ids: the defaults plus every shell actually exposed
+/// by `$SHELL` detection and `/etc/shells` extras, so a custom profile
+/// cannot shadow one and make the picker ambiguous.
 #[cfg(not(windows))]
 fn is_builtin_id(id: &str) -> bool {
-    defaults().iter().any(|shell| shell.id == id)
-        || available().iter().any(|shell| shell.id == id)
+    defaults().iter().any(|shell| shell.id == id) || available().iter().any(|shell| shell.id == id)
 }
 
-/// F11: validate and normalise a stored profile list before it is persisted:
-/// trim name/executable, reject empty name/executable, reserved or duplicate
-/// ids, and assign `custom-N` ids (first free number) to entries that carry
-/// none. Pure, so the command layer and tests share it.
+/// Validate and normalise a stored profile list before it is persisted:
+/// trim name/executable, reject empty name/executable, reserved or
+/// duplicate ids, and assign `custom-N` ids (first free number) to
+/// entries that carry none. Pure.
 pub fn normalize_custom(input: &[CustomShell]) -> Result<Vec<CustomShell>, String> {
-    // Reserved ids: the defaults on Windows (unchanged — no `where` probe
-    // here); on Unix the defaults plus every exposed built-in (`$SHELL`
-    // detection and `/etc/shells` extras).
+    // Reserved ids: the defaults on Windows (no `where` probe here); on
+    // Unix the defaults plus every exposed built-in (`$SHELL` detection
+    // and `/etc/shells` extras).
     #[cfg(windows)]
     let mut used: Vec<String> = defaults().iter().map(|s| s.id.clone()).collect();
     #[cfg(not(windows))]
@@ -726,7 +686,9 @@ pub fn normalize_custom(input: &[CustomShell]) -> Result<Vec<CustomShell>, Strin
                 }
             }
         } else if is_builtin_id(&id) {
-            return Err(format!("'{id}' is a built-in shell id and cannot be reused"));
+            return Err(format!(
+                "'{id}' is a built-in shell id and cannot be reused"
+            ));
         } else if used.contains(&id) {
             return Err(format!("duplicate shell id '{id}'"));
         }
@@ -741,15 +703,38 @@ pub fn normalize_custom(input: &[CustomShell]) -> Result<Vec<CustomShell>, Strin
     Ok(out)
 }
 
-/// Issue #34: whether `id` is in the user's `disabledShells` list. Pure, so
-/// the picker filter and the spawn resolution share one definition.
+/// Load-time counterpart of [`normalize_custom`]: hand-edited documents
+/// bypass save validation, so drop profiles with empty name/executable,
+/// reserved built-in ids, or duplicate ids (first wins) instead of
+/// letting a custom profile shadow a built-in.
+pub fn sanitize_custom(input: &[CustomShell]) -> Vec<CustomShell> {
+    let mut seen: Vec<&str> = Vec::new();
+    let mut out = Vec::new();
+    for shell in input {
+        let id = shell.id.trim();
+        if id.is_empty()
+            || shell.name.trim().is_empty()
+            || shell.executable.trim().is_empty()
+            || is_builtin_id(id)
+            || seen.contains(&id)
+        {
+            continue;
+        }
+        seen.push(id);
+        out.push(shell.clone());
+    }
+    out
+}
+
+/// Whether `id` is in the user's `disabledShells` list. Pure, so the
+/// picker filter and the spawn resolution share one definition.
 pub fn is_disabled(id: &str, disabled_shells: &[String]) -> bool {
     disabled_shells.iter().any(|d| d == id)
 }
 
-/// Issue #34: keep the shells whose id is not disabled, preserving detection
-/// order exactly. Pure; [`available_with_custom`] and [`get`] filter through
-/// this so a disabled shell can never leak into a picker or a spawn.
+/// Keep the shells whose id is not disabled, preserving order. The
+/// picker list and [`get`] filter through this so a disabled shell
+/// can never leak into a picker or a spawn.
 pub fn filter_enabled<'a>(shells: &'a [ShellDef], disabled_shells: &[String]) -> Vec<&'a ShellDef> {
     shells
         .iter()
@@ -757,31 +742,38 @@ pub fn filter_enabled<'a>(shells: &'a [ShellDef], disabled_shells: &[String]) ->
         .collect()
 }
 
-/// Issue #34: is there a custom profile that would actually spawn? Used by
-/// `save_settings`'s last-shell guard: disabling every built-in is only safe
-/// when a usable custom profile remains.
+/// Is there a custom profile that would actually spawn? Used by the
+/// last-shell guard: disabling every built-in is only safe when a
+/// usable custom profile remains.
 pub fn has_usable_custom(custom: &[CustomShell]) -> bool {
     custom.iter().any(|shell| shell_exists(&shell.executable))
 }
 
-/// F11 + issue #34: the picker list — built-ins (existence-filtered by
-/// [`available`] and filtered again by `disabled_shells`) followed by the
-/// user profiles whose executable exists, so the TopBar and the Settings
-/// default-shell dropdown pick both up unchanged. Custom profiles are out of
-/// scope for #34 and are never filtered by `disabledShells`. Like the
-/// built-ins, profiles whose executable is missing are hidden rather than
-/// offered as dead entries (Electron `getAvailableShells` behaviour).
-pub fn available_with_custom(
-    custom: &[CustomShell],
+/// Last-shell guard shared by `save_settings` and `save_shells`: at least
+/// one enabled built-in or one usable custom profile must remain — an
+/// empty detected list protects nothing, so it is not an exemption.
+pub fn has_any_usable_shell(
+    detected: &[ShellDef],
     disabled_shells: &[String],
-) -> Vec<ShellDef> {
-    let mut out: Vec<ShellDef> = filter_enabled(available(), disabled_shells)
+    custom: &[CustomShell],
+) -> bool {
+    !filter_enabled(detected, disabled_shells).is_empty() || has_usable_custom(custom)
+}
+
+/// The picker list — built-ins (existence-filtered and minus
+/// `disabled_shells`) followed by the user profiles whose executable
+/// exists. Custom profiles are never filtered by `disabledShells`,
+/// and profiles whose executable is missing are hidden rather than
+/// offered as dead entries.
+pub fn available_with_custom(custom: &[CustomShell], disabled_shells: &[String]) -> Vec<ShellDef> {
+    let detected = available();
+    let mut out: Vec<ShellDef> = filter_enabled(&detected, disabled_shells)
         .into_iter()
         .cloned()
         .collect();
     for shell in custom {
         // Never emit duplicate ids, even from a hand-edited config that
-        // bypassed `normalize_custom` (issue #27).
+        // bypassed `normalize_custom`.
         if out.iter().any(|existing| existing.id == shell.id) {
             continue;
         }
@@ -793,23 +785,21 @@ pub fn available_with_custom(
     out
 }
 
-/// `getShellConfig` (`shellConfig.js:271-282`): the requested id if available
-/// (built-in first, then a custom profile), otherwise the default: on Windows
-/// `cmd` then the first available; on Unix the `$SHELL` basename when
-/// available, then the first available built-in, then the first existing
-/// custom profile. F11: `custom` holds the stored user profiles.
-/// Issue #34: a requested or default built-in that is in `disabled_shells`
-/// is treated as unavailable and falls through to the next enabled choice,
-/// so a disabled shell is never launched — even if a caller (a split
-/// inheriting a source tab's `shellId`, a stale layout, or a `defaultShell`
-/// set before the shell was disabled) still asks for it. Custom profiles
-/// ignore `disabled_shells`.
+/// The requested id if available (built-in first, then a custom
+/// profile), otherwise the default: on Windows `cmd` then the first
+/// available; on Unix the `$SHELL` basename when available, then the
+/// first available built-in, then the first existing custom profile.
+/// A requested or default built-in in `disabled_shells` is treated
+/// as unavailable and falls through to the next enabled choice, so a
+/// disabled shell is never launched. Custom profiles ignore
+/// `disabled_shells`.
 pub fn get(
     shell_id: Option<&str>,
     custom: &[CustomShell],
     disabled_shells: &[String],
 ) -> Option<ShellDef> {
-    let enabled: Vec<ShellDef> = filter_enabled(available(), disabled_shells)
+    let detected = available();
+    let enabled: Vec<ShellDef> = filter_enabled(&detected, disabled_shells)
         .into_iter()
         .cloned()
         .collect();
@@ -856,8 +846,6 @@ mod tests {
         }
     }
 
-    /// F11: missing ids get the first free `custom-N`; explicit ids survive
-    /// and are trimmed.
     #[test]
     fn normalize_assigns_missing_ids() {
         let out = normalize_custom(&[
@@ -874,8 +862,6 @@ mod tests {
         assert_eq!(out[2].id, "custom-2");
     }
 
-    /// F11: built-in ids are reserved, duplicates are rejected, empty
-    /// name/executable are rejected.
     #[test]
     fn normalize_rejects_reserved_duplicate_and_empty() {
         #[cfg(windows)]
@@ -887,16 +873,20 @@ mod tests {
             let err = normalize_custom(&[profile(id, "X", "x")]).unwrap_err();
             assert!(err.contains("built-in"), "{id}: {err}");
         }
-        assert!(normalize_custom(&[profile("custom-1", "A", "a.exe"), profile("custom-1", "B", "b.exe")]).is_err());
+        assert!(normalize_custom(&[
+            profile("custom-1", "A", "a.exe"),
+            profile("custom-1", "B", "b.exe")
+        ])
+        .is_err());
         assert!(normalize_custom(&[profile("", "  ", "x.exe")]).is_err());
         assert!(normalize_custom(&[profile("", "Name", " ")])
             .unwrap_err()
             .contains("executable"));
     }
 
-    /// F11: an explicit id may not collide with an auto-assigned one (the
-    /// first free number is consumed in list order, so the explicit id then
-    /// reads as a duplicate and the whole save is rejected).
+    /// An explicit id may not collide with an auto-assigned one (the
+    /// first free number is consumed in list order, so the explicit id
+    /// then reads as a duplicate and the whole save is rejected).
     #[test]
     fn normalize_rejects_explicit_id_colliding_with_auto_assignment() {
         assert!(
@@ -905,8 +895,6 @@ mod tests {
         );
     }
 
-    /// F16: only absolute, quote-free, bounded Linux paths are safe to embed
-    /// in the WSL spawn command; everything else falls back to the default.
     #[test]
     fn wsl_cwd_safety() {
         assert!(wsl_cwd_is_safe("/home/user"));
@@ -921,14 +909,19 @@ mod tests {
         assert!(!wsl_cwd_is_safe(&"/".repeat(5000))); // over the length cap
     }
 
-    /// F1/F16: each built-in shell gets its hook; custom shells get none.
     #[cfg(windows)]
     #[test]
     fn with_cwd_hook_per_shell() {
         let cmd = ShellDef::new("cmd", "Command Prompt", "cmd.exe", &["/k"], "cmd");
         assert_eq!(with_cwd_hook(&cmd, None).args, vec!["/k", CMD_CWD_HOOK]);
 
-        let pwsh = ShellDef::new("powershell", "PowerShell 7", "pwsh.exe", &["-NoExit"], "powershell");
+        let pwsh = ShellDef::new(
+            "powershell",
+            "PowerShell 7",
+            "pwsh.exe",
+            &["-NoExit"],
+            "powershell",
+        );
         let hooked = with_cwd_hook(&pwsh, None);
         assert_eq!(hooked.args.len(), 3);
         assert_eq!(hooked.args[1], "-Command");
@@ -940,13 +933,10 @@ mod tests {
             vec!["-e", "bash", "-c", WSL_CWD_HOOK]
         );
 
-        // Custom shell: no hook (F11).
         let custom = ShellDef::new("custom-1", "Git Bash", "bash.exe", &[], "custom");
         assert_eq!(with_cwd_hook(&custom, None).args, Vec::<String>::new());
     }
 
-    /// F16: a safe inherited Linux cwd is baked into the WSL hook as a `cd`;
-    /// an unsafe one (or a Windows path) is ignored.
     #[cfg(windows)]
     #[test]
     fn with_cwd_hook_wsl_inherits_cwd() {
@@ -959,16 +949,12 @@ mod tests {
             format!("cd -- '/home/user/proj' 2>/dev/null; {WSL_CWD_HOOK}")
         );
 
-        // Windows path: not a safe WSL cwd → no cd prefix.
         assert_eq!(with_cwd_hook(&wsl, Some("C:\\Users")).args[3], WSL_CWD_HOOK);
-        // Unsafe Linux path (quote breakout): no cd prefix.
         assert_eq!(
             with_cwd_hook(&wsl, Some("/home/x'; rm -rf /")).args[3],
             WSL_CWD_HOOK
         );
     }
-
-    // ── issue #27: Unix shell detection and ordering ──────────────────────
 
     #[cfg(not(windows))]
     fn unique_temp_dir(tag: &str) -> std::path::PathBuf {
@@ -976,31 +962,30 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir = std::env::temp_dir().join(format!(
-            "fct-shells-{tag}-{}-{nanos}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("fct-shells-{tag}-{}-{nanos}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
 
-    /// `ft` shortcut hooks: contents forward `$FLEXTERM_BIN` verbatim and
-    /// bash / zsh chain to the user's real startup file first.
+    /// `ft` shortcut hooks: forward `$FLEXTERM_BIN` with `--from-inside`
+    /// ahead of the user's args; bash / zsh chain to the real startup file.
     #[cfg(not(windows))]
     #[test]
     fn ft_hook_contents_forward_flexterm_bin() {
         assert!(bash_hook_content().contains(". \"$HOME/.bashrc\""));
-        assert!(bash_hook_content().contains("ft() { \"$FLEXTERM_BIN\" \"$@\"; }"));
-        assert_eq!(sh_hook_content(), "ft() { \"$FLEXTERM_BIN\" \"$@\"; }\n");
+        assert!(bash_hook_content().contains("ft() { \"$FLEXTERM_BIN\" --from-inside \"$@\"; }"));
+        assert_eq!(
+            sh_hook_content(),
+            "ft() { \"$FLEXTERM_BIN\" --from-inside \"$@\"; }\n"
+        );
         assert!(FT_FISH_INIT.contains("function ft"));
-        assert!(FT_FISH_INIT.contains("\"$FLEXTERM_BIN\" $argv"));
+        assert!(FT_FISH_INIT.contains("\"$FLEXTERM_BIN\" --from-inside $argv"));
         assert!(zsh_hook_content().contains("source \"$HOME/.zshrc\""));
-        assert!(zsh_hook_content().contains("ft() { \"$FLEXTERM_BIN\" \"$@\"; }"));
+        assert!(zsh_hook_content().contains("ft() { \"$FLEXTERM_BIN\" --from-inside \"$@\"; }"));
     }
 
-    /// Hook files are written once into the app config dir and reused
-    /// when unchanged.
     #[cfg(not(windows))]
     #[test]
     fn prepare_hook_files_write_once() {
@@ -1013,8 +998,6 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
-    /// The zsh `ZDOTDIR` redirect symlinks the user's startup files and
-    /// writes a wrapper `.zshrc`.
     #[cfg(not(windows))]
     #[test]
     fn prepare_zsh_dotdir_symlinks_and_wraps() {
@@ -1046,8 +1029,8 @@ mod tests {
         assert_eq!(windows_path_to_wsl("relative.exe"), None);
     }
 
-    /// Unix defaults mirror `DEFAULT_SHELLS_UNIX` (`shellConfig.js:48-85`):
-    /// order, names, icons, args, cwd and env.
+    /// Unix defaults mirror the Electron `DEFAULT_SHELLS_UNIX`: order,
+    /// names, icons, args, cwd and env.
     #[cfg(not(windows))]
     #[test]
     fn unix_defaults_match_electron_order_and_names() {
@@ -1066,8 +1049,7 @@ mod tests {
     }
 
     /// User-bin PATH augmentation (non-login shells): both `$HOME/bin` and
-    /// `$HOME/.local/bin` are prepended, `.local/bin` first — the order
-    /// `~/.profile` leaves them in — ahead of the inherited path.
+    /// `$HOME/.local/bin` are prepended, `.local/bin` first.
     #[cfg(not(windows))]
     #[test]
     fn with_user_bin_dirs_prepends_both_dirs_local_bin_first() {
@@ -1092,16 +1074,15 @@ mod tests {
     #[test]
     fn with_user_bin_dirs_skips_missing_and_already_present() {
         let home = Path::new("/home/user");
-        // Only `$HOME/.local/bin` exists.
-        let out = with_user_bin_dirs(
-            home,
-            std::ffi::OsStr::new("/usr/bin"),
-            &|dir| dir == Path::new("/home/user/.local/bin"),
-        )
+        let out = with_user_bin_dirs(home, std::ffi::OsStr::new("/usr/bin"), &|dir| {
+            dir == Path::new("/home/user/.local/bin")
+        })
         .unwrap();
-        assert_eq!(out, std::ffi::OsString::from("/home/user/.local/bin:/usr/bin"));
+        assert_eq!(
+            out,
+            std::ffi::OsString::from("/home/user/.local/bin:/usr/bin")
+        );
 
-        // Both already present (in either order): no change.
         let none = with_user_bin_dirs(
             home,
             std::ffi::OsStr::new("/home/user/.local/bin:/home/user/bin:/usr/bin"),
@@ -1109,7 +1090,6 @@ mod tests {
         );
         assert!(none.is_none());
 
-        // Neither exists: no change.
         let none = with_user_bin_dirs(home, std::ffi::OsStr::new("/usr/bin"), &|_| false);
         assert!(none.is_none());
     }
@@ -1137,9 +1117,9 @@ mod tests {
         );
     }
 
-    /// PATH scan: only regular files with an execute bit qualify; directories
-    /// and non-executable files are skipped, and later PATH dirs are searched
-    /// when an earlier one has a non-executable match.
+    /// PATH scan: only regular files with an execute bit qualify;
+    /// directories and non-executable files are skipped, and later PATH
+    /// dirs are searched when an earlier one has a non-executable match.
     #[cfg(not(windows))]
     #[test]
     fn path_scan_requires_a_regular_executable_file() {
@@ -1175,17 +1155,15 @@ mod tests {
         assert!(!is_executable_file(&noexec));
         assert!(!is_executable_file(&first.join("adir")));
 
-        // An absolute executable path is checked directly (no PATH scan).
         assert!(shell_exists(exec.to_str().unwrap()));
         assert!(!shell_exists(noexec.to_str().unwrap()));
 
         std::fs::remove_dir_all(&dir).ok();
     }
 
-    /// A detected `$SHELL` whose basename matches a default id goes first and,
-    /// when that default's bare executable is on PATH, uses the default's
-    /// definition (the `zsh` default here, not the exact `/usr/bin/zsh` path);
-    /// the remaining available defaults follow in order.
+    /// A detected `$SHELL` whose basename matches a default id goes first
+    /// and, when that default's bare executable is on PATH, uses the
+    /// default's definition; the remaining available defaults follow.
     #[cfg(not(windows))]
     #[test]
     fn detected_default_shell_is_reordered_first_with_default_definition() {
@@ -1214,8 +1192,8 @@ mod tests {
     }
 
     /// A default-id `$SHELL` whose bare executable is NOT on PATH uses the
-    /// exact `$SHELL` path instead of the default's bare `zsh` (which would
-    /// not spawn); reorder and id-dedupe rules still apply.
+    /// exact `$SHELL` path instead of the default's bare executable
+    /// (which would not spawn); reorder and id-dedupe rules still apply.
     #[cfg(not(windows))]
     #[test]
     fn detected_default_shell_off_path_uses_exact_shell_path() {
@@ -1225,10 +1203,7 @@ mod tests {
                 "bash" | "sh" | "/opt/zsh/bin/zsh" | "/usr/bin/dash"
             )
         };
-        let etc = vec![
-            "/opt/zsh/bin/zsh".to_owned(),
-            "/usr/bin/dash".to_owned(),
-        ];
+        let etc = vec!["/opt/zsh/bin/zsh".to_owned(), "/usr/bin/dash".to_owned()];
         let out = build_available(defaults(), Some("/opt/zsh/bin/zsh"), &etc, &exists);
         let ids: Vec<&str> = out.iter().map(|s| s.id.as_str()).collect();
         assert_eq!(ids, vec!["zsh", "bash", "sh", "dash"]);
@@ -1240,9 +1215,10 @@ mod tests {
         assert!(out[0].env.is_empty());
     }
 
-    /// A detected `$SHELL` outside the defaults becomes a shell of its own:
-    /// id/icon = basename, capitalized name, exact path, no args. Detection
-    /// requires the executable to exist and rejects `nologin`/`false`.
+    /// A detected `$SHELL` outside the defaults becomes a shell of its
+    /// own: id/icon = basename, capitalized name, exact path, no args.
+    /// Detection requires the executable to exist and rejects
+    /// `nologin`/`false`.
     #[cfg(not(windows))]
     #[test]
     fn detected_unknown_shell_uses_exact_path_and_rejects_disabled() {
@@ -1271,8 +1247,8 @@ mod tests {
     }
 
     /// `/etc/shells` extras are added after the available defaults; entries
-    /// whose id is already present (detected, default or an earlier extra),
-    /// whose file is not executable, or whose basename is disabled are skipped.
+    /// whose id is already present, whose file is not executable, or whose
+    /// basename is disabled are skipped.
     #[cfg(not(windows))]
     #[test]
     fn etc_shells_extras_append_after_defaults_without_duplicate_ids() {
@@ -1312,7 +1288,6 @@ mod tests {
             select_default(&available, Some("/opt/ksh")).unwrap().id,
             "bash"
         );
-        // No $SHELL / empty $SHELL → first available.
         assert_eq!(select_default(&available, None).unwrap().id, "bash");
         assert_eq!(select_default(&available, Some("")).unwrap().id, "bash");
         assert!(select_default(&[], Some("/bin/bash")).is_none());
@@ -1333,8 +1308,8 @@ mod tests {
         assert!(normalize_custom(&[profile("my-shell", "Mine", "dash")]).is_ok());
     }
 
-    /// `available_with_custom` never emits duplicate ids, even with a stored
-    /// custom profile that collides with a built-in or an earlier profile.
+    /// `available_with_custom` never emits duplicate ids, even with a
+    /// stored custom profile that collides with a built-in or profile.
     #[cfg(not(windows))]
     #[test]
     fn available_with_custom_never_duplicates_ids() {
@@ -1358,8 +1333,6 @@ mod tests {
         assert!(merged.iter().any(|s| s.id == "custom-1"));
     }
 
-    /// Issue #34: filtering drops exactly the disabled ids and preserves
-    /// detection order of the rest; an empty list keeps everything.
     #[test]
     fn filter_enabled_preserves_detection_order() {
         let shells = [
@@ -1375,21 +1348,28 @@ mod tests {
             .collect();
         assert_eq!(ids, vec!["bash", "fish"]);
         assert_eq!(filter_enabled(&shells, &[]).len(), 4);
-        assert!(filter_enabled(&shells, &["bash".to_owned(), "zsh".to_owned(), "fish".to_owned(), "sh".to_owned()]).is_empty());
+        assert!(filter_enabled(
+            &shells,
+            &[
+                "bash".to_owned(),
+                "zsh".to_owned(),
+                "fish".to_owned(),
+                "sh".to_owned()
+            ]
+        )
+        .is_empty());
         assert!(is_disabled("zsh", &disabled) && !is_disabled("bash", &disabled));
     }
 
-    /// Issue #34: `available_with_custom` never emits a disabled built-in,
-    /// keeps the enabled ones in detection order, and still appends custom
-    /// profiles (out of scope for #34) — disabling every built-in except
-    /// the first leaves exactly that built-in plus the custom profile.
+    /// `available_with_custom` never emits a disabled built-in, keeps the
+    /// enabled ones in detection order, and still appends custom profiles
+    /// (never filtered by `disabledShells`).
     #[test]
     fn available_with_custom_excludes_disabled_builtins_but_keeps_customs() {
         let all = available();
         if all.is_empty() {
             return; // no shells detected on this host: nothing to filter
         }
-        // A custom profile whose executable exists by construction.
         let custom = vec![profile("custom-1", "Mine", all[0].executable.as_str())];
         let disabled: Vec<String> = all[1..].iter().map(|s| s.id.clone()).collect();
         let merged = available_with_custom(&custom, &disabled);
@@ -1398,18 +1378,20 @@ mod tests {
         for id in &disabled {
             assert!(!merged.iter().any(|s| &s.id == id), "disabled {id} leaked");
         }
-        // No disabling: the unfiltered list starts with the same built-ins.
         let unfiltered = available_with_custom(&custom, &[]);
         assert_eq!(
-            unfiltered[..all.len()].iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
+            unfiltered[..all.len()]
+                .iter()
+                .map(|s| s.id.as_str())
+                .collect::<Vec<_>>(),
             all.iter().map(|s| s.id.as_str()).collect::<Vec<_>>()
         );
     }
 
-    /// Issue #34: `get` never returns a disabled built-in — a disabled
-    /// request falls through to an enabled shell, and disabling every
-    /// detected built-in (no customs) yields `None` rather than a disabled
-    /// spawn. Custom profiles ignore the disabled list.
+    /// `get` never returns a disabled built-in — a disabled request falls
+    /// through to an enabled shell, and disabling every detected built-in
+    /// (no customs) yields `None` rather than a disabled spawn. Custom
+    /// profiles ignore the disabled list.
     #[test]
     fn get_never_returns_a_disabled_builtin() {
         let all = available();
@@ -1418,14 +1400,68 @@ mod tests {
         }
         let disabled = vec![all[0].id.clone()];
         let resolved = get(Some(all[0].id.as_str()), &[], &disabled);
-        assert_ne!(resolved.as_ref().map(|s| s.id.as_str()), Some(all[0].id.as_str()));
-        // The Auto default also skips the disabled shell.
+        assert_ne!(
+            resolved.as_ref().map(|s| s.id.as_str()),
+            Some(all[0].id.as_str())
+        );
         let auto = get(None, &[], &disabled);
-        assert_ne!(auto.as_ref().map(|s| s.id.as_str()), Some(all[0].id.as_str()));
+        assert_ne!(
+            auto.as_ref().map(|s| s.id.as_str()),
+            Some(all[0].id.as_str())
+        );
 
         let all_disabled: Vec<String> = all.iter().map(|s| s.id.clone()).collect();
         assert!(get(Some(&all[0].id), &[], &all_disabled).is_none());
         assert!(get(None, &[], &all_disabled).is_none());
+    }
+
+    /// Load-time sanitising drops reserved built-in ids, duplicates and
+    /// empty name/executable, keeping the first valid profile.
+    #[test]
+    fn sanitize_custom_drops_reserved_duplicate_and_empty() {
+        #[cfg(windows)]
+        let reserved = "cmd";
+        #[cfg(not(windows))]
+        let reserved = "bash";
+        let input = vec![
+            profile(reserved, "Shadow", "x"),
+            profile("custom-1", "Mine", "x"),
+            profile("custom-1", "Dup", "y"),
+            profile("custom-2", "  ", "y"),
+            profile("custom-3", "NoExec", " "),
+            profile("custom-4", "Good", "z"),
+        ];
+        let out = sanitize_custom(&input);
+        let ids: Vec<&str> = out.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, vec!["custom-1", "custom-4"]);
+    }
+
+    #[test]
+    fn refresh_available_replaces_the_cache() {
+        let refreshed = refresh_available();
+        let cached = available();
+        let cached_ids: Vec<String> = cached.iter().map(|s| s.id.clone()).collect();
+        let refreshed_ids: Vec<String> = refreshed.iter().map(|s| s.id.clone()).collect();
+        assert_eq!(cached_ids, refreshed_ids);
+    }
+
+    /// The shared last-shell guard: enabled built-ins or a usable custom
+    /// profile satisfy it; no detected shells with no usable custom does not.
+    #[test]
+    fn has_any_usable_shell_guard() {
+        let detected = vec![ShellDef::new("bash", "Bash", "bash", &[], "bash")];
+        assert!(!has_any_usable_shell(&[], &["bash".to_owned()], &[]));
+        assert!(has_any_usable_shell(&detected, &[], &[]));
+        assert!(!has_any_usable_shell(&detected, &["bash".to_owned()], &[]));
+        // A usable custom (its executable exists on this host) satisfies it.
+        if let Some(real) = available().first() {
+            let usable = vec![profile("custom-1", "Mine", &real.executable)];
+            assert!(has_any_usable_shell(
+                &detected,
+                &["bash".to_owned()],
+                &usable
+            ));
+        }
     }
 
     /// Unix injects no OSC 7 prompt hooks: the shell comes back unchanged,
@@ -1438,7 +1474,13 @@ mod tests {
         assert!(hooked.args.is_empty());
         assert_eq!(hooked.executable, "bash");
 
-        let custom = ShellDef::new("custom-1", "My Shell", "/opt/myshell", &["--login"], "custom");
+        let custom = ShellDef::new(
+            "custom-1",
+            "My Shell",
+            "/opt/myshell",
+            &["--login"],
+            "custom",
+        );
         let hooked = with_cwd_hook(&custom, Some("/tmp/project"));
         assert_eq!(hooked.args, vec!["--login"]);
         assert_eq!(hooked.executable, "/opt/myshell");

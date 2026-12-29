@@ -1,18 +1,11 @@
-//! P7 (plan §7): per-terminal scrollback files, replacing the renderer's
-//! localStorage store (~5 MB origin quota, synchronous writes, oldest-first
-//! eviction). One JSON file per terminal under
-//! `<app config dir>/terminal-history/<terminalId>.json` — the same directory
-//! that holds `config.json` and `app.log`.
-//!
-//! The payload is the renderer's history envelope `{t, v, lines}` stored
-//! verbatim (the `layout` command's opacity precedent): the Rust side never
-//! models scrollback content, so envelope versions and legacy shapes
-//! (v1/v2 entries migrated from localStorage) round-trip untouched. Two
-//! safety nets stay on this side: a hard per-file size cap, and id
-//! sanitisation so a terminal id can never escape the history directory.
-//!
-//! Writes are atomic (temp file + rename, the `config.rs` pattern); reads
-//! degrade to "nothing stored" on any missing/corrupt file.
+//! Per-terminal scrollback files: one JSON file per terminal under
+//! `<app config dir>/terminal-history/<terminalId>.json`. The payload
+//! (the renderer's `{t, v, lines}` envelope) is stored verbatim — the
+//! Rust side never models scrollback content, so envelope versions and
+//! legacy shapes round-trip untouched. A hard per-file size cap and id
+//! sanitisation keep files inside the history directory; writes are
+//! atomic and reads degrade to "nothing stored" on any missing/corrupt
+//! file.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -62,11 +55,7 @@ fn history_path(config_dir: &Path, terminal_id: &str) -> PathBuf {
 /// over the size cap, I/O) come back as `Err` for the command envelope; a
 /// failed save leaves the previous file intact — the temp+rename means the
 /// target is only ever replaced by a complete, under-cap document.
-pub fn save_history(
-    config_dir: &Path,
-    terminal_id: &str,
-    payload: &Value,
-) -> Result<(), String> {
+pub fn save_history(config_dir: &Path, terminal_id: &str, payload: &Value) -> Result<(), String> {
     let bytes = serde_json::to_vec(payload).map_err(|e| format!("history serialise: {e}"))?;
     if bytes.len() > MAX_HISTORY_BYTES {
         return Err(format!(

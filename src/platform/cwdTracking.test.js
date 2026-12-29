@@ -1,8 +1,4 @@
-// #55: push-based cwd tracking (platform/cwdTracking.js) — the pure
-// half of StatusBar.jsx's `terminal-cwd-changed` subscription: payload
-// validation, focused-terminal gating (a background or closed
-// terminal's event must never overwrite the focused path), and the
-// one-shot initial-value shape.
+// Payload validation, focused-terminal gating, one-shot initial value.
 
 import { describe, it, expect } from 'vitest';
 import {

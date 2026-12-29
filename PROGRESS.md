@@ -5,6 +5,94 @@ done, key decisions, and outcomes. Consult on demand when you need the why or
 the proof — do **not** read this at session start; read `HANDOFF.md` first.
 
 ---
+## 2026-12-28 — CR #59 consolidated remediation (branch `fix/cr-59-remediation`, safety checkpoint committed/pushed, awaiting user test)
+
+Remediation of `docs/CodeReview/CodeReview_2026-12-28_consolidated.md`
+(ED/LT/CF/ST/PT/WN/FS/UI/QA findings; committed and pushed as a
+safety checkpoint on the branch; issue #59 stays open / board In
+Review, merge + close gated by the user's live tests). Durable
+context: `docs/CodeReview/CodeReview_2026-12-28_post_fixes_summary.md`.
+~120 tracked files modified + untracked files (review pack, 3 jsdom
+component suites, `useSettings.test.jsx`, `useModalFocus.js`,
+`menuKeyboard.js`, `pilot.json`, `.cargo/audit.toml`). Key fixes: **Editor** — shared dirty guard for
+WM/tray/palette quit and preset apply (awaiting layout flush), layout
+epoch remount, Save As keeps live buffer, save baseline is the saved
+snapshot, save handler gated on initial read, read-only on failed
+read, `try/finally` watch reset. **Layout/CLI** — ref-backed sync
+tab-ID allocators, CLI drain gated on ready model with per-request
+handling, `fromInside` rename + launch marker, layout-load error
+returns early (no default overwrite), `--shell` flag precedence,
+quoted-path tokenisation, `<dir>:42` uses stripped path. **Config** —
+`.bak` never overwritten by an unparseable main, `dirty` restored on
+write error, Electron migration gated to genuine first run, `fsync`
+before rename, writer-spawn fallback, schema v2 one-shot F23
+migration. **Settings/shells** — serialized patches, quake-shortcut
+validation/repair, disable-all-shells guard in both save paths,
+reserved-ID rejection at load, loading-state guards. **PTY** — dead
+`Ready` slot removed on exit, resize recorded only when sent,
+disposed terminals never spawn late, replay watermark, legacy
+scrollback persisted before localStorage removal. **Window** — GTK
+activation via main-thread XID lookup only, bounds scale from the
+monitor containing the saved rect, quake spawn-failure recovery.
+**Filesystem/security** — writes capped 20 MiB, symlink/non-regular
+rejected, same-directory temp + `sync_all` + rename, path trim only
+for emptiness, `save_layout` object-only, blocking commands off the
+main thread, restrictive CSP, `pilot` capability isolated in
+`capabilities/pilot.json` (inert in release; plugin registration is
+debug-only).
+**UI** — settings echo sequencing + rollback, modal focus restore,
+find-box excluded from app shortcuts, palette hints from settings,
+keyboard-navigable context menus, `aria-modal`/labels/dirty-dot text.
+**QA** — jsdom/`@testing-library/react` component tests (Terminal/
+Editor/Spreadsheet), CI gates `cargo fmt --check`, `clippy -D
+warnings`, `cargo audit` (allowlist `.cargo/audit.toml`, empty),
+`npm audit --omit=dev` report-only. **Comments** — `AGENTS.md`
+gained the Code comments rule (why-only, 1–3 sentences / ≤2 lines,
+no issue/history prose, prefer clear names); comment lines cut
+frontend ~4,565→1,563 and backend ~2,254→~1,625, final leftovers
+trimmed (`session`/`job`/`peb_cwd`/`history`/`presets`/`clipboard`,
+test labels stripped of issue/phase markers); no remaining history
+markers in `src`/`src-tauri/src` comments except legitimate log-epoch
+test fixtures. **Verification fixes** — UI-5 `isTypingTarget` exempts
+`.xterm`/`.monaco-editor`; ED-5 clears `initialReadFailed` after Save
+As; ED-9 snapshots the workbook API ref for the unmount flush; UI-2
+rollback replaces state with the normalized backend doc (new
+`useSettings.test.jsx`, 5 tests); CommandPalette single
+`aria-activedescendant`; ST-2 `registered_shortcut` only after
+successful registration; `confirm_app_close` flag only when the
+window exists; `has_any_usable_shell` requires a usable shell;
+rustfmt applied crate-wide.
+
+Verification (final): `npm test -- --run` **539 passed / 37 files**;
+`cargo test --locked` **203 passed**; `cargo fmt --check`,
+`clippy --all-targets --locked -- -D warnings`,
+`cargo check --all-targets --locked` clean on Rust 1.101.0. Full
+`npm run build` **exit 0** — frontend 16.45 s, release binary,
+`FlexTerm_1.0.0_amd64.deb` (9.80 MiB) + `FlexTerm_1.0.0_amd64.AppImage`
+(92.00 MiB). 1.95.0 toolchain lacks installed clippy/rustfmt, so CI
+(Rust 1.95.0) is the first 1.95 fmt/clippy/audit run; the `cargo
+audit` gate was not executed locally. Tester checklist:
+`docs/cr59-regression-test-plan.md`.
+
+**CSP regression (found in user testing, fixed 2026-12-29).** The new
+CSP broke Monaco (overlapping lines, no syntax colours, broken
+cursor/typing hit-testing) and context-menu styling: Tauri injects a
+style nonce into the inline `<style>` in `index.html`, and once a
+nonce is in `style-src`, `'unsafe-inline'` stops applying to style
+attributes, blocking runtime `style="…"` (Monaco view-line
+positions/theme colours, context-menu positioning). Fix (no JS logic
+changed): inline `<style>` rules moved into `src/scss/app.scss` (body
+padding/overflow) + `style-src-attr 'unsafe-inline'` added to the CSP;
+guarded by `src/platform/csp.test.js` (no inline `<style>`/`<script>`
+in `index.html`; CSP must keep `style-src-attr`). Rebuilt exit 0
+(above); user relaunched and confirmed editors + context menu fixed;
+X11 screenshot verified syntax colours, line layout, and context menu
+on the release build — release editor/context-menu rendering now
+live-verified on Linux. Live checks still open: dirty-guard prompts,
+quake/bounds, Linux activation, CSP in dev mode (`npm run dev`), all
+Windows-only paths.
+
+---
 ## 2026-12-28 — Scrollbars: terminal flush + focused-only, editor matched (uncommitted, awaiting acceptance)
 
 Terminal scrollbar was inset by `--terminal-inset` despite the `-inset`

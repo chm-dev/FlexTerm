@@ -1,9 +1,4 @@
-// Launch-focus fix (post-M6, 2026-12-17): on app launch, focus the first
-// visible component. The pure decision half (`shouldTakeInitialFocus` — the
-// "has the user already moved focus?" guard) is tested here against mock
-// stand-ins, the same pattern as tabFocus.test.js / closeFocus.test.js. The
-// DOM-timing half (the rAF retry loop in useFocusManager.focusFirstVisible) is
-// not unit-testable without a DOM — the vitest suite is node-only.
+// Launch-focus guard: proceed only while focus is still untouched.
 
 import { describe, it, expect } from 'vitest';
 import { shouldTakeInitialFocus } from './initialFocus';

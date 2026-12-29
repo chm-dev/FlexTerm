@@ -1,7 +1,4 @@
-// #53: fresh-install defaults — 50/50 row layout, help-seeded editor
-// tab, empty generic editor default. Pure module tests; App.jsx
-// consumes these helpers only on the no-saved-layout fallback, so
-// existing saved layouts are untouched by construction.
+// Fresh-install defaults; only consulted on the no-saved-layout fallback.
 
 import { describe, it, expect } from 'vitest';
 import { Model } from 'flexlayout-react';
@@ -9,12 +6,13 @@ import {
   FRESH_INSTALL_EDITOR_CONTENT,
   buildDefaultLayoutJson,
   freshInstallEditorStates,
+  classifyLoadLayoutResult,
 } from './defaultLayout';
 import { GENERIC_EDITOR_INITIAL_CONTENT } from './editorDefaults';
 import { DEFAULT_SHORTCUTS, bindingToLabel } from './shortcuts';
 import { editorStateForLayout } from './editorLayoutState';
 
-describe('buildDefaultLayoutJson (#53)', () => {
+describe('buildDefaultLayoutJson', () => {
   it('is a 50/50 horizontal row, Terminal left, Editor right', () => {
     const json = buildDefaultLayoutJson({ tabEnableClose: true });
     expect(json.layout.type).toBe('row');
@@ -65,7 +63,21 @@ describe('buildDefaultLayoutJson (#53)', () => {
   });
 });
 
-describe('fresh-install editor help (#53)', () => {
+describe('classifyLoadLayoutResult', () => {
+  it('is stored only when a layoutJson is returned', () => {
+    expect(classifyLoadLayoutResult({ success: true, layoutJson: { layout: {} } })).toBe('stored');
+  });
+  it('is no-stored when success carries no layoutJson', () => {
+    expect(classifyLoadLayoutResult({ success: true })).toBe('no-stored');
+  });
+  it('is error on failure, missing result, or missing success', () => {
+    expect(classifyLoadLayoutResult({ success: false, error: 'boom' })).toBe('error');
+    expect(classifyLoadLayoutResult(null)).toBe('error');
+    expect(classifyLoadLayoutResult({})).toBe('error');
+  });
+});
+
+describe('fresh-install editor help', () => {
   it('seeds editor-1 with the help text as plaintext', () => {
     expect(freshInstallEditorStates()).toEqual({
       'editor-1': { content: FRESH_INSTALL_EDITOR_CONTENT, language: 'plaintext' },
@@ -89,7 +101,7 @@ describe('fresh-install editor help (#53)', () => {
   });
 });
 
-describe('generic editor default (#53)', () => {
+describe('generic editor default', () => {
   it('new editor tabs open empty', () => {
     expect(GENERIC_EDITOR_INITIAL_CONTENT).toBe('');
   });

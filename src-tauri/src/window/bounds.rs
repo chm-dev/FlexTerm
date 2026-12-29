@@ -1,5 +1,4 @@
-//! Window geometry: defaults, validation and scale-factor handling
-//! (plan §2.5, R8). Port of `src/windowUtils.js`, made stricter.
+//! Window geometry: defaults, validation and scale-factor handling.
 
 use tauri::{Monitor, WebviewWindow};
 
@@ -37,16 +36,10 @@ fn target_monitor(window: &WebviewWindow) -> Option<Monitor> {
         .or_else(|| window.primary_monitor().ok().flatten())
 }
 
-/// Rescales a saved physical size for a changed display scale factor — the
-/// "window enormous after switching to 150 %" class of bug (plan §2.5).
-///
-/// `saved_scale <= 0` can only come from an explicitly corrupt `"scaleFactor"`
-/// (a *missing* one fails `Bounds` deserialization outright and lands on the
-/// default bounds). Corrupt scale means "unknown": the size is kept as-is
-/// rather than rescaled by a guess. This matches the pre-refactor behaviour.
-///
-/// Pure: unit-tested below. Position is deliberately *not* rescaled — see
-/// the note on `resolve`.
+/// Rescales a saved physical size for a changed display scale factor.
+/// `saved_scale <= 0` is explicit corruption (a missing field fails
+/// deserialization outright): keep the size rather than rescale by a
+/// guess. Position is not rescaled — see `resolve`.
 fn rescaled_size(width: u32, height: u32, saved_scale: f64, current_scale: f64) -> (u32, u32) {
     let ratio = if saved_scale > 0.0 {
         current_scale / saved_scale
@@ -59,16 +52,28 @@ fn rescaled_size(width: u32, height: u32, saved_scale: f64, current_scale: f64) 
     )
 }
 
-/// True when the *centre* of the rect `(x, y, width, height)` falls inside any
-/// of the given monitor rects `(x, y, width, height)`.
-///
-/// Stricter than `windowUtils.js:20-35`, which only tests the top-left point:
-/// a rect whose centre is off-screen is unreachable by dragging, so it is
-/// rejected here too (plan M3 criterion 3). An empty monitor list (nothing
-/// enumerable — a transient failure, not a real "no screen") is never
-/// rejected; keeping the saved rect beats throwing it away.
-///
-/// Pure: unit-tested below.
+/// The rect centre in `i64`, so a hand-edited extreme `x`/`y` cannot
+/// overflow the addition. `None` for a degenerate (zero-size) rect.
+fn rect_centre(x: i32, y: i32, width: u32, height: u32) -> Option<(i64, i64)> {
+    if width == 0 || height == 0 {
+        return None;
+    }
+    Some((
+        x as i64 + (width / 2) as i64,
+        y as i64 + (height / 2) as i64,
+    ))
+}
+
+fn centre_in_monitor(centre: (i64, i64), monitor: (i32, i32, i32, i32)) -> bool {
+    let (mx, my, mw, mh) = monitor;
+    let (cx, cy) = centre;
+    cx >= mx as i64 && cx < mx as i64 + mw as i64 && cy >= my as i64 && cy < my as i64 + mh as i64
+}
+
+/// True when the rect's centre falls inside any monitor rect. A
+/// centre off-screen is unreachable by dragging, so it is rejected even
+/// if the top-left is on-screen. An empty monitor list (transient
+/// enumeration failure) is never rejected.
 fn centre_on_screen(
     x: i32,
     y: i32,
@@ -76,28 +81,32 @@ fn centre_on_screen(
     height: u32,
     monitors: &[(i32, i32, i32, i32)],
 ) -> bool {
-    monitors.is_empty()
-        || monitors.iter().any(|&(mx, my, mw, mh)| {
-            let centre_x = x + (width / 2) as i32;
-            let centre_y = y + (height / 2) as i32;
-            centre_x >= mx
-                && centre_x < mx + mw
-                && centre_y >= my
-                && centre_y < my + mh
-        })
+    let Some(centre) = rect_centre(x, y, width, height) else {
+        return false;
+    };
+    monitors.is_empty() || monitors.iter().any(|&m| centre_in_monitor(centre, m))
 }
 
-/// Saved bounds if they still make sense, rescaled to the current display and
-/// rejected otherwise.
-///
-/// Note on position (A4, recorded 2026-12-13): `x`/`y` are *not* rescaled
-/// when the scale factor changes. Only the size is. Rationale: on a scale
-/// change the saved physical position still points at the same region of the
-/// desktop, and rescaling it would move the window relative to the monitors —
-/// which matters on multi-monitor setups where the physical layout, not the
-/// scale, decides where the window belongs. If the stale position lands the
-/// window somewhere unusable, the centre test below rejects it and the
-/// primary-monitor default is used instead.
+/// Index of the monitor containing the saved rect's centre, or `None`.
+/// Rescaling must use *this* monitor's scale factor, not the (possibly
+/// primary) monitor under the freshly built window — they differ on
+/// mixed-DPI setups.
+fn monitor_containing_centre(
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+    monitors: &[(i32, i32, i32, i32)],
+) -> Option<usize> {
+    let centre = rect_centre(x, y, width, height)?;
+    monitors.iter().position(|&m| centre_in_monitor(centre, m))
+}
+
+/// Saved bounds if they still make sense, rescaled to the current display.
+/// Only the size is rescaled: the saved physical position still points at
+/// the same desktop region, and rescaling it would move the window
+/// relative to monitors. An unusable stale position is rejected by the
+/// centre test.
 pub fn resolve(window: &WebviewWindow, saved: Option<Bounds>) -> Bounds {
     let monitors = window.available_monitors().unwrap_or_default();
 
@@ -113,9 +122,6 @@ pub fn resolve(window: &WebviewWindow, saved: Option<Bounds>) -> Bounds {
         return default_bounds(&monitor);
     }
 
-    let (width, height) =
-        rescaled_size(bounds.width, bounds.height, bounds.scale_factor, monitor.scale_factor());
-
     let rects: Vec<(i32, i32, i32, i32)> = monitors
         .iter()
         .map(|m| {
@@ -124,6 +130,20 @@ pub fn resolve(window: &WebviewWindow, saved: Option<Bounds>) -> Bounds {
             (p.x, p.y, s.width as i32, s.height as i32)
         })
         .collect();
+
+    // Rescale against the monitor that held the saved rect; fall back
+    // to the window's monitor only when none contains the saved centre.
+    let current_scale =
+        monitor_containing_centre(bounds.x, bounds.y, bounds.width, bounds.height, &rects)
+            .and_then(|i| monitors.get(i))
+            .map(|m| m.scale_factor())
+            .unwrap_or_else(|| monitor.scale_factor());
+    let (width, height) = rescaled_size(
+        bounds.width,
+        bounds.height,
+        bounds.scale_factor,
+        current_scale,
+    );
 
     if !centre_on_screen(bounds.x, bounds.y, width, height, &rects) {
         return default_bounds(&monitor);
@@ -134,25 +154,15 @@ pub fn resolve(window: &WebviewWindow, saved: Option<Bounds>) -> Bounds {
         y: bounds.y,
         width,
         height,
-        scale_factor: monitor.scale_factor(),
+        scale_factor: current_scale,
     }
 }
 
-/// Persist the current geometry. Called from `Resized`/`Moved`; the config
-/// writer debounces it to at most one disk write per 250 ms.
-///
-/// Skipped while maximized, matching `main.js:131-141`.
-///
-/// Skipped while minimized: a minimized window reports a placeholder rect
-/// (small off-screen size, `-32000` position), which would otherwise be saved
-/// verbatim and restore as a stuck window (HANDOFF "Known rough edges").
-///
-/// The position/size mix is deliberate, not an oversight: Tauri's
-/// `set_position` forwards to tao's `set_outer_position` while `set_size`
-/// forwards to `set_inner_size` (verified in `tauri-runtime-wry`). Saving
-/// outer position + inner size is therefore exactly what `setup` needs to put
-/// the window back where it was. For a frameless window the two are equal
-/// anyway.
+/// Persist the current geometry (called from `Resized`/`Moved`; the
+/// config writer debounces disk writes). Skipped while maximized, and
+/// while minimized, whose placeholder rect (`-32000` position) would
+/// restore as a stuck window. Saves outer position + inner size, which
+/// is what `setup` restores; equal for a frameless window.
 pub fn save(window: &WebviewWindow, config: &Config) {
     if window.is_maximized().unwrap_or(false) || window.is_minimized().unwrap_or(false) {
         return;
@@ -185,7 +195,7 @@ mod tests {
 
     #[test]
     fn rescale_100_to_150_keeps_apparent_size() {
-        // The plan's §2.5 scenario: window saved at 100 %, display moved to 150 %.
+        // Saved at 100 %, display moved to 150 %.
         assert_eq!(rescaled_size(1280, 720, 1.0, 1.5), (1920, 1080));
     }
 
@@ -222,12 +232,9 @@ mod tests {
 
     #[test]
     fn centre_off_every_monitor_is_rejected() {
-        // The unplugged-monitor case: the rect sits where the second display
-        // used to be.
+        // Unplugged-monitor case: rect sits where a display was.
         assert!(!centre_on_screen(2560, 0, 800, 600, &ONE_MONITOR));
-        // Straddle: top-left on-screen but centre past the right edge —
-        // Electron's top-left-only check (windowUtils.js:20-35) would accept
-        // this; the centre test rejects it (plan M3 criterion 3).
+        // Straddle: top-left on-screen but centre past the right edge.
         assert!(!centre_on_screen(1600, 0, 800, 600, &ONE_MONITOR));
         // Fully off-screen below.
         assert!(!centre_on_screen(0, 1200, 800, 600, &ONE_MONITOR));
@@ -240,6 +247,46 @@ mod tests {
         assert!(centre_on_screen(-1500, 100, 800, 600, &two_monitors));
         // Centre left of every rect is rejected.
         assert!(!centre_on_screen(-2800, 100, 800, 600, &two_monitors));
+    }
+
+    #[test]
+    fn extreme_coords_do_not_overflow_the_centre_test() {
+        // i32 extremes would wrap `x + width/2` in i32 arithmetic.
+        assert!(!centre_on_screen(
+            i32::MAX,
+            i32::MAX,
+            u32::MAX,
+            u32::MAX,
+            &ONE_MONITOR
+        ));
+        assert!(!centre_on_screen(
+            i32::MIN,
+            i32::MIN,
+            u32::MAX,
+            u32::MAX,
+            &ONE_MONITOR
+        ));
+        // Degenerate rects are invalid, not kept.
+        assert!(!centre_on_screen(100, 100, 0, 600, &ONE_MONITOR));
+        assert!(!centre_on_screen(100, 100, 800, 0, &ONE_MONITOR));
+    }
+
+    #[test]
+    fn monitor_containing_centre_selects_the_saved_monitor() {
+        let monitors = [(-1920, 0, 1920, 1080), (0, 0, 1920, 1080)];
+        assert_eq!(
+            monitor_containing_centre(-1500, 100, 800, 600, &monitors),
+            Some(0)
+        );
+        assert_eq!(
+            monitor_containing_centre(100, 100, 800, 600, &monitors),
+            Some(1)
+        );
+        assert_eq!(
+            monitor_containing_centre(2560, 0, 800, 600, &monitors),
+            None
+        );
+        assert_eq!(monitor_containing_centre(100, 100, 0, 600, &monitors), None);
     }
 
     #[test]

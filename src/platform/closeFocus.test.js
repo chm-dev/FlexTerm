@@ -1,8 +1,5 @@
-// Close-focus fix: unit tests for the pre-delete capture and the post-delete
-// reveal decision. Pure logic — mock flexlayout model/node stand-ins plus the
-// real flexlayout Model (node env, no DOM). The DOM-timing half of the fix
-// (deferring `.focus()` across frames until React commits) lives in
-// `useFocusManager.focusComponent` and is not unit-testable without a DOM.
+// Pre-delete capture + post-delete reveal decision: mock stand-ins
+// plus the real flexlayout Model (node env, no DOM).
 
 import { describe, it, expect } from 'vitest';
 import { Model, Actions } from 'flexlayout-react';
@@ -141,9 +138,8 @@ describe('resolveCloseFocusTarget (post-delete decision)', () => {
   });
 });
 
-// Last-tab-close fallback (2026-12-18): the closed tab was the last of its
-// tabset, so nothing is revealed in its place — focus must fall back to a
-// remaining component instead of being lost.
+// Last-tab-close fallback: nothing is revealed, so focus must fall back
+// to a remaining component instead of being lost.
 describe('resolveCloseFocusTarget (last-tab-close fallback)', () => {
   const ctx = (overrides) => ({
     tabsetId: 'ts-gone',

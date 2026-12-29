@@ -1,4 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useSettings } from '../hooks/useSettings';
+import { useModalFocus } from '../hooks/useModalFocus';
+import { bindingToLabel, TOPBAR_CHORDS } from '../platform/shortcuts';
 import {
   Command,
   CornerDownLeft,
@@ -16,43 +19,37 @@ import {
 
 const GROUP_ORDER = ['Tabs', 'Actions', 'Workspace'];
 
-// Per-command copy + icon. The palette itself stays a thin consumer of the
-// `commands` prop; this metadata is the POV's presentation layer (and covers
-// every command App currently supplies, with a generic fallback).
+// Per-command presentation metadata (generic fallback for unknown ids).
 const COMMAND_META = {
   'new-terminal': {
     group: 'Actions',
     icon: SquareTerminal,
     description: 'Open a new shell in the active pane.',
-    shortcut: ['T'],
-    chord: true,
+    chordAction: 'newTerminal',
   },
   'new-editor': {
     group: 'Actions',
     icon: FileCode2,
     description: 'Create an empty editor tab.',
-    shortcut: ['E'],
-    chord: true,
+    chordAction: 'newEditor',
   },
   'new-spreadsheet': {
     group: 'Actions',
     icon: Table2,
     description: 'Add a blank spreadsheet tab.',
-    shortcut: ['S'],
-    chord: true,
+    chordAction: 'newSpreadsheet',
   },
   'split-terminal': {
     group: 'Actions',
     icon: SplitSquareHorizontal,
     description: 'Split the active pane and inherit its working directory.',
-    shortcut: ['D'],
-    chord: true,
+    chordAction: 'splitTerminal',
   },
   'close-tab': {
     group: 'Actions',
     icon: X,
     description: 'Close the focused tab.',
-    shortcut: ['Ctrl', 'W'],
+    shortcutId: 'closeTab',
   },
   'open-file': {
     group: 'Actions',
@@ -64,13 +61,13 @@ const COMMAND_META = {
     group: 'Workspace',
     icon: Settings,
     description: 'Preferences for terminal, shells, layouts and keys.',
-    shortcut: ['Ctrl', ','],
+    shortcutId: 'openSettings',
   },
   'toggle-top-bar': {
     group: 'Workspace',
     icon: PanelTop,
     description: 'Show or hide the launch panel for adding panels and shells.',
-    shortcut: ['Ctrl', 'T'],
+    shortcutId: 'toggleTopBar',
   },
   quit: {
     group: 'Workspace',
@@ -80,17 +77,25 @@ const COMMAND_META = {
   },
 };
 
-const metaFor = (command) => {
-  if (COMMAND_META[command.id]) return COMMAND_META[command.id];
-  // Shell-specific creation commands are generated from the available shell
-  // list. The label after the middle dot is the shell profile name.
+// Chords are fixed; rebindable actions read live `settings.shortcuts`.
+const metaFor = (command, shortcuts = {}) => {
+  const base = COMMAND_META[command.id];
+  if (base) {
+    const keys = base.chordAction
+      ? [Object.entries(TOPBAR_CHORDS).find(([, action]) => action === base.chordAction)?.[0].toUpperCase() ?? '']
+      : base.shortcutId
+        ? bindingToLabel(shortcuts[base.shortcutId] ?? '').split('+').filter(Boolean)
+        : (base.shortcut ?? []);
+    return { ...base, keys, chord: Boolean(base.chordAction) };
+  }
+  // Shell name is the label after the middle dot.
   if (command.id.startsWith('new-terminal-')) {
     const shellName = command.label.split('·').slice(1).join('·').trim() || 'shell';
     return {
       group: 'Actions',
       icon: SquareTerminal,
       description: `Open a new ${shellName} terminal in the active pane.`,
-      shortcut: [],
+      keys: [],
       chord: false,
     };
   }
@@ -99,7 +104,7 @@ const metaFor = (command) => {
       group: 'Tabs',
       icon: PanelTop,
       description: 'Focus this tab in the workspace.',
-      shortcut: [],
+      keys: [],
       chord: false,
     };
   }
@@ -107,26 +112,22 @@ const metaFor = (command) => {
     group: 'Actions',
     icon: Command,
     description: 'Run this action.',
-    shortcut: [],
+    keys: [],
     chord: false,
   };
 };
 
-/**
- * F8 / POV redesign: the command palette is a two-pane surface. The left side
- * is still a keyboard-filtered list; the right side previews the selected
- * command and its default keybinding. Behaviour is unchanged (typing filters,
- * arrows navigate, Enter runs, Escape closes), but the presentation now
- * matches the rest of the workspace chrome.
- */
+// Two-pane palette: keyboard-filtered list + preview of the selection.
 const CommandPalette = ({ open, onClose, commands }) => {
+  const { settings } = useSettings();
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef(null);
   const listRef = useRef(null);
+  const paletteRef = useRef(null);
+  useModalFocus(open, paletteRef, { initialFocusRef: inputRef });
 
-  // Filter, then group. The flat `ordered` array drives keyboard navigation
-  // and indices; rendering uses the same order so groups stay contiguous.
+  // `ordered` drives keyboard indices; rendering uses the same order.
   const { ordered, groups } = useMemo(() => {
     const q = query.trim().toLowerCase();
     const filtered = q
@@ -134,27 +135,23 @@ const CommandPalette = ({ open, onClose, commands }) => {
       : commands;
     const ordered = [];
     const groups = GROUP_ORDER.map((group) => {
-      const items = filtered.filter((command) => metaFor(command).group === group);
+      const items = filtered.filter((command) => metaFor(command, settings.shortcuts).group === group);
       items.forEach((command) => ordered.push(command));
       return { group, items };
     }).filter((group) => group.items.length > 0);
     return { ordered, groups };
-  }, [commands, query]);
+  }, [commands, query, settings.shortcuts]);
 
-  // Fresh query on every open; focus the input once it's mounted.
   useEffect(() => {
     if (!open) return;
     setQuery('');
     setActiveIndex(0);
-    requestAnimationFrame(() => inputRef.current?.focus());
   }, [open]);
 
-  // Keep the highlight valid as the list shrinks.
   useEffect(() => {
     setActiveIndex((index) => Math.min(index, Math.max(ordered.length - 1, 0)));
   }, [ordered.length]);
 
-  // Scroll the highlighted row into view (arrow-key navigation).
   useEffect(() => {
     listRef.current
       ?.querySelector(`[data-index="${activeIndex}"]`)
@@ -194,7 +191,7 @@ const CommandPalette = ({ open, onClose, commands }) => {
   };
 
   const activeCommand = ordered[activeIndex] ?? null;
-  const activeMeta = activeCommand ? metaFor(activeCommand) : null;
+  const activeMeta = activeCommand ? metaFor(activeCommand, settings.shortcuts) : null;
   const ActiveIcon = activeMeta?.icon ?? Command;
   let renderIndex = -1;
 
@@ -202,11 +199,17 @@ const CommandPalette = ({ open, onClose, commands }) => {
     <div
       className="command-palette-overlay"
       onMouseDown={(e) => {
-        // Click outside the modal closes it (input clicks must not).
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="command-palette" onKeyDown={handleKeyDown} role="dialog" aria-label="Command palette">
+      <div
+        ref={paletteRef}
+        className="command-palette"
+        onKeyDown={handleKeyDown}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Command palette"
+      >
         <div className="command-palette__search">
           <Search size={16} strokeWidth={1.8} aria-hidden="true" />
           <input
@@ -222,6 +225,10 @@ const CommandPalette = ({ open, onClose, commands }) => {
             spellCheck={false}
             autoComplete="off"
             aria-label="Command palette"
+            aria-activedescendant={
+              ordered.length > 0 && activeCommand ? `command-option-${activeCommand.id}` : undefined
+            }
+            aria-controls="command-palette-list"
           />
           <button
             type="button"
@@ -235,7 +242,13 @@ const CommandPalette = ({ open, onClose, commands }) => {
         </div>
 
         <div className="command-palette__body">
-          <div className="command-palette-list" ref={listRef} role="listbox" aria-label="Commands">
+          <div
+            id="command-palette-list"
+            className="command-palette-list"
+            ref={listRef}
+            role="listbox"
+            aria-label="Commands"
+          >
             {groups.length === 0 && (
               <div className="command-palette-empty">
                 <span className="command-palette-empty__mark">
@@ -253,16 +266,19 @@ const CommandPalette = ({ open, onClose, commands }) => {
                 {items.map((command) => {
                   renderIndex += 1;
                   const index = renderIndex;
-                  const meta = metaFor(command);
+                  const meta = metaFor(command, settings.shortcuts);
                   const Icon = meta.icon;
                   const isActive = index === activeIndex;
                   return (
                     <button
                       key={command.id}
+                      id={`command-option-${command.id}`}
                       type="button"
                       data-index={index}
                       role="option"
                       aria-selected={isActive}
+                      aria-posinset={index + 1}
+                      aria-setsize={ordered.length}
                       className={`command-palette-item${isActive ? ' is-active' : ''}`}
                       onMouseEnter={() => setActiveIndex(index)}
                       onClick={() => run(command)}
@@ -271,9 +287,9 @@ const CommandPalette = ({ open, onClose, commands }) => {
                         <Icon size={15} strokeWidth={1.8} />
                       </span>
                       <span className="command-palette-item__label">{command.label}</span>
-                      {meta.shortcut.length > 0 && (
+                      {meta.keys.length > 0 && (
                         <span className="command-palette-item__keys" aria-hidden="true">
-                          {meta.shortcut.map((key) => (
+                          {meta.keys.map((key) => (
                             <kbd key={key}>{key}</kbd>
                           ))}
                         </span>
@@ -306,8 +322,8 @@ const CommandPalette = ({ open, onClose, commands }) => {
                     {activeMeta.chord ? 'Chord' : 'Shortcut'}
                   </span>
                   <span className="command-preview__value">
-                    {activeMeta.shortcut.length > 0 ? (
-                      activeMeta.shortcut.map((key) => <kbd key={key}>{key}</kbd>)
+                    {activeMeta.keys.length > 0 ? (
+                      activeMeta.keys.map((key) => <kbd key={key}>{key}</kbd>)
                     ) : (
                       <span className="command-preview__muted">Not assigned</span>
                     )}

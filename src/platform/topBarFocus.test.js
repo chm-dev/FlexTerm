@@ -1,23 +1,10 @@
-// Top-bar focus restore (post-M6, 2026-12-18): Ctrl+T shows the top bar and
-// focuses it (F20); Ctrl+T again hides it — the bar's root unmounts and the
-// browser drops focus to the body, leaving no focused component. The fix
-// remembers the last component that held focus (a document-level `focusin`
-// listener in useFocusManager) and returns focus to it when the toggle closes
-// the bar.
-//
-// The pure decision helper tested here is `findFocusedComponentId` — which
-// registered component contains the focused element. The DOM-timing halves
-// (the focusin listener and the rAF retry inside `focusComponent`) are not
-// unit-testable without a DOM — the vitest suite is deliberately node-only
-// (vitest.config.js: environment: 'node'). Same pattern as tabFocus.test.js /
-// closeFocus.test.js / initialFocus.test.js.
+// Ctrl+T close restores the last focused component; helper finds
+// the registered component containing the focused element.
 
 import { describe, it, expect } from 'vitest';
 import { findFocusedComponentId } from './topBarFocus';
 
-// ---------------------------------------------------------------------------
 // Mock stand-ins (no DOM — the helpers under test are pure)
-// ---------------------------------------------------------------------------
 
 // A DOM-node stand-in: contains(el) is true only for the registered active
 // element. Mirrors Element.contains semantics closely enough for the check

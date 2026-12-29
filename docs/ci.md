@@ -71,8 +71,30 @@ warnings).
 8. `npm test` (Vitest).
 9. `cargo test --manifest-path src-tauri/Cargo.toml --locked`.
 10. `cargo check --manifest-path src-tauri/Cargo.toml --all-targets --locked`.
-11. `npm run build` (Vite frontend + Tauri release build + bundles).
-12. Upload artifacts (below).
+11. `cargo fmt --manifest-path src-tauri/Cargo.toml --check` — formatting
+    is a gate; run `cargo fmt --manifest-path src-tauri/Cargo.toml`
+    locally before pushing.
+12. `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets
+    --locked -- -D warnings` — warnings are errors.
+13. Rust dependency audit: `cargo install cargo-audit --locked`, then
+    `cargo audit --file src-tauri/Cargo.lock` (run from the repo root, where it auto-loads `.cargo/audit.toml`). The
+    gate fails on vulnerable RustSec advisories in the locked graph.
+    Accepted exceptions go in `.cargo/audit.toml`
+    (`[advisories] ignore`) only with a recorded rationale — no upstream
+    fix, or the vulnerable code is not reachable — and are re-reviewed
+    on dependency bumps. `cargo-audit` could not be installed in the
+    authoring sandbox (read-only cargo registry), so the first CI run
+    with this gate is its first execution; a red audit there is a real
+    finding to triage, not a known-broken step.
+14. `npm audit --omit=dev` — **report only** (`continue-on-error: true`).
+    Production advisories with no upstream fix (DOMPurify via
+    monaco-editor, uuid via FortuneSheet) are tracked, not gated; a hard
+    gate would fail every run until upstream fixes land. Dev-toolchain
+    entries (vite/vitest) are excluded. The invariant that keeps these
+    low-risk is the absence of `innerHTML`/`eval`/
+    `dangerouslySetInnerHTML` sinks in `src/`.
+15. `npm run build` (Vite frontend + Tauri release build + bundles).
+16. Upload artifacts (below).
 
 The same `npm test` / `cargo test` / `cargo check` / `npm run build`
 commands run on both OSes; only the dependency-install and upload
@@ -181,6 +203,11 @@ npm ci
 npm test
 cargo test --manifest-path src-tauri/Cargo.toml --locked
 cargo check --manifest-path src-tauri/Cargo.toml --all-targets --locked
+cargo fmt --manifest-path src-tauri/Cargo.toml --check
+cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings
+cargo install cargo-audit --locked --quiet
+cargo audit --file src-tauri/Cargo.lock
+npm audit --omit=dev
 npm run build
 ```
 

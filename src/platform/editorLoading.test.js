@@ -1,18 +1,13 @@
-// Unit tests for the bug-11 editor-mount readiness helpers. Pure logic only
-// (node vitest, no DOM): the decisions that keep a restored file-backed tab's
-// initial file load off Monaco's undo stack — @monaco-editor/react applies a
-// post-mount `value` prop change via executeEdits + pushUndoStop (an undoable
-// edit), so the <Editor> must not mount empty before the disk content is in
-// hand.
+// Mount gate keeping a restored tab's initial load off Monaco's
+// undo stack (post-mount `value` changes are undoable edits).
 
 import { describe, it, expect } from 'vitest';
-import { needsInitialFileRead, shouldMountEditor } from './editorLoading';
+import { needsInitialFileRead, shouldMountEditor, shouldRegisterSaveHandler } from './editorLoading';
 import { isBufferDirty } from './dirtyBuffer';
 
 describe('needsInitialFileRead', () => {
   it('is true only for a file-backed tab without pre-read content (the restore path)', () => {
-    // Restored tab: bug 10 seeds a language-only editorStates entry, so
-    // initialContent is undefined and the mount read owns the buffer.
+    // Restored tab: language-only entry, so the mount read owns the buffer.
     expect(needsInitialFileRead({ filePath: 'C:\\work\\notes.txt', initialContent: undefined })).toBe(true);
   });
 
@@ -46,8 +41,8 @@ describe('shouldMountEditor', () => {
 
   it('mounts a restored tab once the read has settled — success or failure', () => {
     // Both settle paths flip initialReadDone: on success the model's initial
-    // value is the disk content; on failure the editor still mounts (empty,
-    // pre-fix behaviour) instead of hanging on the placeholder.
+    // value is the disk content; on failure the editor still mounts (empty)
+    // instead of hanging on the placeholder.
     expect(shouldMountEditor({ filePath: 'C:\\a.txt', initialContent: undefined, initialReadDone: true })).toBe(true);
     // Failure leaves the dirty baseline null (nothing was read), so dirty
     // tracking stays silent until a save re-baselines.
@@ -61,7 +56,24 @@ describe('shouldMountEditor', () => {
   });
 });
 
-describe('bug 11 end-to-end (pure logic)', () => {
+describe('shouldRegisterSaveHandler', () => {
+  it('registers in-memory tabs immediately (Save As only)', () => {
+    expect(shouldRegisterSaveHandler({ filePath: undefined, initialReadDone: false, baselineContent: null })).toBe(true);
+  });
+  it('registers pre-read file-backed tabs (baseline seeded from content)', () => {
+    expect(shouldRegisterSaveHandler({ filePath: 'C:\\a.txt', initialReadDone: true, baselineContent: 'x' })).toBe(true);
+    expect(shouldRegisterSaveHandler({ filePath: 'C:\\a.txt', initialReadDone: true, baselineContent: '' })).toBe(true);
+  });
+  it('waits for the initial read on restored file-backed tabs', () => {
+    expect(shouldRegisterSaveHandler({ filePath: 'C:\\a.txt', initialReadDone: false, baselineContent: null })).toBe(false);
+  });
+  it('never registers after a failed initial read (no baseline)', () => {
+    expect(shouldRegisterSaveHandler({ filePath: 'C:\\a.txt', initialReadDone: true, baselineContent: null })).toBe(false);
+    expect(shouldRegisterSaveHandler({ filePath: 'C:\\a.txt', initialReadDone: true, baselineContent: undefined })).toBe(false);
+  });
+});
+
+describe('initial-read gating end-to-end (pure logic)', () => {
   it('a restored tab never mounts <Editor> with empty content', () => {
     const filePath = 'C:\\work\\restore.txt';
     const diskContent = 'line 1\nline 2';

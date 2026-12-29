@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect, useCallback, lazy, Suspense } from 'react';
 import { listen } from '@tauri-apps/api/event';
+import { invoke } from '@tauri-apps/api/core';
 import { open as openNativeDialog, save as saveNativeDialog, confirm as confirmNativeDialog } from '@tauri-apps/plugin-dialog';
 import { Layout, Model, TabNode, Actions, DockLocation, DragDrop } from 'flexlayout-react';
 import {
@@ -13,81 +14,47 @@ import {
 } from 'lucide-react';
 import { useFocusManager } from './hooks/useFocusManager.js';
 import { useSettings } from './hooks/useSettings.jsx';
-import { matchesBinding, matchesChord, cycleTabIndex } from './platform/shortcuts';
+import { matchesBinding, matchesChord, cycleTabIndex, isTypingTarget } from './platform/shortcuts';
 import {
   terminalTabBaseName,
   nextFreeSuffixedName,
   nextGenericTabName,
   capitalizeGenericTabName,
 } from './platform/tabNaming';
-// Terminal-originated opens (CLI / Ctrl+click) land in the *next*
-// tabset, not the focused one — see the module note.
+// Terminal-originated opens land in the next tabset, not the focused one.
 import { nextTabsetId, sourceTabsetId } from './platform/nextTabset';
-// Bug A: active-tabset sync decision (pure, unit-tested) — see the module note.
 import { resolveFocusTabsetSync } from './platform/focusTabset';
-// #55 follow-up: SET_ACTIVE_TABSET is focus-only (no save / no
-// layoutRevision) — StatusBar still needs a refresh signal for it.
+// SET_ACTIVE_TABSET is focus-only (no save/revision); StatusBar needs a signal.
 import { isFocusOnlyModelChange } from './platform/statusBar';
-// Close-focus fix: pre-delete capture + post-delete reveal decision (pure,
-// unit-tested) — see the module note.
 import { captureCloseFocusContext, resolveCloseFocusTarget } from './platform/closeFocus';
-// Tab-click focus fix: SELECT_TAB target resolution (pure, unit-tested) — see
-// the module note.
 import { resolveTabFocusTarget } from './platform/tabFocus';
-// Focus-after-move fix (BACKLOG bug 4): MOVE_NODE target resolution (pure,
-// unit-tested) — see the module note.
 import { resolveMoveFocusTarget } from './platform/moveFocus';
-// Maximize/restore focus fix (BACKLOG bug 6): MAXIMIZE_TOGGLE target
-// resolution (pure, unit-tested) — see the module note.
 import { resolveMaximizeFocusTarget } from './platform/maximizeFocus';
-// Split-while-maximized guard (BACKLOG bug 7): is the tabset a split would
-// target the maximized one? (pure, unit-tested) — see the module note.
 import { isTabsetMaximized, isSplitBlocked } from './platform/splitGuard';
-// Dirty-buffer (unsaved-changes) tracking: buffer-vs-baseline comparison +
-// close-prompt decision (pure, unit-tested) — see the module note.
-import { resolveEditorClosePrompt } from './platform/dirtyBuffer';
-// Bug 9: the editorStates ↔ editor-component contract — the language-change
-// merge that never fabricates content for a tab with no entry (pure,
-// unit-tested) — see the module note.
+import { resolveEditorClosePrompt, dirtyEditorIds } from './platform/dirtyBuffer';
 import { mergeLanguageState } from './platform/initialContentSync';
-// Bug 10: layout persistence for editor tabs — file-backed tabs persist their
-// language (never their content) and restore language-only (pure, unit-tested)
-// — see the module note.
 import { editorConfigForLayout, editorStateForLayout } from './platform/editorLayoutState';
-// Bug 10: the extension → language map, used to seed the effective language
-// when a file is opened (Open dialog / native drag-drop) so the tab mounts
-// with it and `buildLayoutJson` can persist it.
 import { languageForFileName } from './platform/editorLanguage';
-// #53: fresh-install default layout (50/50) + editor help seed; #56:
-// per-terminal `saveHistory` flag helpers for every creation path.
-import { buildDefaultLayoutJson, freshInstallEditorStates } from './platform/defaultLayout';
+// Fresh-install defaults; per-terminal `saveHistory` helpers.
+import { buildDefaultLayoutJson, freshInstallEditorStates, classifyLoadLayoutResult } from './platform/defaultLayout';
 import {
   effectiveSaveHistory,
   normalizeTerminalHistoryConfig,
   saveHistoryForNewTerminal,
   terminalConfigWithSaveHistory,
 } from './platform/terminalHistory';
-// File-drop (drag a text file from the OS file manager onto the layout opens
-// it in an editor): the native Tauri drag-drop handler supplies the real
-// path; these helpers classify a read failure and derive the tab name (pure,
-// unit-tested).
+// File-drop helpers: classify a read failure, derive the tab name.
 import { classifyReadError, fileBaseName } from './platform/fileDrop';
-// #42: native file drag-and-drop — the mirrored-drag state machine (sync
-// drag start, parallel read gate, guarded cancel, race-free sessioning).
-// The pure lifecycle lives in fileDrag.js (unit-tested); this file only
-// adapts it to the Tauri events, the layout, and editor state.
+// Mirrored-drag lifecycle (fileDrag.js); this file adapts it to Tauri.
 import {
   createNativeFileDragController,
   cancelMirroredDrag,
   suppressGlassDomDrag,
   toCssPosition,
 } from './platform/fileDrag';
-// F22: editor context-menu global actions (Open / Minimap) — the registry the
-// context-menu commands read from; per-tab callbacks are registered by
-// EditorComponent. See src/platform/editorContextMenu.js.
+// Global actions for the editor context menu (per-tab callbacks below).
 import { setEditorContextMenuGlobalActions } from './platform/editorContextMenu';
-// F5: tiny, always-mountable; imported directly (not lazy) so a toast can
-// appear the instant a PTY exits.
+// Eager (not lazy) so a toast can appear the instant a PTY exits.
 import ToastStack, { MAX_TOASTS } from './components/ToastStack.jsx';
 import './scss/style.scss';
 
@@ -99,13 +66,9 @@ const StatusBar = lazy(() => import('./components/StatusBar.jsx'));
 const SettingsModal = lazy(() => import('./components/SettingsModal.jsx'));
 const CommandPalette = lazy(() => import('./components/CommandPalette.jsx'));
 
-// Global FlexLayout options the app runs with (plan §1.8.4 / roadmap P6).
-// Hoisted out of `defaultJson` so the save path can re-apply them: FlexLayout
-// serializes only global options that differ from its own library defaults,
-// so a model built from these values writes an empty `global: {}` — and on
-// the next load `Model.fromJson` resets every option to the library default,
-// silently dropping the app's choices. `withGlobalOptions` below merges them
-// back in on every save.
+// FlexLayout serializes only options differing from library defaults, so
+// a model built from these writes `global: {}` and load resets them.
+// `withGlobalOptions` re-applies them on every save.
 const DEFAULT_GLOBAL_OPTIONS = {
   tabEnableClose: true,
   tabEnableRename: true,
@@ -114,9 +77,7 @@ const DEFAULT_GLOBAL_OPTIONS = {
   tabSetEnableDrag: true,
   tabSetEnableRename: false,
   borderEnableDrop: true,
-  // POV redesign: a compact 34px tab strip keeps the pills tight to the pane,
-  // and a 6px splitter becomes a quiet ruled gutter between panes. Both are
-  // FlexLayout metrics, so they must live here (not CSS).
+  // Metrics (34px strip, 6px splitter) must live here, not CSS.
   tabSetTabStripHeight: 34,
   splitterSize: 6,
 };
@@ -126,8 +87,7 @@ const withGlobalOptions = (json) => ({
   global: { ...DEFAULT_GLOBAL_OPTIONS, ...(json?.global ?? {}) },
 });
 
-// POV redesign: FlexLayout's default icon set is heavy/triangulated. Give it
-// the same thin-stroke Lucide vocabulary as the rest of the chrome.
+// Thin-stroke Lucide icons, not FlexLayout's heavy defaults.
 const LAYOUT_ICONS = {
   close: <X size={12} strokeWidth={2} />,
   closeTabset: <X size={12} strokeWidth={2} />,
@@ -154,25 +114,8 @@ const normalizeSpreadsheetData = (rawData) => {
   }));
 };
 
-// F20: true when `el` is a text-entry element (input / textarea / select, or a
-// contenteditable region). Top-bar chords must not fire while the user is
-// typing into one, so the chord handler stands down for these.
-const isTextEntryTarget = (el) => {
-  if (!el) return false;
-  const tag = el.tagName;
-  return (
-    tag === 'INPUT' ||
-    tag === 'TEXTAREA' ||
-    tag === 'SELECT' ||
-    el.isContentEditable === true
-  );
-};
-
-// Native OS file drag (Tauri drag-drop) delivers cursor positions but no DOM
-// mouse events. FlexLayout's drag engine (drop zones, edge-dock indicators, the
-// outline rect, and the final Actions.addNode) is driven entirely by document
-// mousemove/mouseup, so we feed it synthesised events at the OS drag position.
-// Coordinates are viewport CSS px; the caller converts the physical position.
+// Native drag delivers positions, not DOM mouse events; FlexLayout's
+// drop engine needs mousemove/mouseup, so synthesise them (CSS px).
 const synthesizeMouse = (type, clientX, clientY) => {
   document.dispatchEvent(new MouseEvent(type, {
     clientX,
@@ -186,71 +129,55 @@ const synthesizeMouse = (type, clientX, clientY) => {
 const App = () => {
   const { settings, ready: settingsReady, applyLocalPatch, applyPatch } = useSettings();
   const layoutRef = useRef(null);
-  // Latest `model`, for handlers that must not re-subscribe when the model
-  // swaps (the native file-drag controller, created once below).
+  // Latest `model` for handlers that must not re-subscribe on model swap.
   const modelRef = useRef(null);
-  // F20: the top bar's root element. Ctrl+T hides/shows it; on re-show App
-  // focuses this node, so the chord handler below can detect whether the
-  // top-bar chord context is active. Null while the bar is hidden.
+  // Top-bar root; focusing it on re-show marks chord context. Null when hidden.
   const topBarRef = useRef(null);
-  // F20: chord action handlers, kept in a ref so the keydown effect (defined
-  // earlier in the file, before `addNewTerminal` & co.) can reach them without
-  // a dep-array TDZ reference. Re-assigned every render once the handlers
-  // exist (see the assignment after `addNewSpreadsheet`).
+  // Chord handlers via ref: the keydown effect precedes their definitions.
   const chordActionsRef = useRef({});
   const [terminalCounter, setTerminalCounter] = useState(1);
   const [editorCounter, setEditorCounter] = useState(1);
-  // Authoritative editor-id counter for the native file-drag path: the
-  // drag handler must allocate an id synchronously (before any await), so
-  // it cannot read the render-scoped `editorCounter` — two enters before a
-  // re-render would mint the same id. Kept in sync with the state on every
-  // state-only change (layout load / reset); `allocateEditorId` below is
-  // the only writer that bumps the ref directly.
+  // Synchronous id allocation (before any await) or two creations mint
+  // the same id from the stale render counter.
+  const terminalCounterRef = useRef(1);
   const editorCounterRef = useRef(1);
-  useEffect(() => {
-    editorCounterRef.current = editorCounter;
-  }, [editorCounter]);
+  const spreadsheetCounterRef = useRef(1);
+  const allocateTerminalId = useCallback(() => {
+    terminalCounterRef.current += 1;
+    setTerminalCounter(terminalCounterRef.current);
+    return `terminal-${terminalCounterRef.current}`;
+  }, []);
   const allocateEditorId = useCallback(() => {
     editorCounterRef.current += 1;
     setEditorCounter(editorCounterRef.current);
     return `editor-${editorCounterRef.current}`;
   }, []);
+  const allocateSpreadsheetId = useCallback(() => {
+    spreadsheetCounterRef.current += 1;
+    setSpreadsheetCounter(spreadsheetCounterRef.current);
+    return `spreadsheet-${spreadsheetCounterRef.current}`;
+  }, []);
   const [spreadsheetCounter, setSpreadsheetCounter] = useState(1);
-  // Native-DnD rewrite (phase 1): the top bar's component/shell buttons start
-  // a FlexLayout *mouse*-based drag (see startDeferredDrag) instead of an
-  // HTML5 drag, so the native Tauri drag-drop handler can be enabled without
-  // killing the layout UX. Holds the pending drag's start position + listeners.
+  // Deferred mouse-drag state (top-bar buttons), so native drag-drop can
+  // be enabled without killing the layout UX.
   const deferredDragRef = useRef(null);
-  // Native file drag (positional drop): the mirrored-drag controller for
-  // the tauri://drag-* events (created once, just above the handlers).
-  // Latest `showToast`, for the controller's failure toast — `showToast`
-  // is re-created each render, so the stable controller reads it via ref.
+  // Mirrored-drag controller; latest `showToast` via ref (re-created per render).
   const showToastRef = useRef(null);
   const spreadsheetStatesRef = useRef({});
-  // Last-persisted JSON per spreadsheet id, so `handleSpreadsheetDataChange`
-  // compares only the new serialization instead of stringifying the
-  // previous data on every debounced onOp too.
+  // Last-persisted JSON per spreadsheet, avoiding re-stringify on every change.
   const spreadsheetJsonRef = useRef({});
-  // Unified tab naming: shell id → profile name map (built-ins + custom F11
-  // profiles) so `nextTerminalTabName` can name custom-shell tabs after the
-  // profile ("Git Bash" → `git bash`). Filled on mount, refreshed on the
-  // Settings "Shells" editor's `shells-changed` event (see effect below).
+  // Shell id → profile name map (built-ins + custom), refreshed on `shells-changed`.
   const shellsNamesRef = useRef({});
   const [availableShells, setAvailableShells] = useState([]);
-  const editorStatesRef = useRef({}); // Mirror of `editorStates` — read at layout-save flush time
-  // F9: file-backed editor tabs register their save function here (keyed by
-  // editor id); the Ctrl+S branch below calls it for the active editor tab.
+  const editorStatesRef = useRef({}); // Mirror of `editorStates`, read at save flush.
+  // Editor save handlers keyed by id; Ctrl+S calls the active one.
   const editorSaveHandlersRef = useRef({});
   const registerSaveHandler = useCallback((editorId, handler) => {
     if (handler) editorSaveHandlersRef.current[editorId] = handler;
     else delete editorSaveHandlersRef.current[editorId];
   }, []);
-  // F14: external-change detection. `externalChangeRef` maps editor id → true
-  // for file-backed tabs whose file changed on disk after the buffer was
-  // loaded (the editor polls the mtime and reports via `handleExternalChange`).
-  // A ref (not state) so the tab-close interception reads it synchronously;
-  // `externalChangeTick` is bumped only on an actual flag transition so the
-  // tab star re-renders without churning on every poll.
+  // External-change flags (ref: close interception reads synchronously);
+  // tick bumps only on transition.
   const externalChangeRef = useRef({});
   const [, setExternalChangeTick] = useState(0);
   const handleExternalChange = useCallback((editorId, flagged) => {
@@ -262,15 +189,9 @@ const App = () => {
       delete externalChangeRef.current[editorId];
       setExternalChangeTick((t) => t + 1);
     }
-    // No transition → no re-render (the poll calls this every tick).
+    // No transition → no re-render.
   }, []);
-  // Dirty-buffer (unsaved-changes) tracking for file-backed editor tabs.
-  // `dirtyRef` maps editor id → true when the live buffer differs from the
-  // content at the last load/save (the editor reports transitions via
-  // `handleDirtyChange`). A ref (not state) so the tab-close interception
-  // reads it synchronously; `dirtyTick` is bumped only on an actual transition
-  // so the tab star re-renders without churning on every keystroke. Mirrors the
-  // F14 `externalChangeRef`/`externalChangeTick` pattern above.
+  // Dirty flags (same ref + transition-tick pattern as external change).
   const dirtyRef = useRef({});
   const [dirtyTick, setDirtyTick] = useState(0);
   const handleDirtyChange = useCallback((editorId, dirty) => {
@@ -284,74 +205,43 @@ const App = () => {
     }
     // No transition → no re-render.
   }, []);
-  // Status bar: whether a given editor tab currently has unsaved changes
-  // (the blue ● in the tab). Reads the ref synchronously, like
-  // `isDirtyTab`; `dirtyTick` (passed alongside) re-renders the bar on
-  // transitions instead of waiting for its poll.
+  // Synchronous dirty read for the status bar; `dirtyTick` re-renders it.
   const isEditorDirty = useCallback((editorId) => !!dirtyRef.current[editorId], []);
-  // Close-focus fix: context captured just before a DELETE_TAB removes a tab
-  // from the tree (its parent tabset, whether it was that tabset's selection,
-  // and the tabset's siblings + index for the last-tab-close fallback).
-  // Consumed in `handleModelChange` — the single funnel both close paths pass
-  // through (Ctrl+W via direct `model.doAction`, X button via flexlayout's
-  // `layout.doAction`). A ref because capture and consumption are two
-  // synchronous moments around the same `doAction` call.
+  // Pre-delete context (parent tabset, selection, siblings) consumed in
+  // `handleModelChange`, the funnel both close paths pass through.
   const closeFocusRef = useRef(null);
-  // Launch-focus fix: one-shot flag so the initial focus fires exactly once —
-  // when the model first becomes non-null (app launch). Later model swaps
-  // (F10 preset apply goes through the same `applyLayoutJson` → `setModel`)
-  // must NOT re-trigger it (that would be focus stealing; the user asked for
-  // launch only).
+  // Quit guard defined after layout persistence; palette routes via this ref.
+  const requestQuitRef = useRef(null);
+  const settingsReadyRef = useRef(settingsReady);
+  useEffect(() => {
+    settingsReadyRef.current = settingsReady;
+  }, [settingsReady]);
+  // Bumps on every layout swap so editor/spreadsheet tabs remount.
+  const [layoutGeneration, setLayoutGeneration] = useState(0);
+  const [layoutLoadError, setLayoutLoadError] = useState(null);
+  // Launch focus fires once, on first non-null model; preset swaps skip it.
   const initialFocusDoneRef = useRef(false);
   const [model, setModel] = useState(null); // Initialize model as null
   useEffect(() => {
     modelRef.current = model;
   }, [model]);
   const [layoutRevision, setLayoutRevision] = useState(0);
-  // #55 follow-up: focus-only revision — bumped by `handleModelChange`
-  // on SET_ACTIVE_TABSET (alt+arrow cycle, click into a component)
-  // WITHOUT saving the layout or bumping `layoutRevision`. StatusBar
-  // consumes it to refresh kind/path/dirty-dot immediately; since #55
-  // removed its poll, `layoutRevision` alone left those stale (and the
-  // cwd subscription gate read a stale `activeRef`) until the next
-  // structural change. `useFocusManager` deliberately does NOT consume
-  // this — it re-traverses on `layoutRevision` only.
+  // Focus-only revision (SET_ACTIVE_TABSET): StatusBar refreshes without
+  // a layout save or `layoutRevision` bump. FocusManager ignores it.
   const [focusRevision, setFocusRevision] = useState(0);
   const [editorStates, setEditorStates] = useState({}); // To store { editorId: { content: '', language: '' } }
   const [spreadsheetStates, setSpreadsheetStates] = useState({}); // To store { spreadsheetId: { data: [] } }
-  // F20 / POV: the top bar is the transient launcher for adding components
-  // and shells. Like the original app it is hidden by default; Ctrl+T shows
-  // and focuses it (which arms the single-key chords), and Ctrl+T/Esc hides it
-  // again. There is no separate resting button — the launcher *is* the bar.
+  // Top bar: transient launcher, hidden by default; Ctrl+T shows/focuses it
+  // (arming single-key chords), Ctrl+T/Esc hides it.
   const [isTopBarVisible, setIsTopBarVisible] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [paletteOpen, setPaletteOpen] = useState(false); // F8: command palette
-  // F5: exit toasts — { id, name, exitCode }, oldest first.
+  const [paletteOpen, setPaletteOpen] = useState(false); // Command palette
+  // Exit toasts — { id, name, exitCode }, oldest first.
   const [exitToasts, setExitToasts] = useState([]);
   const exitToastSeq = useRef(0);
 
-  // Default layout configuration (#53): built by platform/defaultLayout.js —
-  // Terminal and Editor side by side, 50% / 50%, Terminal left. The seed
-  // terminal tab deliberately carries no `shellId`: the backend picks the
-  // platform default when it is absent (the detected $SHELL on Linux, cmd
-  // on Windows), so the same default layout works on both. It does carry
-  // an explicit `saveHistory` (#56) stamped from the global default when
-  // the fallback runs (settings-ready, see loadLayout below). The
-  // editor tab's help text is seeded via `freshInstallEditorStates`
-  // there, not via the tab config.
-
-  // Bug A: keep flexlayout's active tabset in sync with the component-focus
-  // cycle. flexlayout updates the active tabset on mouse interaction (tab
-  // click → SELECT_TAB, mousedown in a tab's content → SET_ACTIVE_TABSET) but
-  // not on a programmatic focus(), so after alt+arrows move focus into another
-  // tabset the active tabset is stale and every "add to active tabset" path
-  // (new terminal/editor/spreadsheet, split) plus Ctrl+W / Ctrl+S / Ctrl+Tab
-  // cycling / cwd inheritance would target the last mouse-clicked part. When
-  // the cycle lands on a component, point the active tabset at its tabset; the
-  // active tabset stays the single source of truth and mouse behaviour is
-  // untouched (flexlayout already updates it on click). `resolveFocusTabsetSync`
-  // returns null when there is nothing to do (not a tabset child / already
-  // active), so no redundant dispatch.
+  // Programmatic focus (alt+arrows) does not update flexlayout's active
+  // tabset, so sync it here; returns null when already correct.
   const handleFocusChange = useCallback((componentId) => {
     const tabset = resolveFocusTabsetSync(model, componentId);
     if (tabset) {
@@ -359,20 +249,14 @@ const App = () => {
     }
   }, [model]);
 
-  // Initialize focus manager. `layoutRevision` bumps on every FlexLayout
-  // structural change; the hook re-traverses the layout on that signal
-  // instead of polling with a 1 s interval. Cycle bindings come from
-  // settings; the listeners detach while the settings modal is open.
+  // `layoutRevision` replaces a 1 s poll; listeners detach while modal open.
   const { registerFocusable, unregisterFocusable, requestFocus, focusComponent, focusFirstVisible, restoreLastFocus } = useFocusManager(model, layoutRevision, {
     shortcuts: settings.shortcuts,
     enabled: !settingsOpen && !paletteOpen,
     onFocusChange: handleFocusChange,
   });
 
-  // The top bar is the transient launcher (the project's original model).
-  // Ctrl+T shows and focuses it; Ctrl+T or Esc while it has focus hides it and
-  // returns focus to the component that was active before. TopBar focuses its
-  // root on mount, which is what arms the single-key chords.
+  // Ctrl+T shows/focuses (arming chords) or hides and restores focus.
   const toggleTopBar = useCallback(() => {
     if (isTopBarVisible) {
       setIsTopBarVisible(false);
@@ -382,40 +266,28 @@ const App = () => {
     }
   }, [isTopBarVisible, restoreLastFocus]);
 
-  // Pointer dismissal (press outside the launcher). The click target keeps
-  // focus; do not restore it here.
+  // Pointer dismissal keeps focus where the click landed.
   const dismissTopBar = useCallback(() => {
     setIsTopBarVisible(false);
   }, []);
 
-  // Explicit close (the panel's X) restores the component that was in use
-  // before the launcher opened, matching Esc/Ctrl+T.
+  // Explicit X close restores pre-launcher focus, like Esc/Ctrl+T.
   const closeTopBar = useCallback(() => {
     setIsTopBarVisible(false);
     restoreLastFocus();
   }, [restoreLastFocus]);
 
-  // Launch-focus fix: on app launch, focus the first visible component once.
-  // Fires when `model` first becomes non-null (the startup load path sets it —
-  // saved layout or default fallback); `initialFocusDoneRef` ensures it never
-  // re-fires on later model swaps (F10 preset apply). `focusFirstVisible`
-  // retries across frames until the layout's components have registered (they
-  // register asynchronously: terminal on xterm isReady, editor on Monaco ready)
-  // and stands down if the user has already moved focus.
+  // Launch focus once, when the model first appears; never on later swaps.
   useEffect(() => {
     if (!model || initialFocusDoneRef.current) return;
     initialFocusDoneRef.current = true;
     focusFirstVisible();
   }, [model, focusFirstVisible]);
 
-  // Applies a saved layout JSON object: extracts per-tab editor/spreadsheet
-  // state, resets the per-component counters from the tab ids, and swaps in
-  // the new FlexLayout model. Shared by the startup load and F10 preset
-  // apply. Terminals in the previous model unmount with it — their PTYs
-  // close (expected behaviour for a layout swap).
+  // Shared by startup load and preset apply: extract tab state, reseed
+  // counters from tab ids, swap the model (old PTYs close).
   const applyLayoutJson = useCallback((loadedModelJson) => {
-    // POV: older saved layouts do not carry the new strip/splitter metrics;
-    // merge the app defaults on restore instead of silently dropping them.
+    // Older layouts lack the strip/splitter metrics; merge defaults back.
     loadedModelJson = withGlobalOptions(loadedModelJson);
     const newEditorStates = {};
     const newSpreadsheetStates = {};
@@ -423,50 +295,32 @@ const App = () => {
     let maxEdit = 0;
     let maxSpreadsheet = 0;
 
-    // Recursive function to traverse the layout JSON
     const processNodeConfig = (node) => {
       if (node.type === 'tab') { // In JSON, it's 'type', not getNodeType()
-        // Unified naming migration: capitalize the generic lowercase seed
-        // names ("terminal", "editor 2", "spreadsheet 3") written before the
-        // convention. Anything else — file names, shell-named "git bash",
-        // already-capitalized "Terminal" — does not match and stays.
+        // Capitalize legacy lowercase generic names ("terminal", "editor 2").
         if (typeof node.name === 'string') {
           node.name = capitalizeGenericTabName(node.name);
         }
         if (node.component === 'editor') {
           const editorId = node.id;
-          // Bug 10: seed the editorStates entry via the pure restore transform
-          // (platform/editorLayoutState.js). File-backed tabs get a
-          // language-only entry — their content lives in the file, and seeding
-          // `content` here would skip EditorComponent's mount read and blank
-          // the buffer (bug 9); a legacy config's `editorContent` is ignored.
-          // In-memory tabs keep the {editorContent, editorLanguage} seeding.
+          // File-backed: language-only (content lives in the file; seeding
+          // `content` would skip the mount read and blank the buffer).
           const seededState = editorStateForLayout(node.config);
           if (seededState) {
             newEditorStates[editorId] = seededState;
           }
-          // Bug 10: strip a legacy file-backed config's stale `editorContent`
-          // so the restored model never carries dead file content (the save
-          // path strips it too — see `editorConfigForLayout`).
+          // Strip legacy dead file content from file-backed configs.
           if (node.config?.filePath && node.config.editorContent !== undefined) {
             delete node.config.editorContent;
           }
-          // P5: counter from the tab id (`editor-<n>`), not the name —
-          // file-backed editor tabs are named after the file, so parseInt on
-          // the name could pick a wrong (or colliding) counter.
+          // Counter from tab id, not name (file tabs are named after files).
           const num = parseInt(node.id?.split('-').pop());
           if (!isNaN(num) && num > maxEdit) maxEdit = num;
 
         } else if (node.component === 'terminal') {
-          // #56: make the per-terminal `saveHistory` flag explicit on
-          // restore. Legacy tabs without the key become explicit OFF
-          // (never the global default), so a later global change
-          // cannot flip them; explicit booleans are preserved.
+          // Legacy tabs without the key become explicit OFF (not global default).
           node.config = normalizeTerminalHistoryConfig(node.config);
-          // Terminal tab names are shell-based ("cmd", "bash 2",
-          // "windows powershell"), so the load-time counter must come
-          // from the tab id (`terminal-<n>`), not parseInt on the
-          // name (P5 guard — ids, not names, stay numeric).
+          // Counter from tab id, not the shell-based name.
           const num = parseInt(node.id?.split('-').pop());
           if (!isNaN(num) && num > maxTerm) maxTerm = num;
         } else if (node.component === 'spreadsheet') {
@@ -477,8 +331,7 @@ const App = () => {
             };
           }
 
-          // P5: same id-based counter derivation as editor/terminal —
-          // spreadsheet tab ids are `spreadsheet-<n>`.
+          // Same id-based counter derivation.
           const num = parseInt(node.id?.split('-').pop());
           if (!isNaN(num) && num > maxSpreadsheet) maxSpreadsheet = num;
         }
@@ -488,7 +341,6 @@ const App = () => {
       }
     };
 
-    // Start processing from the main layout children or root
     if (loadedModelJson.layout && loadedModelJson.layout.children) {
       loadedModelJson.layout.children.forEach(processNodeConfig);
     } else if (loadedModelJson.layout) { // Handle cases where layout might be a single tabset/tab
@@ -503,22 +355,22 @@ const App = () => {
     spreadsheetJsonRef.current = Object.fromEntries(
       Object.entries(newSpreadsheetStates).map(([id, state]) => [id, JSON.stringify(state.data)])
     );
-    // F14: a layout swap replaces every tab — drop all external-change flags
-    // (the new model's file-backed tabs re-record their baselines on mount).
+    // Layout swap replaces every tab: drop flags, re-recorded on mount.
     externalChangeRef.current = {};
-    // Dirty-buffer: same — a layout swap (incl. save/restore) replaces every
-    // tab; the restored editors re-read their files and start clean.
     dirtyRef.current = {};
     setModel(Model.fromJson(loadedModelJson)); // Create the model instance for FlexLayout
+    setLayoutLoadError(null);
+    setLayoutGeneration((generation) => generation + 1);
 
-    setTerminalCounter(maxTerm || 1); // Fallback to 1 if no tabs found or numbers are weird
+    terminalCounterRef.current = maxTerm || 1;
+    editorCounterRef.current = maxEdit || 1;
+    spreadsheetCounterRef.current = maxSpreadsheet || 1;
+    setTerminalCounter(maxTerm || 1);
     setEditorCounter(maxEdit || 1);
-    setSpreadsheetCounter(maxSpreadsheet || 1);   // Fallback to 1
+    setSpreadsheetCounter(maxSpreadsheet || 1);
   }, []);
 
-  // Wait for settings first: the fresh-install fallback stamps
-  // terminal-1's `saveHistory` from the persisted global default
-  // (#56), which is only known once `getSettings` has resolved.
+  // Wait for settings: fresh-install fallback stamps `saveHistory`.
   // `ready` flips in a `finally`, so a failed load still proceeds
   // with the renderer defaults (OFF).
   useEffect(() => {
@@ -526,22 +378,31 @@ const App = () => {
     let cancelled = false;
     const loadLayout = async () => {
       if (window.electronAPI && window.electronAPI.loadLayout) {
+        let result;
         try {
-          const result = await window.electronAPI.loadLayout();
-          if (cancelled) return;
-          if (result.success && result.layoutJson) {
-            console.log('Loaded layout from store:', result.layoutJson);
-            applyLayoutJson(result.layoutJson);
-            return;
-          } else if (result.error) {
-            console.error('Failed to load layout:', result.error);
-          }
+          result = await window.electronAPI.loadLayout();
         } catch (err) {
-          console.error('Error calling loadLayout:', err);
+          if (!cancelled) {
+            console.error('Error calling loadLayout:', err);
+            setLayoutLoadError(err?.message || 'Failed to load the saved layout.');
+          }
+          return; // keep no model: a default would overwrite the stored layout
         }
+        if (cancelled) return;
+        const outcome = classifyLoadLayoutResult(result);
+        if (outcome === 'stored') {
+          console.log('Loaded layout from store:', result.layoutJson);
+          applyLayoutJson(result.layoutJson);
+          return;
+        }
+        if (outcome === 'error') {
+          console.error('Failed to load layout:', result?.error);
+          setLayoutLoadError(result?.error || 'Failed to load the saved layout.');
+          return;
+        }
+        // 'no-stored': the backend confirmed nothing is stored.
       }
-      // If load failed or no saved layout, use default (#53: 50/50 +
-      // help-seeded editor; #56: saveHistory from the global default).
+      // No saved layout: default (50/50, help-seeded editor).
       console.log('Using default layout');
       const editorStatesSeed = freshInstallEditorStates();
       setEditorStates(editorStatesSeed);
@@ -550,24 +411,20 @@ const App = () => {
         DEFAULT_GLOBAL_OPTIONS,
         saveHistoryForNewTerminal(settings),
       )));
-      setTerminalCounter(1); // Reset counters for default layout
-      setEditorCounter(1);   // Reset counters for default layout
+      terminalCounterRef.current = 1;
+      editorCounterRef.current = 1;
+      spreadsheetCounterRef.current = 1;
+      setTerminalCounter(1);
+      setEditorCounter(1);
     };
     loadLayout();
     return () => { cancelled = true; };
-    // Run once, when settings are ready; the closure captures the
-    // loaded settings for the fallback stamp.
+    // Once, when settings ready (fallback stamp needs them).
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settingsReady]);
 
-  // Unified tab naming: fill `shellsNamesRef` (id → name) with every available
-  // shell — built-ins and custom F11 profiles — so `nextTerminalTabName` can
-  // name custom-shell tabs after the profile ("Git Bash" → `git bash`).
-  // TopBar consumes the same list for its Shell picker, and the palette builds
-  // one "New terminal · <shell>" command per entry. Refresh follows the
-  // Settings "Shells" editor's `shells-changed` event. Race note: a terminal
-  // created before this IPC resolves falls back to `Terminal` — acceptable, it
-  // resolves in ms.
+  // Shell id → name map (built-ins + custom) for tab naming and pickers.
+  // A terminal created before this resolves falls back to "Terminal".
   useEffect(() => {
     let cancelled = false;
     const loadShells = async () => {
@@ -582,8 +439,7 @@ const App = () => {
             map[shell.id] = shell.name;
           }
           shellsNamesRef.current = map;
-          // The command palette offers one "New terminal · <shell>" command
-          // per available shell, replacing the old top-bar shell chips.
+          // Palette builds one "New terminal · <shell>" command per shell.
           setAvailableShells(shells);
         }
       } catch (error) {
@@ -598,14 +454,8 @@ const App = () => {
     };
   }, []);
 
-  // F9: tab tooltip — file-backed editor tabs show their full file path on
-  // hover (flexlayout renders the node's helpText as the tab button's title
-  // attribute). F13: file-backed tabs are named after the file, so rename is
-  // disabled for them (`enableRename: false` overrides the global
-  // `tabEnableRename`; flexlayout's double-click rename checks it per node).
-  // Tabs opened/saved through the F9 flows carry both from creation; this
-  // pass backfills tabs restored from layouts saved before it (collect first,
-  // then act — doAction mutates the tree).
+  // Backfill file-backed tabs: helpText = full path, rename disabled.
+  // Collect first, then act (doAction mutates the tree).
   useEffect(() => {
     if (!model) return;
     const patches = [];
@@ -623,21 +473,10 @@ const App = () => {
     });
   }, [model]);
 
-  // Split the active pane (F2): drops a fresh terminal into a new tabset
-  // beside the active one. flexlayout-react 0.7.15 has no
-  // `addSplitToActiveNode`; `Actions.addNode` with a non-center
-  // DockLocation is the same code path drag-to-split uses
-  // (`TabSetNode.drop` → sibling tabset in the parent row). The new
-  // terminal inherits the source terminal's shell (explicit shellId first,
-  // then the source tab's config, then the default-shell setting D23).
-  // Defined before the keydown
-  // effect below: the effect's dep array evaluates this binding during
-  // render (a later `const` would be a TDZ ReferenceError), and the dep
-  // on `terminalCounter` keeps the counter fresh for the shortcut path.
-  // F1: cwd of the terminal in the active tabset (backend-reported: /proc on
-  // Linux, OSC 7 / PEB on Windows), for splits/new tabs to inherit. null when
-  // unknown (the shell has not reported yet) or the active tab is not a
-  // terminal — the new terminal then spawns in home, the pre-F1 behaviour.
+  // Split drops a fresh terminal beside the source tabset via `addNode`
+  // (flexlayout has no addSplitToActiveNode). Defined before the keydown
+  // effect: its dep array needs this binding during render.
+  // Active-tabset cwd (backend-reported); null => spawn in home.
   const getTerminalCwd = async (terminalId) => {
     try {
       const res = await window.electronAPI.getTerminalCwd(terminalId);
@@ -653,10 +492,7 @@ const App = () => {
     return id ? getTerminalCwd(id) : null;
   };
 
-  // Names of all current tabs of one component type, used to pick a free
-  // layout-derived name at creation time (F22 — the " 2", " 3" … suffix only
-  // appears when a tab with that base name is actually on the layout; closing
-  // the last tab of a kind makes the next one take the bare base name again).
+  // Current names of one component type, for free-suffix naming.
   const getComponentTabNames = (component) => {
     const names = new Set();
     model?.visitNodes?.((node) => {
@@ -668,47 +504,31 @@ const App = () => {
     return names;
   };
 
-  // Shell-based base name ("cmd", "windows powershell", a custom profile's
-  // lowercased name, …); append " 2", " 3", … with the first free suffix only
-  // when the base is taken. Unknown/absent shellId (the backend picks the
-  // platform default shell) falls back to "Terminal" — see platform/tabNaming.
+  // Shell-based base name; " 2" suffix only when the base is taken.
+  // Absent shellId (backend default) falls back to "Terminal".
   const nextTerminalTabName = (shellId) => {
     const base = terminalTabBaseName(shellId, shellsNamesRef.current);
     return nextFreeSuffixedName(base, getComponentTabNames('terminal'));
   };
 
-  // Split: `targetTerminalId` (terminal context menu) splits the tabset of
-  // that terminal; omitted (F2 shortcut / TopBar) keeps the active-tabset
-  // behaviour. The new pane spawns the *source* terminal's shell ("split
-  // should spawn shell from which split was done"): an explicit shellId
-  // (shell-drag callers) wins first, then the source tab's config.shellId,
-  // then the default-shell setting (D23) as fallback.
+  // `targetTerminalId` splits that terminal's tabset; omitted = active.
+  // Shell: explicit shellId, then source tab config, then default.
   const addSplitTerminal = useCallback(async (shellId, targetTerminalId) => {
     if (!model) return;
     const targetNode = targetTerminalId ? model.getNodeById(targetTerminalId) : null;
     const activeTabset = targetNode?.getParent?.() ?? model.getActiveTabset();
     if (!activeTabset) return;
-    // Bug 7: splitting a maximized tabset is a no-op — flexlayout shows only
-    // the maximized tabset, so a split inside it would create a sibling the
-    // user cannot see. Guard before allocating an id, spawning a PTY or
-    // bumping the terminal counter, so no counter is consumed and no terminal
-    // is created. Covers every trigger that reaches here: Ctrl+Shift+D, the
-    // top-bar chord, the palette command and the context-menu callback. The
-    // target tabset is the one being split (the target terminal's parent, or
-    // the active tabset), so this is exactly the maximized check.
+    // Splitting a maximized tabset is a no-op (invisible sibling);
+    // guard before allocating an id or spawning.
     if (isTabsetMaximized(model, activeTabset.getId())) return;
 
+    const terminalId = allocateTerminalId();
     const cwd = targetNode
       ? await getTerminalCwd(targetNode.getId())
       : await getActiveTerminalCwd();
-    const newCounter = terminalCounter + 1;
-    setTerminalCounter(newCounter);
-    // F21: focus the split's new terminal once it is ready.
-    requestFocus(`terminal-${newCounter}`);
-    // Source terminal whose shell the split inherits: the target node when
-    // splitting from a specific terminal, else the active tabset's selected
-    // tab (shortcut / TopBar / palette paths). Non-terminal tabs contribute
-    // nothing and fall through to the default-shell setting.
+    // Focus the new terminal once ready.
+    requestFocus(terminalId);
+    // Source shell: target node, else active tabset's selected tab.
     const sourceNode = targetNode ?? activeTabset.getSelectedNode?.() ?? null;
     const sourceShell = sourceNode?.getComponent?.() === 'terminal'
       ? sourceNode.getConfig?.()?.shellId
@@ -719,10 +539,9 @@ const App = () => {
       type: 'tab',
       name: nextTerminalTabName(shell),
       component: 'terminal',
-      id: `terminal-${newCounter}`
+      id: terminalId
     };
-    // #56: new terminals take the global default — not the source
-    // terminal's flag — so every creation path initialises alike.
+    // New terminals take the global default, not the source's flag.
     const config = { saveHistory: saveHistoryForNewTerminal(settings) };
     if (shell) config.shellId = shell;
     if (cwd) config.cwd = cwd;
@@ -731,20 +550,15 @@ const App = () => {
     model.doAction(
       Actions.addNode(tab, activeTabset.getId(), DockLocation.RIGHT, -1, true)
     );
-  }, [model, terminalCounter, settings, requestFocus]);
+  }, [model, settings, requestFocus, allocateTerminalId]);
 
-  // F3: close the selected node in the active tabset — the same path the tab
-  // context menu's "Close" uses (`handleTerminalProcessExit`). Defined before
-  // the keydown effect below so the dep array can reference it.
+  // Close the active tabset's selected node. Defined before keydown effect.
   const closeActiveTab = useCallback(() => {
     const tabset = model?.getActiveTabset?.();
     const node = tabset?.getSelectedNode?.();
     const id = node?.getId?.();
     if (!id) return;
-    // F14 + dirty-buffer: a flagged (externally modified) or dirty (unsaved
-    // changes) editor tab asks before closing — same confirmation as the tab
-    // close button (which flexlayout routes through `onAction`).
-    // `handleTerminalProcessExit` drops the ref entries.
+    // Flagged or dirty editor tabs ask first (same as tab close button).
     if (isDirtyTab(node) || isExternallyModifiedTab(node)) {
       void (async () => {
         const okToClose = await confirmEditorTabClose(node);
@@ -756,15 +570,7 @@ const App = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [model]);
 
-  // F23: cycle the selected tab within the focused (active) tabset — scoped to
-  // that tabset only, never jumping across tabsets or layout parts. `delta` is
-  // +1 (next) / -1 (previous); the selection wraps around. "Focused part" is
-  // flexlayout's own active tabset: a tab click (SELECT_TAB) or a mousedown
-  // inside a tab's content (the Tab view dispatches SET_ACTIVE_TABSET) sets
-  // it, so it tracks whatever part the user last interacted with. The index
-  // math lives in `cycleTabIndex` (pure, unit-tested); the result indexes this
-  // tabset's own children, so the cycle cannot escape it. Defined before the
-  // keydown effect so the dep array can reference it.
+  // Cycle within the active tabset only, wrapping. Defined before keydown.
   const cycleTab = useCallback((delta) => {
     const tabset = model?.getActiveTabset?.();
     if (!tabset) return;
@@ -775,22 +581,13 @@ const App = () => {
     const target = tabs[next];
     const targetId = target?.getId?.();
     if (targetId) {
-      // The same action a tab click dispatches: selects the tab and keeps its
-      // tabset active (SELECT_TAB sets `_activeTabSet`), so focus stays put.
-      // Tab-click focus fix: the SELECT_TAB model change (handleModelChange)
-      // focuses the component on the target tab — the single funnel shared with
-      // mouse-click tab switching and the palette's "Jump to". No explicit
-      // focusComponent here; calling it too would focus twice.
+      // SELECT_TAB funnel in handleModelChange focuses the target tab.
       model.doAction(Actions.selectTab(targetId));
     }
   }, [model]);
 
-  // Placement for tabs opened *from a terminal* (CLI `flexterm <file>` /
-  // `ft`, Ctrl+click file links): the next tabset after the source
-  // terminal's (or the active tabset for CLI, which has no source
-  // terminal), cyclically; with a single tabset, split a new one off
-  // to the right. Ctrl+O / drag-drop / launch-panel opens keep the
-  // active-tabset behaviour and never call this.
+  // Terminal-originated opens go to the next tabset cyclically; a single
+  // tabset gets a new one split to the right.
   const addTabToNextTabset = (tab, sourceTerminalId) => {
     if (!model) {
       layoutRef.current?.addTabToActiveTabSet(tab);
@@ -809,37 +606,30 @@ const App = () => {
     layoutRef.current?.addTabToActiveTabSet(tab);
   };
 
-  // Open a file (by absolute path) in a new file-backed editor tab. Shared by
-  // the F9 Open dialog and the native drag-drop file path (phase 2). Reads via
-  // readTextFile (backend 20 MiB cap; invalid UTF-8 = binary → failure); on
-  // failure toasts the classified reason and opens nothing. The tab config
-  // carries `filePath` so the binding survives layout save/restore, the tab is
-  // named after the file, helpText is the full path (tab tooltip), and the
-  // Monaco content stays out of the layout JSON (R10). EditorComponent skips
-  // its own mount read when content is given. `nextTabset` / a
-  // `sourceTerminalId` place the tab in the next tabset instead of the
-  // active one (terminal-originated opens only).
+  // Open a file in a new file-backed editor tab (read failure toasts).
+  // Config carries `filePath`; content stays out of the layout JSON.
   const openFilePathInEditor = useCallback(async (path, { line, sourceTerminalId, nextTabset } = {}) => {
     if (!path) return;
-    const res = await window.electronAPI.readTextFile(path);
+    const editorId = allocateEditorId();
+    let res;
+    try {
+      res = await window.electronAPI.readTextFile(path);
+    } catch (err) {
+      showToast(fileBaseName(path), classifyReadError(err?.message ?? err));
+      return;
+    }
     if (!res?.success) {
       showToast(fileBaseName(path), classifyReadError(res?.error));
       return;
     }
-
-    const newCounter = editorCounter + 1;
-    setEditorCounter(newCounter);
-    const editorId = `editor-${newCounter}`;
-    // F21: focus the new editor once Monaco is ready.
+    // Focus the new editor once Monaco is ready.
     requestFocus(editorId);
     const nextStates = {
       ...editorStatesRef.current,
       [editorId]: {
         ...(editorStatesRef.current[editorId] || {}),
         content: res.content ?? '',
-        // Bug 10: seed the effective language (extension-derived, plaintext
-        // fallback) so the tab mounts with it instead of the 'javascript'
-        // default and `buildLayoutJson` can persist it as config.editorLanguage.
+        // Seed effective language so buildLayoutJson can persist it.
         language: languageForFileName(path) || 'plaintext',
         // CLI / Ctrl+click `:line` reveal: consumed once by
         // EditorComponent when Monaco becomes ready.
@@ -854,11 +644,9 @@ const App = () => {
       name: fileBaseName(path),
       component: 'editor',
       id: editorId,
-      // F9: full path as the tab tooltip (flexlayout renders helpText as
-      // the tab button's title attribute); persisted with the layout.
+      // helpText renders as the tab's title; persisted with the layout.
       helpText: path,
-      // F13: the tab name is the file name — rename is disabled for
-      // file-backed tabs (overrides the global `tabEnableRename`).
+      // Name is the file name, so rename is disabled for file-backed tabs.
       enableRename: false,
       config: { filePath: path },
     };
@@ -867,18 +655,15 @@ const App = () => {
     } else {
       layoutRef.current?.addTabToActiveTabSet(editorTab);
     }
-  }, [editorCounter, requestFocus, model]);
+  }, [allocateEditorId, requestFocus, model]);
 
-  // F9: open a file in a new editor tab bound to its path. Native open
-  // dialog (tauri-plugin-dialog); the read + tab creation live in
-  // openFilePathInEditor (shared with the native drag-drop file path).
-  // Defined before the keydown effect (Ctrl+O) like closeActiveTab above.
+  // Native open dialog; read + tab creation in openFilePathInEditor.
   const openFileInEditor = useCallback(async () => {
     let selected;
     try {
       selected = await openNativeDialog({ title: 'Open file', multiple: false });
     } catch (e) {
-      console.error('F9: open dialog failed:', e);
+      console.error('open dialog failed:', e);
       return;
     }
     const path = Array.isArray(selected) ? selected[0] : selected;
@@ -886,25 +671,17 @@ const App = () => {
     await openFilePathInEditor(path);
   }, [openFilePathInEditor]);
 
-  // F22: Minimap toggle for the editor context menu (and the fab menu uses the
-  // same setting). Global — one setting for the whole app; the editor's own
-  // fab button toggles it identically.
+  // Global minimap setting (context menu + fab toggle identically).
   const toggleMinimap = useCallback(() => {
     applyPatch({ editorMinimap: !(settings.editorMinimap !== false) });
   }, [applyPatch, settings.editorMinimap]);
 
-  // F22: hand the app-level context-menu actions (Open / Minimap) to the
-  // platform registry the context-menu commands read from. Per-tab actions
-  // (Save / Save As / Open File location) are registered by EditorComponent.
+  // Global context-menu actions; per-tab actions register in EditorComponent.
   useEffect(() => {
     setEditorContextMenuGlobalActions({ openFile: openFileInEditor, toggleMinimap });
   }, [openFileInEditor, toggleMinimap]);
 
-  // F9: Save As — native save dialog; writes the editor's current content
-  // to the chosen path and binds the tab to the file (`config.filePath` +
-  // tab name via updateNodeAttributes), so subsequent Save / Ctrl+S writes
-  // go there. `content` comes from EditorComponent (freshest Monaco
-  // buffer); for plain in-memory tabs the caller passes editorStates.
+  // Save As: native dialog, write content, bind tab to the file.
   const saveAsInEditor = useCallback(async (editorId, content) => {
     const node = model?.getNodeById?.(editorId);
     let path;
@@ -914,35 +691,28 @@ const App = () => {
         defaultPath: node?.getConfig?.()?.filePath,
       });
     } catch (e) {
-      console.error('F9: save dialog failed:', e);
+      console.error('save dialog failed:', e);
       return;
     }
     if (!path) return;
 
     const res = await window.electronAPI.writeTextFile(path, content ?? '');
     if (!res?.success) {
-      console.error('F9: cannot save', path, res?.error);
+      console.error('cannot save', path, res?.error);
       return;
     }
 
     const name = path.split(/[\\/]/).pop() || path;
     model?.doAction?.(Actions.updateNodeAttributes(editorId, {
       name,
-      // F9: full path as the tab tooltip; persisted with the layout.
       helpText: path,
-      // F13: binding the tab to a file disables rename — the name is the
-      // file name (overrides the global `tabEnableRename`).
+      // Binding disables rename: name is the file name.
       enableRename: false,
       config: { ...(node?.getConfig?.() || {}), filePath: path },
     }));
   }, [model]);
 
-  // Post-M6: dynamic console height (quakeHeightUp/Down shortcuts). The
-  // command clamps to 10–100, persists through the debounced writer and
-  // live-resizes the window when visible; holding the key repeats keydown,
-  // so the height changes continuously. On success only the local settings
-  // state is patched (the backend already persisted it) so the settings UI
-  // reflects the new percent without reopening — no side effects re-run.
+  // Quake height: backend clamps/persists; patch local state only.
   const adjustQuakeHeight = useCallback(async (delta) => {
     try {
       const res = await window.electronAPI?.adjustQuakeHeight?.(delta);
@@ -956,29 +726,20 @@ const App = () => {
     }
   }, [applyLocalPatch]);
 
-  // App-level keyboard shortcuts, bindings from settings (D23): the top-bar
-  // toggle, opening the settings modal and the command palette (F8).
-  // Document-level capture phase so the events never reach xterm or the
-  // layout. While the settings modal or the palette is open it owns the
-  // keyboard and these bindings stand down.
+  // Capture-phase app shortcuts; stand down while modal/palette open.
   useEffect(() => {
     const handleKeyDown = (event) => {
       if (settingsOpen || paletteOpen) return;
-      // F20: top-bar chords — single unmodified keys while the launcher has
-      // focus (Ctrl+T shows *and* focuses it). Checked before the modifier
-      // bindings: a chord is a bare key, so it can never collide with them,
-      // and the early return keeps the top bar's own keys (arrows, Enter on a
-      // focused button) untouched — they are not chords. Stands down while a
-      // text entry inside/around the bar is being typed into.
+      // Typing into a field is not a shortcut press.
+      if (isTypingTarget(event.target) || isTypingTarget(document.activeElement)) return;
+      // Top-bar chords: bare keys while the launcher has focus; checked
+      // first so they never collide with modifier bindings.
       if (
         topBarRef.current &&
         topBarRef.current.contains(document.activeElement) &&
-        !isTextEntryTarget(document.activeElement)
+        !isTypingTarget(document.activeElement)
       ) {
-        // Escape while the top bar has focus hides it, exactly like a
-        // subsequent Ctrl+T close: hide + restore focus to the component that
-        // was in use before the bar opened. (An open shell menu consumes the
-        // first Escape in TopBar's window-capture handler.)
+        // Escape hides + restores focus (open shell menu eats the first).
         if (
           event.key === 'Escape' &&
           !event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey
@@ -994,8 +755,7 @@ const App = () => {
           event.preventDefault();
           event.stopPropagation();
           chordActionsRef.current[chordAction]?.();
-          // The bar is a transient launcher: the chord's action places focus
-          // (new tab, palette, settings) and the launcher closes behind it.
+          // Launcher closes behind the action.
           setIsTopBarVisible(false);
           return;
         }
@@ -1003,8 +763,6 @@ const App = () => {
       if (matchesBinding(event, settings.shortcuts.toggleTopBar)) {
         event.preventDefault();
         event.stopPropagation();
-        // Ctrl+T toggles the launcher. Opening lets TopBar focus its own root
-        // (arming the chords); hiding restores the previous component.
         toggleTopBar();
       } else if (matchesBinding(event, settings.shortcuts.openSettings)) {
         event.preventDefault();
@@ -1019,12 +777,10 @@ const App = () => {
         event.stopPropagation();
         addSplitTerminal();
       } else if (matchesBinding(event, settings.shortcuts.tabNext)) {
-        // F23: next tab within the focused tabset (wraps).
         event.preventDefault();
         event.stopPropagation();
         cycleTab(1);
       } else if (matchesBinding(event, settings.shortcuts.tabPrevious)) {
-        // F23: previous tab within the focused tabset (wraps).
         event.preventDefault();
         event.stopPropagation();
         cycleTab(-1);
@@ -1041,8 +797,6 @@ const App = () => {
         event.stopPropagation();
         closeActiveTab();
       } else if (
-        // F9: Ctrl+O — open a file in a new editor tab (the palette's
-        // "Open file…" flow). Global like the other app shortcuts.
         event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey &&
         event.key.toLowerCase() === 'o'
       ) {
@@ -1050,11 +804,8 @@ const App = () => {
         event.stopPropagation();
         openFileInEditor();
       } else if (
-        // F9: save the active editor tab. The tab's registered handler
-        // (EditorComponent) decides: file-backed → write back; plain
-        // in-memory → the Save As flow (dialog → bind → write). Terminals
-        // have no Ctrl+S action, so elsewhere the key passes through
-        // untouched (terminal shortcuts unaffected).
+        // Ctrl+S: registered handler decides (write back / Save As);
+        // terminals pass through untouched.
         event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey &&
         event.key.toLowerCase() === 's'
       ) {
@@ -1074,8 +825,7 @@ const App = () => {
     };
   }, [settings.shortcuts, settingsOpen, paletteOpen, addSplitTerminal, closeActiveTab, openFileInEditor, model, adjustQuakeHeight, cycleTab, isTopBarVisible, restoreLastFocus, toggleTopBar]);
 
-  // Tray menu "Settings" (roadmap F6): the tray is the always-reachable
-  // entry point while the TopBar — and its gear — is hidden by default.
+  // Tray menu "Settings" (reachable while the launcher is hidden).
   useEffect(() => {
     let cancelled = false;
     let unlisten;
@@ -1091,29 +841,16 @@ const App = () => {
     };
   }, []);
 
-  // Native Tauri drag-drop — positional file drop (#42). The native handler
-  // supplies real file paths (WebView2's HTML5 DnD gives none). Rather than
-  // always dropping into the active tabset, mirror the OS drag into
-  // FlexLayout's own drag engine so the user gets the same drop zones /
-  // edge-dock indicators as an internal tab drag, and the file lands where
-  // they release it.
-  //
-  // The OS drag emits no DOM mouse events, so `drag-over` positions become
-  // synthesised `mousemove`s and `drag-drop` becomes a `mouseup` (FlexLayout
-  // runs Actions.addNode at that target). The mirrored drag starts
-  // *synchronously* on `drag-enter` — awaiting the file read first lost
-  // every drop released before the IPC resolved — while the read runs in
-  // parallel as a validation gate (see fileDrag.js). The controller is
-  // created once: all adapters read refs / stable setters, so the event
-  // handlers below never re-subscribe on counter or model churn.
+  // Mirror native OS file drags into FlexLayout's drag engine (real paths,
+  // drop zones, release position). Start synchronously on drag-enter;
+  // the read runs in parallel as a validation gate. Created once.
   const fileDragControllerRef = useRef(null);
   if (!fileDragControllerRef.current) {
     fileDragControllerRef.current = createNativeFileDragController({
       readTextFile: (path) => window.electronAPI.readTextFile(path),
       allocateEditorId,
       seedEditorState: (editorId, path) => {
-        // Language-only (Bug 10): no `content` key, so EditorComponent
-        // does its own mount read for this file-backed tab.
+        // Language-only: EditorComponent does its own mount read.
         const nextStates = {
           ...editorStatesRef.current,
           [editorId]: { language: languageForFileName(path) || 'plaintext' },
@@ -1132,9 +869,7 @@ const App = () => {
         if (!layoutRef.current) return false; // layout not mounted yet
         try {
           layoutRef.current.addTabWithDragAndDrop(undefined, json, onDrop);
-          // Stop FlexLayout's HTML5 drag listeners (and their `_dragDepth`
-          // bookkeeping) from reacting to WebKitGTK's DOM drag events while
-          // the native mirror owns the drag (#42).
+          // Suppress HTML5 drag listeners while the native mirror owns it.
           suppressGlassDomDrag(DragDrop.instance);
           return true;
         } catch (e) {
@@ -1210,21 +945,15 @@ const App = () => {
               terminalId={id}
               shellId={config?.shellId}
               initialCwd={config?.cwd}
-              // #56: reactive per-terminal flag; a status-bar toggle
-              // re-renders this prop without remounting (key is the id).
+              // Reactive flag: status-bar toggle re-renders without remounting.
               initialSaveHistory={config?.saveHistory}
-              // Bug 7: disable the context-menu Split item while this
-              // terminal's tabset is maximized (a split there is a no-op).
-              // The factory runs on every Layout render (App re-renders on
-              // each model change), so this reads the live maximize state and
-              // re-enables by itself after a restore.
+              // Split is a no-op in a maximized tabset; factory re-runs per render.
               splitDisabled={isSplitBlocked(model, id)}
               onResize={(cols, rows) => handleTerminalResize(id, cols, rows)}
               onProcessExit={handleTerminalExitEvent}
               onSplitTerminal={() => addSplitTerminal(undefined, id)}
               onCloseTerminal={() => handleTerminalProcessExit(id)}
-              // #56: terminal context-menu toggle — same handler as the
-              // status-bar HST module (no duplicated persistence logic).
+              // Same handler as the status-bar HST module.
               onToggleSaveHistory={handleToggleTerminalHistory}
               // Ctrl+click file paths / OSC 8 file:// links in the output;
               // lands in the next tabset after this terminal's tabset.
@@ -1238,7 +967,7 @@ const App = () => {
         return (
           <Suspense fallback={<div className="editor-container" />}>
             <EditorComponent
-              key={id}
+              key={`${layoutGeneration}:${id}`}
               editorId={id}
               registerFocusable={registerFocusable}
               unregisterFocusable={unregisterFocusable}
@@ -1260,7 +989,7 @@ const App = () => {
         return (
           <Suspense fallback={<div className="spreadsheet-container" />}>
             <SpreadsheetComponent
-              key={id}
+              key={`${layoutGeneration}:${id}`}
               spreadsheetId={id}
               layoutRevision={layoutRevision}
               initialData={spreadsheetStates[id]?.data}
@@ -1274,11 +1003,8 @@ const App = () => {
         return <div>Unknown component: {component}</div>;
     }
   };
-  // #56: status-bar HST toggle. Flips the terminal tab's `saveHistory`
-  // config via updateNodeAttributes, which `handleModelChange` saves
-  // immediately (persisting across restarts). TerminalComponent reads
-  // the new prop reactively and starts/stops history without
-  // remounting the PTY.
+  // HST toggle: flip `saveHistory` via updateNodeAttributes (saved
+  // immediately); TerminalComponent reacts without remounting the PTY.
   const handleToggleTerminalHistory = (terminalId) => {
     if (!model) return;
     const node = model.getNodeById?.(terminalId);
@@ -1300,23 +1026,16 @@ const App = () => {
     if (!model) return;
     const node = model.getNodeById(terminalId);
     if (node) {
-      // F14: drop any external-change flag for the closing tab (the editor
-      // component unmounts and stops polling; the ref entry must not linger).
+      // Drop flags for the closing tab (editor unmounts; entries must not linger).
       delete externalChangeRef.current[terminalId];
-      // Dirty-buffer: same — drop any unsaved-changes flag for the closing tab.
       delete dirtyRef.current[terminalId];
-      // Close-focus fix: capture the parent tabset + selection state BEFORE the
-      // delete removes the node from the tree; `handleModelChange` consumes it
-      // to focus the tab flexlayout reveals in its place.
+      // Capture before delete; handleModelChange consumes it for focus.
       closeFocusRef.current = captureCloseFocusContext(model, terminalId);
       model.doAction(Actions.deleteTab(terminalId));
     }
   };
 
-  // F14: confirmation shown before closing a file-backed editor tab whose file
-  // changed on disk after it was opened. Resolves true when the close should
-  // proceed. A dialog failure fails safe (false → the tab stays open), so a
-  // broken dialog can never silently discard a stale view.
+  // Changed-on-disk close confirmation; dialog failure fails safe (false).
   const confirmExternalChangeClose = async (node) => {
     const name = node?.getName?.() || node?.getId?.() || 'the file';
     try {
@@ -1327,30 +1046,21 @@ const App = () => {
         { title: 'File changed on disk', kind: 'warning', okLabel: 'Close tab', cancelLabel: 'Keep open' }
       );
     } catch (e) {
-      console.error('F14: close confirmation failed:', e);
+      console.error('close confirmation failed:', e);
       return false;
     }
   };
 
-  // F14: true when the tab is a file-backed editor tab flagged as externally
-  // modified (its file changed on disk after the buffer was loaded).
+  // File-backed editor flagged as changed on disk.
   const isExternallyModifiedTab = (node) =>
     !!node && node.getComponent?.() === 'editor' && !!externalChangeRef.current[node.getId()];
 
-  // Dirty-buffer: true when the tab is a file-backed editor tab with unsaved
-  // buffer changes (the live buffer differs from the last load/save content).
+  // File-backed editor with unsaved buffer changes.
   const isDirtyTab = (node) =>
     !!node && node.getComponent?.() === 'editor' && !!dirtyRef.current[node.getId()];
 
-  // Dirty-buffer + F14: confirmation shown before closing a file-backed editor
-  // tab that has unsaved changes, a changed-on-disk file, or both. Resolves
-  // true when the close should proceed. The two flags are independent:
-  //   - dirty only      → unsaved-changes prompt.
-  //   - external only   → F14's changed-on-disk prompt (unchanged behaviour).
-  //   - both            → a combined prompt that mentions both (unsaved changes
-  //     lead — it is the user's own work at risk).
-  // A dialog failure fails safe (false → the tab stays open), matching F14, so
-  // a broken dialog can never silently discard unsaved work.
+  // Close confirmation for dirty / changed-on-disk / both; dialog failure
+  // fails safe (false). Unsaved changes lead the combined prompt.
   const confirmEditorTabClose = async (node) => {
     const id = node?.getId?.();
     const prompt = resolveEditorClosePrompt(
@@ -1358,7 +1068,7 @@ const App = () => {
       !!externalChangeRef.current[id]
     );
     if (prompt === 'none') return true; // nothing to confirm
-    if (prompt === 'external') return confirmExternalChangeClose(node); // F14 unchanged
+    if (prompt === 'external') return confirmExternalChangeClose(node);
     const name = node?.getName?.() || id || 'the file';
     let message;
     if (prompt === 'both') {
@@ -1381,28 +1091,19 @@ const App = () => {
         cancelLabel: 'Keep open',
       });
     } catch (e) {
-      console.error('dirty-buffer: close confirmation failed:', e);
+      console.error('close confirmation failed:', e);
       return false; // fail safe — keep the tab open
     }
   };
 
-  // F14 + dirty-buffer: flexlayout routes the tab close button through
-  // `layout.doAction`, which consults this `onAction` hook — returning
-  // `undefined` cancels the action. For a flagged (externally modified) or
-  // dirty (unsaved-changes) editor tab we cancel the immediate close, ask the
-  // user, and re-dispatch the very same action directly on the model if they
-  // confirm (a direct `model.doAction` bypasses `onAction`, so no re-entry).
-  // Every other action passes through untouched.
+  // Tab close button goes through `onAction`; returning `undefined` cancels.
+  // Dirty/flagged editors confirm, then re-dispatch directly (no re-entry).
   const handleLayoutAction = useCallback((action) => {
     if (action?.type === Actions.DELETE_TAB) {
       const id = action.data?.node;
-      // Close-focus fix: capture before flexlayout executes the delete — the
-      // node is gone from the tree by the time `onModelChange` runs. Covers the
-      // X button and the single-tab-stretch close. The confirm-redispatch below
-      // reuses this capture: the native dialog blocks any interleaving action,
-      // and every other delete re-captures before its own dispatch, so a stale
-      // capture (user cancelled) is never consumed.
-      closeFocusRef.current = captureCloseFocusContext(model, id);
+      // Capture before flexlayout executes the delete (node gone by onModelChange).
+      const captured = captureCloseFocusContext(model, id);
+      closeFocusRef.current = captured;
       const node = model?.getNodeById?.(id);
       if (isDirtyTab(node) || isExternallyModifiedTab(node)) {
         void (async () => {
@@ -1411,25 +1112,20 @@ const App = () => {
             delete externalChangeRef.current[id];
             delete dirtyRef.current[id];
             model?.doAction?.(action);
+          } else if (closeFocusRef.current === captured) {
+            // Cancelled: drop the capture (avoid stale consumption).
+            closeFocusRef.current = null;
           }
         })();
         return undefined; // cancel — the confirmation decides
       }
     }
     return action;
-    // `isDirtyTab`/`isExternallyModifiedTab`/`confirmEditorTabClose` read only
-    // the refs and the dialog plugin, so `model` is the only meaningful dep.
+    // Helpers read only refs/dialogs, so `model` is the only dep.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [model]);
 
-  // F14 + dirty-buffer: the tab indicators. flexlayout renders `iconFactory`'s
-  // node as the tab button's leading content (before the name), so the
-  // name = filename convention and the F13 rename-disable stay untouched.
-  // Two independent, visually distinct markers:
-  //   - dirty (unsaved changes): a blue ● — the user's own edits are at risk.
-  //   - external (F14, changed on disk): an amber ★ — the buffer may be stale.
-  // A tab that is BOTH shows both (the wrapper keeps them aligned); hiding one
-  // would lose information. Everything else renders nothing.
+  // Tab indicators: dirty = blue ●, changed-on-disk = amber ★; both can show.
   const iconFactory = useCallback((node) => {
     const dirty = isDirtyTab(node);
     const ext = isExternallyModifiedTab(node);
@@ -1465,12 +1161,11 @@ const App = () => {
         )}
       </>
     );
-    // `isDirtyTab`/`isExternallyModifiedTab` read only the refs, so the stable
-    // closure sees fresh state; the tick re-render refreshes the star.
+    // Helpers read only refs; tick re-render refreshes the indicators.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // F5: dismiss one exit toast.
+  // Dismiss one exit toast.
   const dismissExitToast = useCallback((toastId) => {
     setExitToasts((prev) => prev.filter((t) => t.id !== toastId));
   }, []);
@@ -1485,17 +1180,13 @@ const App = () => {
       { id: exitToastSeq.current, name, detail },
     ]);
   };
-  // Keep the native file-drag controller's toast adapter current (it is
-  // created once, above, before this definition exists).
+  // Keep the controller's toast adapter current (created once, above).
   useEffect(() => {
     showToastRef.current = showToast;
   });
 
-  // F5: unexpected process exit. The `terminal-exit` event fires only for
-  // this case — explicit closes (context menu, shortcut) set the backend
-  // `closing` flag, which suppresses the event (session.rs `emit_exit`) — so
-  // every event here gets a toast. The tab name is captured before the node
-  // is removed; the toast lives at app level, independent of tab removal.
+  // Unexpected exit only (explicit closes suppress the event); toast
+  // lives at app level, independent of tab removal.
   const handleTerminalExitEvent = (terminalId, exitCode) => {
     const name = model?.getNodeById(terminalId)?.getName?.() || terminalId;
     handleTerminalProcessExit(terminalId);
@@ -1505,27 +1196,21 @@ const App = () => {
   };
 
   const addNewTerminal = async (shellId = null, explicitCwd = null, { nextTabset = false } = {}) => {
-    // F1: inherit the active terminal's cwd when it reports one (see
-    // addSplitTerminal); null → home, the pre-F1 behaviour. An explicit
-    // cwd (CLI `flexterm <dir>` / `--cwd`) wins over inheritance.
-    // `nextTabset` (CLI only) places the tab in the next tabset instead
-    // of the active one; see addTabToNextTabset.
+    // Inherit active cwd (explicit wins; null → home). CLI `nextTabset`
+    // places the tab in the next tabset.
+    const terminalId = allocateTerminalId();
     const cwd = explicitCwd || (await getActiveTerminalCwd());
-    const newCounter = terminalCounter + 1;
-    setTerminalCounter(newCounter);
-    // F21: focus the new terminal once it is ready.
-    requestFocus(`terminal-${newCounter}`);
+    // Focus once ready.
+    requestFocus(terminalId);
 
     const chosenShell = shellId || settings.defaultShell;
     const tab = {
       type: 'tab',
       name: nextTerminalTabName(chosenShell),
       component: 'terminal',
-      id: `terminal-${newCounter}`
+      id: terminalId
     };
-    // Honour an explicit shell command (POV) or the configured default (D23);
-    // no shellId means the backend picks the first available shell. #56:
-    // saveHistory is always stamped explicitly from the global default.
+    // `saveHistory` always stamped explicitly from the global default.
     const config = { saveHistory: saveHistoryForNewTerminal(settings) };
     if (chosenShell) config.shellId = chosenShell;
     if (cwd) config.cwd = cwd;
@@ -1539,46 +1224,40 @@ const App = () => {
   };
 
   const addNewEditor = () => {
-    const newCounter = editorCounter + 1;
-    setEditorCounter(newCounter);
-    // F21: focus the new editor once Monaco is ready.
-    requestFocus(`editor-${newCounter}`);
+    const editorId = allocateEditorId();
+    // Focus once Monaco is ready.
+    requestFocus(editorId);
 
     layoutRef.current.addTabToActiveTabSet({
       type: 'tab',
-      // F22: layout-derived name — "Editor" when no other editor tab is on
-      // the layout; "Editor 2"/" 3" … only when that name is taken. The id
-      // stays counter-based (uniqueness); the name reflects the layout.
+      // Layout-derived name; id stays counter-based for uniqueness.
       name: nextGenericTabName('editor', getComponentTabNames('editor')),
       component: 'editor',
-      id: `editor-${newCounter}`
+      id: editorId
     });
   };
 
   const addNewSpreadsheet = () => {
-    const newCounter = spreadsheetCounter + 1;
-    setSpreadsheetCounter(newCounter);
-    // F21: focus the new spreadsheet once it is ready.
-    requestFocus(`spreadsheet-${newCounter}`);
+    const spreadsheetId = allocateSpreadsheetId();
+    // Focus once ready.
+    requestFocus(spreadsheetId);
 
     layoutRef.current.addTabToActiveTabSet({
       type: 'tab',
-      // F22: layout-derived name, same scheme as the editor above.
+      // Same layout-derived naming as the editor.
       name: nextGenericTabName('spreadsheet', getComponentTabNames('spreadsheet')),
       component: 'spreadsheet',
-      id: `spreadsheet-${newCounter}`
+      id: spreadsheetId
     });
   };
 
-  // CLI (`flexterm <file>[:line]` / `<dir>`): the backend queues open
-  // requests from first-launch argv and from second launches forwarded
-  // by the single-instance plugin (src-tauri/src/cli.rs). Drain once on
-  // mount (covers first launch) and again on each `flexterm-open-requests`
-  // ping; `takePendingOpens` is idempotent, so the two drains never
-  // double-open. Handlers go through refs so the mount-once effect always
-  // calls the freshest `openFilePathInEditor` / `addNewTerminal`.
+  // CLI open requests queue in the backend; drain on mount, on each ping,
+  // and on first readiness. `takePendingOpens` is idempotent. Refs keep
+  // the mount-once effect calling the freshest handlers.
   const handlePendingOpensRef = useRef(null);
   handlePendingOpensRef.current = async () => {
+    // Gate on readiness: no tabset / null layout before model + settings.
+    if (!modelRef.current || !settingsReadyRef.current) return;
     let res;
     try {
       res = await window.electronAPI.takePendingOpens();
@@ -1587,16 +1266,18 @@ const App = () => {
       return;
     }
     for (const request of res?.requests ?? []) {
-      // Placement: typed inside a FlexTerm-spawned shell (`fromInside`,
-      // detected via the inherited FLEXTERM_BIN marker) → next tabset;
-      // typed in any other terminal → the active / last-active tabset.
-      const nextTabset = request.fromInside === true;
-      if (request.kind === 'file') {
-        await openFilePathInEditor(request.path, { line: request.line ?? null, nextTabset });
-      } else if (request.kind === 'terminal') {
-        await addNewTerminal(request.shell ?? null, request.cwd, { nextTabset });
-      } else if (request.kind === 'error') {
-        showToast('flexterm', request.message);
+      try {
+        // `fromInside` (inherited FLEXTERM_BIN) → next tabset, else active.
+        const nextTabset = request.fromInside === true;
+        if (request.kind === 'file') {
+          await openFilePathInEditor(request.path, { line: request.line ?? null, nextTabset });
+        } else if (request.kind === 'terminal') {
+          await addNewTerminal(request.shell ?? null, request.cwd, { nextTabset });
+        } else if (request.kind === 'error') {
+          showToast('flexterm', request.message);
+        }
+      } catch (e) {
+        console.warn('CLI: open request failed, continuing:', e);
       }
     }
   };
@@ -1614,9 +1295,19 @@ const App = () => {
       unlisten?.();
     };
   }, []);
+  // Re-drain when readiness first arrives (mount drain may have been early).
+  const cliReadyRef = useRef(false);
+  useEffect(() => {
+    const ready = Boolean(settingsReady && model);
+    if (ready && !cliReadyRef.current) {
+      cliReadyRef.current = true;
+      handlePendingOpensRef.current?.();
+    } else if (!ready) {
+      cliReadyRef.current = false;
+    }
+  }, [settingsReady, model]);
 
-  // Top-bar launch actions. A successful add/placement dismisses the
-  // launcher; the new (or dropped) component takes focus as usual.
+  // Launch actions dismiss the launcher; the new component takes focus.
   const handleTopBarAddComponent = (componentType) => {
     setIsTopBarVisible(false);
     if (componentType === 'terminal') addNewTerminal();
@@ -1634,20 +1325,9 @@ const App = () => {
     setSettingsOpen(true);
   };
 
-  // ---------------------------------------------------------------------------
-  // Top bar → layout drag on mouse events.
-  //
-  // The top bar's component/shell entries support click-to-add and
-  // drag-to-place. HTML5 drag events are unavailable with the native Tauri
-  // drag-drop handler, so we drive FlexLayout's own mouse-based drag engine.
-  //
-  // A plain click (no movement) must still add the component, but FlexLayout's
-  // `addTabWithDragAndDrop` starts its drag immediately with no start position
-  // and no click callback. Record the mousedown and only hand off once the
-  // pointer passes the same 5px threshold FlexLayout uses; a mouseup before
-  // that is a click. `newTabJson` stays unset on the click path, so a stale
-  // drag JSON can never hijack a later FlexLayout tab reorder.
-  // ---------------------------------------------------------------------------
+  // Click-to-add / drag-to-place via FlexLayout's mouse drag engine
+  // (HTML5 drag is unavailable with native drag-drop). Hand off only
+  // past the 5px threshold; a mouseup before that is a click.
   const cancelDeferredDrag = () => {
     const pending = deferredDragRef.current;
     if (!pending) return;
@@ -1658,8 +1338,7 @@ const App = () => {
 
   const startDeferredDrag = (e, buildDrag, onClickAction) => {
     if (e.button !== 0) return; // left button only; let right/middle behave normally
-    // The buttons are user-select:none, but suppress the default mousedown
-    // behaviour too so no text selection / native drag can start.
+    // Suppress default mousedown so no text selection / native drag starts.
     e.preventDefault();
     cancelDeferredDrag(); // a new mousedown supersedes any pending drag
     const startX = e.clientX;
@@ -1685,51 +1364,39 @@ const App = () => {
     document.addEventListener('mouseup', onMouseUp);
   };
 
-  // Tab JSON for a dragged top-bar component button. Mirrors the click paths
-  // (addNewTerminal/addNewEditor/addNewSpreadsheet): counter-based id,
-  // layout-derived name, default shell honoured for terminals. The name is
-  // computed here (drag start) rather than at drop time — a single-pointer
-  // drag cannot change the layout between the two.
+  // Drag tab JSON mirrors the click paths; name computed at drag start.
   const buildComponentDragJson = (componentType) => {
     let json;
     if (componentType === 'terminal') {
-      const newCounter = terminalCounter + 1;
-      setTerminalCounter(newCounter);
       json = {
         type: 'tab',
         name: nextTerminalTabName(settings.defaultShell),
         component: 'terminal',
-        id: `terminal-${newCounter}`,
+        id: allocateTerminalId(),
       };
-      // #56: always stamp saveHistory from the global default.
       json.config = { saveHistory: saveHistoryForNewTerminal(settings) };
       if (settings.defaultShell) {
         json.config.shellId = settings.defaultShell;
       }
     } else if (componentType === 'editor') {
-      const newCounter = editorCounter + 1;
-      setEditorCounter(newCounter);
       json = {
         type: 'tab',
         name: nextGenericTabName('editor', getComponentTabNames('editor')),
         component: 'editor',
-        id: `editor-${newCounter}`,
+        id: allocateEditorId(),
       };
     } else {
-      const newCounter = spreadsheetCounter + 1;
-      setSpreadsheetCounter(newCounter);
       json = {
         type: 'tab',
         name: nextGenericTabName('spreadsheet', getComponentTabNames('spreadsheet')),
         component: 'spreadsheet',
-        id: `spreadsheet-${newCounter}`,
+        id: allocateSpreadsheetId(),
       };
     }
     return {
       json,
       onDrop: (node) => {
-        // F21: focus the dropped component once it is ready. `node` is
-        // undefined when the drag was cancelled.
+        // Focus the dropped component once ready (undefined = cancelled).
         if (node?.getId?.()) {
           requestFocus(node.getId());
           setIsTopBarVisible(false);
@@ -1740,15 +1407,12 @@ const App = () => {
 
   // Shell entry drag: a terminal tab bound to the dragged shell.
   const buildShellDragJson = (shell) => {
-    const newCounter = terminalCounter + 1;
-    setTerminalCounter(newCounter);
     return {
       json: {
         type: 'tab',
         name: nextTerminalTabName(shell.id),
         component: 'terminal',
-        id: `terminal-${newCounter}`,
-        // #56: shell drags are new terminals too — global default.
+        id: allocateTerminalId(),
         config: terminalConfigWithSaveHistory({ shellId: shell.id }, saveHistoryForNewTerminal(settings)),
       },
       onDrop: (node) => {
@@ -1773,11 +1437,7 @@ const App = () => {
     startDeferredDrag(e, () => buildShellDragJson(shell), () => handleTopBarAddShell(shell));
   };
 
-  // F20: wire the top-bar chord actions. Assigned every render (after the
-  // handlers above exist) into the ref the keydown effect reads, so the effect
-  // — defined earlier in the file — never hits a TDZ dep-array reference. The
-  // chord map itself (which key → which action) is fixed in
-  // `TOPBAR_CHORDS` (platform/shortcuts.js).
+  // Chord actions via ref (assigned after handlers exist; effect reads ref).
   chordActionsRef.current = {
     newTerminal: addNewTerminal,
     newEditor: addNewEditor,
@@ -1787,12 +1447,8 @@ const App = () => {
     openCommandPalette: () => setPaletteOpen(true),
   };
 
-  // F8: command palette entries, rebuilt each render so tab jumps and
-  // handlers are always current. Tab jumps reuse the same `selectTab` action
-  // a tab click dispatches (works across tabsets); the SELECT_TAB model change
-  // (handleModelChange) focuses the component on the target tab — the single
-  // funnel shared with mouse-click tab switching and the Ctrl+Tab cycle. The
-  // rest call the existing handlers verbatim — no duplicated logic.
+  // Palette entries rebuilt each render; tab jumps reuse `selectTab`
+  // (handleModelChange focuses the target through the shared funnel).
   const collectTabJumps = () => {
     const jumps = [];
     model?.visitNodes?.((node) => {
@@ -1804,10 +1460,7 @@ const App = () => {
         id: `jump-${id}`,
         label: `Jump to: ${name}`,
         run: () => {
-          // Tab-click focus fix: the SELECT_TAB model change focuses the
-          // component on this tab (the palette has already closed by the time
-          // `run` executes, so there is no input to steal focus back from). No
-          // explicit focusComponent here — that would focus twice.
+          // SELECT_TAB model change focuses the target; no explicit focus.
           model.doAction(Actions.selectTab(id));
         },
       });
@@ -1815,12 +1468,8 @@ const App = () => {
     return jumps;
   };
 
-  // Bug 7: the palette's "Split terminal" entry splits the active tabset
-  // (`addSplitTerminal()` with no target). While that tabset is maximized the
-  // split is a no-op (addSplitTerminal guards it), so the entry is omitted —
-  // it reappears on restore. Computed per render (the list is rebuilt each
-  // render, and App re-renders on every model change) so it tracks the live
-  // maximize state with no stale memo.
+  // Omit Split while the active tabset is maximized (a no-op there);
+  // per-render so it tracks live maximize state.
   const splitBlocked = isTabsetMaximized(model, model?.getActiveTabset?.()?.getId?.());
 
   const paletteCommands = [
@@ -1832,15 +1481,13 @@ const App = () => {
     },
     { id: 'open-settings', label: 'Open settings', run: () => setSettingsOpen(true) },
     { id: 'new-terminal', label: 'New terminal', run: () => addNewTerminal() },
-    // Every available shell also gets a first-class creation command here;
-    // the top bar offers the same list in its Shell picker.
+    // One creation command per available shell (TopBar picker has the same list).
     ...availableShells.map((shell) => ({
       id: `new-terminal-${shell.id}`,
       label: `New terminal · ${shell.name}`,
       run: () => addNewTerminal(shell.id),
     })),
-    // Bug 7: omitted while the active tabset is maximized (the split would be
-    // a no-op); reappears on restore.
+    // Omitted while maximized; reappears on restore.
     ...(splitBlocked ? [] : [
       { id: 'split-terminal', label: 'Split terminal', run: () => addSplitTerminal() },
     ]),
@@ -1848,26 +1495,19 @@ const App = () => {
     { id: 'new-editor', label: 'New editor', run: () => addNewEditor() },
     { id: 'open-file', label: 'Open file…', run: () => openFileInEditor() },
     { id: 'new-spreadsheet', label: 'New spreadsheet', run: () => addNewSpreadsheet() },
-    // Quit: same path as the tray's Quit and the top-bar ✕ — window_control
-    // ("close") closes the main window; the run loop then tears the PTYs down,
-    // flushes the config and exits the process (lib.rs WindowEvent::Destroyed).
+    // Single guarded quit path (dirty prompt + flush + `confirm_app_close`).
     {
       id: 'quit',
       label: 'Quit',
-      run: () => window.electronAPI?.windowControl?.('close'),
+      run: () => requestQuitRef.current?.(),
     },
   ];
 
-  // ── Layout persistence ─────────────────────────────────────────────────
-  // Per-keystroke updates (editor content, spreadsheet cells) used to
-  // serialize and save the whole layout JSON on every keystroke. They now
-  // schedule a trailing save (250 ms) that rebuilds the JSON at flush time
-  // from the latest state. Structural changes via onModelChange (tab
-  // add/move/close) stay immediate — they are rare, and losing one would be
-  // a real regression. Pending saves are also flushed on unmount and on
-  // pagehide (app quit / navigation) so the last keystroke is not lost.
+  // Keystroke updates debounce into a trailing 250 ms save; structural
+  // changes save immediately. Pending saves flush on unmount / pagehide.
   const saveTimerRef = useRef(null);
   const saveNowRef = useRef(null);
+  const flushPendingSaveRef = useRef(null);
 
   const buildLayoutJson = useCallback((currentModel) => {
     const jsonOutput = currentModel.toJson();
@@ -1876,14 +1516,8 @@ const App = () => {
       if (nodeJson.type === 'tab') {
         if (nodeJson.component === 'editor') {
           const editorState = editorStatesRef.current[nodeJson.id];
-          // Bug 10: the pure persist transform (platform/editorLayoutState.js).
-          // File-backed tabs keep `filePath` and persist the effective language
-          // as `editorLanguage` (chosen dropdown value, else the extension
-          // fallback) while `editorContent` stays out of the layout — content
-          // lives in the file (R10 write amplification), and a stale legacy
-          // `editorContent` is stripped. In-memory tabs keep persisting
-          // {editorContent, editorLanguage}; a tab with no state entry is left
-          // untouched (undefined → no config write).
+          // File-backed: language only (content lives in the file); legacy
+          // `editorContent` stripped. In-memory keeps content + language.
           const nextConfig = editorConfigForLayout(nodeJson.config, editorState);
           if (nextConfig !== undefined) {
             nodeJson.config = nextConfig;
@@ -1897,8 +1531,6 @@ const App = () => {
             };
           }
         }
-        // Note: shellId is already in the config from when we create the
-        // terminal — it is preserved from creation, nothing to do here.
       }
       if (nodeJson.children) {
         nodeJson.children.forEach(updateNodeInJson);
@@ -1910,24 +1542,22 @@ const App = () => {
     } else if (jsonOutput.layout) {
       updateNodeInJson(jsonOutput.layout);
     }
-    // P6: keep the app's global options in the saved file (see the constant
-    // above — an empty `global: {}` would drop them on the next load).
+    // Re-apply global options (an empty `global: {}` would drop them).
     return withGlobalOptions(jsonOutput);
   }, []);
 
-  const saveNow = useCallback(() => {
-    if (model && window.electronAPI && window.electronAPI.saveLayout) {
-      window.electronAPI.saveLayout(buildLayoutJson(model));
+  const saveNow = useCallback(async () => {
+    if (!model || !window.electronAPI?.saveLayout) return;
+    try {
+      await window.electronAPI.saveLayout(buildLayoutJson(model));
+    } catch (e) {
+      console.error('Layout save failed:', e);
     }
   }, [model, buildLayoutJson]);
 
-  // F10: layout presets. Save snapshots the current layout (the same JSON
-  // the debounced autosave writes); apply swaps the FlexLayout model through
-  // the startup load path and persists the applied layout, so the next
-  // launch restores it even without a further structural change (a pure
-  // `setModel` swap does not trigger `onModelChange`). Duplicate preset
-  // names overwrite (map semantics, documented). Terminals in the old
-  // layout close with the swap — expected.
+  // Presets: save snapshots current layout; apply swaps the model and
+  // persists it (a pure `setModel` swap triggers no onModelChange).
+  // Duplicate names overwrite. Old terminals close with the swap.
   const handleSavePreset = useCallback(async (name) => {
     if (!model || !window.electronAPI?.savePreset) {
       return { ok: false, error: 'No layout available' };
@@ -1936,15 +1566,25 @@ const App = () => {
     return res?.success ? { ok: true } : { ok: false, error: res?.error ?? 'Save failed' };
   }, [model, buildLayoutJson]);
 
-  const handleApplyPreset = useCallback((layoutJson) => {
+  // Shared dirty guard: prompt per dirty editor; any cancel aborts all.
+  const confirmDiscardDirtyTabs = async () => {
+    for (const editorId of dirtyEditorIds(dirtyRef.current)) {
+      const node = modelRef.current?.getNodeById?.(editorId);
+      if (node && !(await confirmEditorTabClose(node))) return false;
+    }
+    return true;
+  };
+
+  const handleApplyPreset = useCallback(async (layoutJson) => {
+    if (!(await confirmDiscardDirtyTabs())) return false;
+    await flushPendingSaveRef.current?.();
     applyLayoutJson(layoutJson);
-    // P6: same global-option merge as the autosave path, so a preset saved
-    // before the fix does not re-introduce an empty `global: {}`.
+    // Same global-option merge as the autosave path.
     window.electronAPI?.saveLayout?.(withGlobalOptions(layoutJson));
+    return true;
   }, [applyLayoutJson]);
 
-  // Keep the latest `saveNow` reachable from the stable timer/pagehide
-  // callbacks without re-subscribing them on every model change.
+  // Latest `saveNow` for stable timer/pagehide callbacks.
   useEffect(() => {
     saveNowRef.current = saveNow;
   }, [saveNow]);
@@ -1957,12 +1597,67 @@ const App = () => {
     }, 250);
   }, []);
 
-  const flushPendingSave = useCallback(() => {
+  const flushPendingSave = useCallback(async () => {
     if (saveTimerRef.current) {
       clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
     }
-    saveNowRef.current?.();
+    await saveNowRef.current?.();
+  }, []);
+
+  useEffect(() => {
+    flushPendingSaveRef.current = flushPendingSave;
+  }, [flushPendingSave]);
+
+  // Single guarded close path (palette Quit + `app-close-requested`):
+  // prompt per dirty editor, flush, then confirm with the backend.
+  // In-flight flag collapses concurrent requests; `closeConfirmedRef`
+  // skips straight to confirming on re-emit.
+  const quitInFlightRef = useRef(false);
+  const closeConfirmedRef = useRef(false);
+  const confirmCloseWithBackend = async () => {
+    try {
+      const res = await invoke('confirm_app_close');
+      if (res?.success === false) throw new Error(res?.error || 'confirm_app_close failed');
+      return true;
+    } catch {
+      // Fallback if the backend command is absent.
+      await window.electronAPI?.windowControl?.('close');
+      return false;
+    }
+  };
+  const requestAppQuit = async () => {
+    if (quitInFlightRef.current) return;
+    quitInFlightRef.current = true;
+    try {
+      if (closeConfirmedRef.current) {
+        await confirmCloseWithBackend();
+        return;
+      }
+      if (!(await confirmDiscardDirtyTabs())) return;
+      await flushPendingSave();
+      closeConfirmedRef.current = true;
+      await confirmCloseWithBackend();
+    } finally {
+      quitInFlightRef.current = false;
+    }
+  };
+  requestQuitRef.current = requestAppQuit;
+
+  // Native close is prevented; confirming here actually closes.
+  useEffect(() => {
+    let cancelled = false;
+    let unlisten;
+    listen('app-close-requested', () => {
+      if (!cancelled) requestQuitRef.current?.();
+    }).then((fn) => {
+      if (cancelled) fn();
+      else unlisten = fn;
+    });
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
   }, []);
 
   useEffect(() => {
@@ -1973,73 +1668,47 @@ const App = () => {
     };
   }, [flushPendingSave]);
 
+  // Last-resort guard for webview closes bypassing the intercept.
+  useEffect(() => {
+    const onBeforeUnload = (event) => {
+      if (dirtyEditorIds(dirtyRef.current).length > 0) {
+        event.preventDefault();
+        event.returnValue = '';
+      }
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, []);
+
   const handleModelChange = (newModel, action) => {
-    // Bug A: SET_ACTIVE_TABSET is runtime focus state (which part the add
-    // paths / tab cycling target), not a layout change — the active tabset is
-    // not part of the serialised layout (Model.toJson emits global/borders/
-    // layout only), so there is nothing to persist and no structural change to
-    // re-traverse. The focus-cycle sync dispatches this on every alt+arrow, so
-    // skip the save + `layoutRevision` bump to avoid a wasteful layout write
-    // per focus change — but DO bump the lightweight `focusRevision` so the
-    // status bar refreshes immediately (#55 follow-up; before the poll
-    // removal the 500 ms interval masked this). Real structural changes
-    // (add/close/move/…) still save.
+    // SET_ACTIVE_TABSET is focus-only (not serialised): bump
+    // `focusRevision` for the status bar, skip save + `layoutRevision`.
     if (isFocusOnlyModelChange(action, Actions.SET_ACTIVE_TABSET)) {
       setFocusRevision((prev) => prev + 1);
       return;
     }
-    // Close-focus fix: a tab was deleted — move focus to the tab flexlayout
-    // revealed in its place. Both close paths funnel through here (Ctrl+W via
-    // direct `model.doAction`, X button via flexlayout's `layout.doAction`), so
-    // this single consumer covers both. The capture ran just before the delete
-    // (the node is gone from the tree now); `resolveCloseFocusTarget` returns
-    // null when there is nothing to focus — the closed tab was not the
-    // selection (selection unchanged → focus stays put), or no component
-    // remains at all (last tab of the only tabset). When the closed tab was
-    // the LAST of its tabset (tabset gone/empty, nothing revealed), the
-    // resolver falls back to a remaining component — the nearest surviving
-    // sibling tabset's selected tab, else the first remaining one in visit
-    // order — so focus is not lost (2026-12-18 follow-up).
+    // Delete: focus the tab flexlayout revealed, or fall back to a
+    // remaining component when the tabset emptied. Both close paths
+    // funnel here.
     if (action?.type === Actions.DELETE_TAB) {
       const ctx = closeFocusRef.current;
       closeFocusRef.current = null;
       const targetId = resolveCloseFocusTarget(newModel, ctx);
       if (targetId) {
-        // `focusComponent` handles both the mounted-but-hidden (revisit) and
-        // the not-yet-mounted (first visit) case — React has not committed the
-        // selection re-render yet, so it defers across frames (rAF retry /
-        // requestFocus mark), same as the Ctrl+Tab cycle.
         focusComponent(targetId);
-        // Bug A invariant: the active tabset follows keyboard focus. No-op when
-        // the tabset is already active (the Ctrl+W case).
         handleFocusChange(targetId);
       }
     }
-    // Tab-click focus fix: a tab was selected — by a mouse click on the tab
-    // button, by the Ctrl+Tab cycle, or by the palette's "Jump to" (all three
-    // dispatch Actions.selectTab, so this is the single funnel). Focus the
-    // component inside the selected tab so the user can type immediately.
-    // flexlayout already set the active tabset to the clicked tab's tabset
-    // (SELECT_TAB sets _activeTabSet), so the bug-A invariant holds with no
-    // extra wiring; focusComponent no-ops when the component is already
-    // focused. Falls through to the save/revision bump below (the selection is
-    // part of the serialized layout).
+    // Select: focus the component in the selected tab (click, Ctrl+Tab,
+    // palette Jump all dispatch `selectTab` — single funnel).
     if (action?.type === Actions.SELECT_TAB) {
       const targetId = resolveTabFocusTarget(newModel, action);
       if (targetId) {
         focusComponent(targetId);
       }
     }
-    // Focus-after-move fix (BACKLOG bug 4): a drag-move selects the moved tab
-    // and activates the destination tabset *inside* flexlayout's drop handler
-    // (`TabSetNode.drop` → `_setSelected` / `Model._setActiveTabset` are plain
-    // field mutations), so this hook never sees a SELECT_TAB for it and the
-    // moved component never receives focus — the user lands on the new position
-    // but must click into the component before they can type. MOVE_NODE is the
-    // only action a drag-move dispatches, so focus the moved component here.
-    // `focusComponent` no-ops when it already has focus; `handleFocusChange`
-    // is a no-op when the destination tabset is already active (flexlayout's
-    // drop already set it) and syncs it otherwise (bug-A invariant).
+    // Drag-move: flexlayout mutates selection/tabset inside its drop
+    // handler (no SELECT_TAB), so focus the moved component here.
     if (action?.type === Actions.MOVE_NODE) {
       const targetId = resolveMoveFocusTarget(newModel, action);
       if (targetId) {
@@ -2047,19 +1716,8 @@ const App = () => {
         handleFocusChange(targetId);
       }
     }
-    // Maximize/restore focus fix (BACKLOG bug 6): clicking a tabset's maximize
-    // button (or double-clicking its header) dispatches MAXIMIZE_TOGGLE — the
-    // only action a toggle dispatches (flexlayout sets/clears its maximized
-    // tabset as plain field mutations, no nested SELECT_TAB), so the tab-click
-    // funnel never runs and the button click leaves DOM focus on the toolbar
-    // button: after both maximize and restore the affected component is left
-    // without keyboard focus. The focus target is the toggled tabset's selected
-    // tab — the component that is (again) the visible one — in both directions.
-    // `focusComponent` no-ops when it already has focus; `handleFocusChange`
-    // is a no-op when the tabset is already active (flexlayout sets the active
-    // tabset on maximize and leaves it on restore) and syncs it otherwise
-    // (bug-A invariant). Falls through to the save/revision bump below (the
-    // maximized state is part of the serialized layout).
+    // Maximize/restore: field mutations, no SELECT_TAB; focus the
+    // toggled tabset's selected tab in both directions.
     if (action?.type === Actions.MAXIMIZE_TOGGLE) {
       const targetId = resolveMaximizeFocusTarget(newModel, action);
       if (targetId) {
@@ -2067,7 +1725,7 @@ const App = () => {
         handleFocusChange(targetId);
       }
     }
-    // Structural change: save immediately (see note above).
+    // Structural change: save immediately.
     if (model && window.electronAPI && window.electronAPI.saveLayout) {
       window.electronAPI.saveLayout(buildLayoutJson(newModel));
     }
@@ -2076,16 +1734,10 @@ const App = () => {
   };
 
   const handleEditorContentChange = (editorId, content) => {
-    // F9: file-backed tabs keep their content in the file — no state churn,
-    // no debounced layout save per keystroke (R10). The editor's own state
-    // already holds the text; Ctrl+S writes it to disk.
+    // File-backed tabs keep content in the file; no save per keystroke.
     if (model?.getNodeById(editorId)?.getConfig?.()?.filePath) return;
-    // Keystrokes update the ref only: `editorStates` state is read solely
-    // for `initialContent`/`initialLanguage` at mount, and the editor's
-    // sync effect guards on `!== code`, so a re-render must not re-feed
-    // stale content. `buildLayoutJson` reads the ref at save flush time,
-    // so the debounced save still captures the latest text. (The open-file
-    // seeds above keep `setEditorStates` — they must mount with content.)
+    // Ref only: state is read solely at mount; re-rendering would re-feed
+    // stale content. `buildLayoutJson` reads the ref at save flush time.
     editorStatesRef.current = {
       ...editorStatesRef.current,
       [editorId]: {
@@ -2097,19 +1749,9 @@ const App = () => {
   };
 
   const handleEditorLanguageChange = (editorId, language) => {
-    // Base on the ref, not React state: the keystroke path no longer
-    // updates `editorStates`, so building from state here would clobber
-    // the ref's freshest content with the stale snapshot.
-    // Bug 9: never fabricate `content` for a tab that has no entry. A
-    // restored file-backed tab's entry is language-only (`buildLayoutJson`
-    // stores `filePath` + `editorLanguage`, never content — R10), and the old
-    // `{ content: '' }` default fed an empty `initialContent` into
-    // EditorComponent's sync effect, wiping the live buffer and the dirty
-    // baseline. `mergeLanguageState` preserves an existing entry's content and
-    // creates a language-only entry otherwise (see
-    // platform/initialContentSync.js). Bug 10: the merged language is what
-    // `buildLayoutJson` persists as `config.editorLanguage`, so the dropdown
-    // choice survives restarts.
+    // Base on the ref (keystrokes don't update state). Never fabricate
+    // `content`: file-backed entries are language-only, and an empty
+    // default would wipe the live buffer. Persisted as `editorLanguage`.
     const newEditorStates = {
       ...editorStatesRef.current,
       [editorId]: mergeLanguageState(editorStatesRef.current[editorId], language),
@@ -2126,9 +1768,7 @@ const App = () => {
       return;
     }
 
-    // Compare against the cached last-persisted JSON only. Fall back to
-    // stringifying the previous data once if the cache has no entry yet
-    // (e.g. a spreadsheet seeded without going through the load path).
+    // Compare against cached JSON; stringify previous once if uncached.
     const cachedJson = spreadsheetJsonRef.current[spreadsheetId];
     const previousJson = cachedJson ?? (previousData ? JSON.stringify(previousData) : '');
     const nextJson = JSON.stringify(normalizedData);
@@ -2168,6 +1808,11 @@ const App = () => {
         </Suspense>
       )}
       <div className="workspace-frame">
+        {layoutLoadError && !model && (
+          <div className="layout-load-error" role="alert" style={{ padding: 16 }}>
+            Failed to load the saved layout: {layoutLoadError}
+          </div>
+        )}
         <div className="layout-container">
           {model && (
             <Layout
@@ -2181,15 +1826,8 @@ const App = () => {
             />
           )}
         </div>
-        {/* F17: one-line status bar — focused terminal's pwd, or a
-            file-backed editor tab's file path (+ dirty dot). Empty for
-            other focus. Lazy like the top bar so the main chunk stays
-            lean; renders the same empty bar while unloaded. `layoutRevision`
-            (bug 12) re-runs its refresh on structural model changes — tab
-            click/select, tab close, move, maximize — so the dirty dot clears
-            immediately when focus leaves a dirty editor. `focusRevision`
-            (#55 follow-up) re-runs it on SET_ACTIVE_TABSET focus moves
-            (alt+arrow, click into a component) without a layout save. */}
+        {/* Lazy; `layoutRevision`/`focusRevision` refresh it on structural
+            and focus-only changes respectively. */}
         <Suspense fallback={<footer className="status-bar" aria-label="Status bar" />}>
           <StatusBar
             model={model}
@@ -2211,8 +1849,7 @@ const App = () => {
           />
         </Suspense>
       )}
-      {/* F8: always mounted (renders null while closed) so the chunk is
-          warm before Ctrl+Shift+P; works with the TopBar hidden. */}
+      {/* Always mounted (null while closed) so the chunk is warm. */}
       <Suspense fallback={null}>
         <CommandPalette
           open={paletteOpen}

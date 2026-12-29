@@ -1,6 +1,4 @@
-// Unit tests for the F14 external-change detection helper. Pure logic only —
-// the mtime comparison that decides whether a file-backed editor tab is
-// flagged as "changed on disk".
+// Mtime comparison deciding the "changed on disk" flag.
 
 import { describe, it, expect } from 'vitest';
 import {

@@ -1,40 +1,35 @@
-//! Application preferences (plan §7 "After M6" backlog, decision D23).
-//!
-//! Persisted under the `settings` key of `config.json` — the same opaque
-//! document `config.rs` manages, so `layout` / `bounds` / `migratedFrom`
-//! survive untouched. Every field has a default and unknown stored keys are
-//! ignored, so a settings document from a future version degrades instead of
-//! breaking startup.
-//!
-//! The `quake_shortcut` field is the one setting with a Rust-side side
-//! effect: changing it re-registers the global hotkey
-//! (`commands::settings::set_quake_shortcut`), so it is deliberately **not**
-//! accepted through `save_settings` patches.
+//! Application preferences, persisted under the `settings` key of
+//! `config.json` (the same opaque document `config.rs` manages, so
+//! `layout` / `bounds` / `migratedFrom` survive untouched). Every field
+//! has a default and unknown stored keys are ignored, so a document
+//! from a future version degrades instead of breaking startup.
+//! `quake_shortcut` is the one setting with a Rust-side side effect:
+//! changing it re-registers the global hotkey, so it is deliberately
+//! **not** accepted through `save_settings` patches.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-pub const SCHEMA_VERSION: u32 = 1;
+/// Schema version: 2 records the focus/tab shortcut migration as done;
+/// see `normalize`.
+pub const SCHEMA_VERSION: u32 = 2;
 
-/// The quake toggle's accelerator, in `global-hotkey` syntax — the same
-/// parser the plugin uses (`globalShortcuts.js:17`).
+/// The quake toggle's accelerator, in `global-hotkey` syntax.
 pub const DEFAULT_QUAKE_SHORTCUT: &str = "alt+`";
 
-/// POV redesign default: the bundled Geist Mono variable face (fallbacks keep
-/// the terminal legible if a build ever ships without the font).
+/// Bundled Geist Mono variable face; fallbacks keep the terminal
+/// legible if a build ever ships without the font.
 pub const DEFAULT_FONT_FAMILY: &str =
     "\"Geist Mono Variable\", \"Geist Mono\", ui-monospace, monospace";
 
 /// Terminal colour preset ids. Kept in sync with `src/settings/themes.js`
-/// (the renderer refuses to render an unknown id, the backend refuses to
-/// store one).
+/// (the renderer refuses to render an unknown id, the backend refuses
+/// to store one).
 pub const THEMES: [&str; 4] = ["default", "light", "high-contrast", "solarized-dark"];
 
 pub const DEFAULT_THEME: &str = "default";
-/// F12: the quake window's slide edges, in `window::quake`'s vocabulary.
 pub const QUAKE_EDGES: [&str; 4] = ["top", "bottom", "left", "right"];
 pub const DEFAULT_QUAKE_EDGE: &str = "top";
-/// F12: quake window height as a percentage of the monitor height.
 pub const DEFAULT_QUAKE_HEIGHT_PERCENT: u32 = 50;
 pub const MIN_QUAKE_HEIGHT_PERCENT: u32 = 10;
 pub const MAX_QUAKE_HEIGHT_PERCENT: u32 = 100;
@@ -42,40 +37,31 @@ pub const MAX_QUAKE_HEIGHT_PERCENT: u32 = 100;
 pub const MIN_FONT_SIZE: u32 = 8;
 pub const MAX_FONT_SIZE: u32 = 32;
 pub const DEFAULT_FONT_SIZE: u32 = 14;
-/// Cap so a fat-fingered paste cannot push a 100 kB string into the config.
 pub const MAX_FONT_FAMILY_LEN: usize = 200;
 
-/// In-app keyboard shortcuts, as accelerator strings in the same syntax the
-/// global-shortcut plugin parses (`ctrl+shift+f`). The renderer matches
-/// `KeyboardEvent`s against these (`src/platform/shortcuts.js`).
+/// Cap so a fat-fingered paste cannot push a 100 kB string into the config.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Shortcuts {
     pub toggle_top_bar: String,
     pub focus_next: String,
     pub focus_previous: String,
-    /// F23: cycle the selected tab within the focused tabset (next/previous,
-    /// wrapping). Scoped to the active tabset, never global. These took over
-    /// the tab keys (`ctrl+tab` / `ctrl+shift+tab`); the component-focus cycle
-    /// (`focus_next`/`focus_previous`) rebinds to alt+arrows.
+    /// In-app keyboard shortcuts, as accelerator strings. The renderer
+    /// matches `KeyboardEvent`s against these (`src/platform/shortcuts.js`).
     pub tab_next: String,
     pub tab_previous: String,
     pub terminal_search: String,
     pub open_settings: String,
     pub split_terminal: String,
-    /// F3: close the selected node in the active tabset.
     pub close_tab: String,
-    /// F3: copy the active terminal's selection to the clipboard.
     pub copy_selection: String,
-    /// F3: paste the clipboard into the active terminal.
     pub paste: String,
-    /// F8: open the command palette. Not a global binding — the renderer
+    /// Open the command palette. Not a global binding — the renderer
     /// matches it in-app only.
     pub open_command_palette: String,
-    /// Post-M6: resize the quake window vertically (the renderer calls
+    /// Resize the quake window vertically (the renderer calls
     /// `adjust_quake_height` with +5/-5 when these fire). Arrow keys arrive
-    /// as `KeyboardEvent.key` = 'ArrowUp'/'ArrowDown'; the binding is stored
-    /// lower-cased like every other key.
+    /// as `KeyboardEvent.key` = 'ArrowUp'/'ArrowDown'; stored lower-cased.
     pub quake_height_up: String,
     pub quake_height_down: String,
 }
@@ -84,11 +70,8 @@ impl Default for Shortcuts {
     fn default() -> Self {
         Self {
             toggle_top_bar: "ctrl+t".to_owned(),
-            // F23: the tab keys moved to tab navigation (tab_next/tab_previous
-            // below); the component-focus cycle rebinds to alt+arrows.
             focus_next: "alt+arrowright".to_owned(),
             focus_previous: "alt+arrowleft".to_owned(),
-            // F23: cycle tabs within the focused tabset.
             tab_next: "ctrl+tab".to_owned(),
             tab_previous: "ctrl+shift+tab".to_owned(),
             terminal_search: "ctrl+f".to_owned(),
@@ -98,8 +81,8 @@ impl Default for Shortcuts {
             copy_selection: "ctrl+shift+c".to_owned(),
             paste: "ctrl+v".to_owned(),
             open_command_palette: "ctrl+shift+p".to_owned(),
-            // Direction is inverted on purpose (2026-12-14, user preference):
-            // ArrowUp decreases the console height, ArrowDown increases it.
+            // Direction is inverted on purpose: ArrowUp decreases the console
+            // height, ArrowDown increases it.
             quake_height_up: "ctrl+alt+arrowdown".to_owned(),
             quake_height_down: "ctrl+alt+arrowup".to_owned(),
         }
@@ -109,33 +92,30 @@ impl Default for Shortcuts {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
+    /// Missing in pre-version documents: field default 0 (not the struct
+    /// default, which would stamp the current version and hide them from
+    /// one-shot migrations in `normalize`).
+    #[serde(default)]
     pub schema_version: u32,
     pub theme: String,
     pub font_family: String,
     pub font_size: u32,
     pub cursor_blink: bool,
-    /// `None` → backend picks the default shell (`shells::get(None)`).
     pub default_shell: Option<String>,
-    /// Issue #34: ids of built-in/detected shells the user has disabled.
-    /// Missing/empty (the default) means every detected shell is enabled, so
-    /// existing configs migrate cleanly. A disabled id is hidden from every
-    /// picker and never launched (see `shells::get`); it is inert when no
-    /// shell with that id is currently detected. Custom profiles are not
-    /// listed here — they are out of scope for #34 and always available.
+    /// Ids of built-in/detected shells the user has disabled.
+    /// Missing/empty (the default) means every detected shell is enabled.
+    /// A disabled id is hidden from every picker and never launched; it is
+    /// inert when no shell with that id is currently detected. Custom
+    /// profiles are not listed here and are always available.
     #[serde(default)]
     pub disabled_shells: Vec<String>,
     pub quake_shortcut: String,
-    /// F12: which screen edge the quake window slides from.
     pub quake_edge: String,
-    /// F12: quake window height as a percentage of the monitor height.
     pub quake_height_percent: u32,
-    /// Show the Monaco minimap (code preview) in editor tabs.
     pub editor_minimap: bool,
-    /// Issue #56: default for newly created terminals — whether their
-    /// scrollback history is saved automatically. Missing (pre-#56
-    /// documents) migrates to `false` (Disabled). Existing terminal
-    /// tabs keep their own per-tab `saveHistory` flag; this only
-    /// seeds new terminals at creation.
+    /// Default for newly created terminals — whether their scrollback
+    /// history is saved automatically. Existing tabs keep their own
+    /// per-tab flag; this only seeds new terminals at creation.
     #[serde(default)]
     pub save_history_auto: bool,
     pub shortcuts: Shortcuts,
@@ -163,9 +143,12 @@ impl Default for Settings {
 
 impl Settings {
     /// Clamp/repair everything a patch or a hand-edited file could get
-    /// wrong. Called on load and after every patch, so the persisted and the
-    /// rendered values are always the sanitised ones.
+    /// wrong. Called on load and after every patch, so the persisted and
+    /// the rendered values are always the sanitised ones.
     pub fn normalize(mut self) -> Self {
+        // Capture the stored version before stamping the current one: it is
+        // the only record of whether the one-shot migration already ran.
+        let stored_version = self.schema_version;
         self.schema_version = SCHEMA_VERSION;
 
         if self.font_family.trim().is_empty() {
@@ -181,7 +164,15 @@ impl Settings {
             self.theme = DEFAULT_THEME.to_owned();
         }
 
-        if self.quake_shortcut.trim().is_empty() {
+        // An unparseable stored shortcut would fail registration at startup
+        // (fatal on Windows), so repair it here, where the document is
+        // sanitised, rather than leaving it for the registration step.
+        self.quake_shortcut = self.quake_shortcut.trim().to_owned();
+        if self
+            .quake_shortcut
+            .parse::<tauri_plugin_global_shortcut::Shortcut>()
+            .is_err()
+        {
             self.quake_shortcut = DEFAULT_QUAKE_SHORTCUT.to_owned();
         }
 
@@ -192,14 +183,18 @@ impl Settings {
             .quake_height_percent
             .clamp(MIN_QUAKE_HEIGHT_PERCENT, MAX_QUAKE_HEIGHT_PERCENT);
 
-        // Issue #34: clean the disabled list (trim, drop empties, dedupe
-        // preserving first-seen order) and never keep a default shell that
-        // is disabled — `None` falls back to the backend default
-        // (`shells::get(None)`), which only picks enabled shells. This runs
-        // on load as well as after every patch, so a hand-edited or stale
-        // document self-heals instead of launching a disabled shell.
+        // Clean the disabled list (trim, drop empties, dedupe preserving
+        // first-seen order) and never keep a default shell that is disabled
+        // — `None` falls back to the backend default, which only picks
+        // enabled shells. Runs on load as well as after every patch, so a
+        // hand-edited or stale document self-heals.
         let mut seen: Vec<String> = Vec::new();
-        for id in self.disabled_shells.iter().map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()) {
+        for id in self
+            .disabled_shells
+            .iter()
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty())
+        {
             if !seen.contains(&id) {
                 seen.push(id);
             }
@@ -213,17 +208,14 @@ impl Settings {
             self.default_shell = None;
         }
 
-        // F23 migration: the tab keys (`ctrl+tab` / `ctrl+shift+tab`) moved
-        // from the component-focus cycle to tab navigation (tab_next /
-        // tab_previous). A stored document that still carries the pre-F23
-        // defaults for *both* focus bindings — i.e. the user never customised
-        // them — would now collide with the new tab defaults, so rebind the
-        // focus cycle to its new defaults. A user who deliberately set both to
-        // exactly those old values is indistinguishable and gets migrated too
-        // (they can rebind in Settings); anyone who customised either binding
-        // is left untouched. Idempotent: after the rebind the guard no longer
-        // matches.
-        if self.shortcuts.focus_next == "ctrl+tab"
+        // One-shot migration: only documents stored before the migration
+        // was recorded (`stored_version < SCHEMA_VERSION`) are rewritten,
+        // so a user who deliberately rebinds the focus cycle to the old
+        // keys afterwards is not reverted. Rebinds the focus cycle when a
+        // document still carries the pre-migration defaults for *both*
+        // focus bindings, which would collide with the new tab defaults.
+        if stored_version < SCHEMA_VERSION
+            && self.shortcuts.focus_next == "ctrl+tab"
             && self.shortcuts.focus_previous == "ctrl+shift+tab"
         {
             self.shortcuts.focus_next = "alt+arrowright".to_owned();
@@ -235,9 +227,8 @@ impl Settings {
 
     /// Apply a partial settings object (camelCase keys, as the renderer
     /// sends them). Unknown keys are an error — typos in the settings UI
-    /// must surface, not silently vanish. `quakeShortcut` is rejected here:
-    /// it needs a live re-registration, which only
-    /// `set_quake_shortcut` can do.
+    /// must surface, not silently vanish. `quakeShortcut` is rejected
+    /// here: it needs a live re-registration.
     pub fn apply_patch(&mut self, patch: &Map<String, Value>) -> Result<(), String> {
         for (key, value) in patch {
             match key.as_str() {
@@ -258,36 +249,36 @@ impl Settings {
                 "fontSize" => {
                     // Lenient: the UI stepper sends integers, but a hand-edited
                     // document or a stray float should still land sanely.
-                    let size = value
-                        .as_f64()
-                        .ok_or("fontSize must be a number")?
-                        .round() as i64;
+                    let size = value.as_f64().ok_or("fontSize must be a number")?.round() as i64;
                     self.font_size = size.clamp(MIN_FONT_SIZE as i64, MAX_FONT_SIZE as i64) as u32;
                 }
                 "cursorBlink" => {
                     self.cursor_blink = value.as_bool().ok_or("cursorBlink must be a boolean")?;
                 }
                 "editorMinimap" => {
-                    self.editor_minimap = value.as_bool().ok_or("editorMinimap must be a boolean")?;
+                    self.editor_minimap =
+                        value.as_bool().ok_or("editorMinimap must be a boolean")?;
                 }
                 "saveHistoryAuto" => {
                     self.save_history_auto =
                         value.as_bool().ok_or("saveHistoryAuto must be a boolean")?;
                 }
-                "defaultShell" => {
-                    match value {
-                        Value::Null => self.default_shell = None,
-                        Value::String(id) => self.default_shell = Some(id.clone()),
-                        _ => return Err("defaultShell must be a string or null".to_owned()),
-                    }
-                }
+                "defaultShell" => match value {
+                    Value::Null => self.default_shell = None,
+                    Value::String(id) => self.default_shell = Some(id.clone()),
+                    _ => return Err("defaultShell must be a string or null".to_owned()),
+                },
                 "disabledShells" => {
                     let Value::Array(ids) = value else {
                         return Err("disabledShells must be an array".to_owned());
                     };
                     let mut parsed = Vec::with_capacity(ids.len());
                     for id in ids {
-                        parsed.push(id.as_str().ok_or("disabledShells must be an array of strings")?.to_owned());
+                        parsed.push(
+                            id.as_str()
+                                .ok_or("disabledShells must be an array of strings")?
+                                .to_owned(),
+                        );
                     }
                     self.disabled_shells = parsed;
                 }
@@ -299,7 +290,8 @@ impl Settings {
                 }
                 "quakeShortcut" => {
                     return Err(
-                        "quakeShortcut is changed through the set_quake_shortcut command".to_owned()
+                        "quakeShortcut is changed through the set_quake_shortcut command"
+                            .to_owned(),
                     );
                 }
                 "quakeEdge" => {
@@ -310,16 +302,13 @@ impl Settings {
                     self.quake_edge = edge.to_owned();
                 }
                 "quakeHeightPercent" => {
-                    // Lenient like fontSize: the slider sends integers, but a
-                    // hand-edited document or a stray float should land sanely.
                     let pct = value
                         .as_f64()
                         .ok_or("quakeHeightPercent must be a number")?;
-                    self.quake_height_percent = (pct.round() as i64)
-                        .clamp(
-                            MIN_QUAKE_HEIGHT_PERCENT as i64,
-                            MAX_QUAKE_HEIGHT_PERCENT as i64,
-                        ) as u32;
+                    self.quake_height_percent = (pct.round() as i64).clamp(
+                        MIN_QUAKE_HEIGHT_PERCENT as i64,
+                        MAX_QUAKE_HEIGHT_PERCENT as i64,
+                    ) as u32;
                 }
                 "schemaVersion" => {
                     return Err("schemaVersion is managed by the app".to_owned());
@@ -374,11 +363,8 @@ mod tests {
         assert_eq!(s.quake_shortcut, "alt+`");
         assert_eq!(s.quake_edge, "top");
         assert_eq!(s.quake_height_percent, 50);
-        // Issue #56: history saving is opt-in, off by default.
         assert!(!s.save_history_auto);
         assert_eq!(s.shortcuts.toggle_top_bar, "ctrl+t");
-        // F23: the component-focus cycle moved to alt+arrows; the tab keys
-        // now drive tab navigation within the focused tabset.
         assert_eq!(s.shortcuts.focus_next, "alt+arrowright");
         assert_eq!(s.shortcuts.focus_previous, "alt+arrowleft");
         assert_eq!(s.shortcuts.tab_next, "ctrl+tab");
@@ -396,9 +382,10 @@ mod tests {
 
     #[test]
     fn a_stored_document_missing_fields_falls_back_to_defaults() {
-        // A future/older/partial document: only one field present.
         let partial = json!({ "fontFamily": "Consolas" });
-        let s: Settings = serde_json::from_value::<Settings>(partial).unwrap().normalize();
+        let s: Settings = serde_json::from_value::<Settings>(partial)
+            .unwrap()
+            .normalize();
         assert_eq!(s.font_family, "Consolas");
         assert_eq!(s.font_size, DEFAULT_FONT_SIZE);
         assert_eq!(s.theme, DEFAULT_THEME);
@@ -408,10 +395,11 @@ mod tests {
     #[test]
     fn a_partial_shortcuts_object_falls_back_to_defaults() {
         // A document saved before `splitTerminal` existed: the missing key
-        // must not sink the whole settings document (serde `default` on the
-        // struct fills it from `Shortcuts::default()`).
+        // must not sink the whole settings document.
         let partial = json!({ "shortcuts": { "toggleTopBar": "ctrl+j" } });
-        let s: Settings = serde_json::from_value::<Settings>(partial).unwrap().normalize();
+        let s: Settings = serde_json::from_value::<Settings>(partial)
+            .unwrap()
+            .normalize();
         assert_eq!(s.shortcuts.toggle_top_bar, "ctrl+j");
         assert_eq!(s.shortcuts.split_terminal, "ctrl+shift+d");
     }
@@ -425,7 +413,6 @@ mod tests {
 
         assert_eq!(s.font_family, "Cascadia Code");
         assert_eq!(s.font_size, 18);
-        // Everything else survived.
         assert_eq!(s.theme, DEFAULT_THEME);
         assert_eq!(s.quake_shortcut, DEFAULT_QUAKE_SHORTCUT);
         assert_eq!(s.shortcuts.focus_next, "alt+arrowright");
@@ -435,18 +422,17 @@ mod tests {
     fn patch_rejects_unknown_keys() {
         let mut s = Settings::default();
         let err = s
-            .apply_patch(&json!({ "fontColour": "red" })
-                .as_object()
-                .unwrap()
-                .clone())
+            .apply_patch(&json!({ "fontColour": "red" }).as_object().unwrap().clone())
             .unwrap_err();
         assert!(err.contains("unknown setting"), "{err}");
 
         let err = s
-            .apply_patch(&json!({ "shortcuts": { "nope": "ctrl+x" } })
-                .as_object()
-                .unwrap()
-                .clone())
+            .apply_patch(
+                &json!({ "shortcuts": { "nope": "ctrl+x" } })
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+            )
             .unwrap_err();
         assert!(err.contains("unknown shortcut"), "{err}");
     }
@@ -455,18 +441,17 @@ mod tests {
     fn patch_rejects_the_fields_with_side_effects_or_app_ownership() {
         let mut s = Settings::default();
         let err = s
-            .apply_patch(&json!({ "quakeShortcut": "ctrl+g" })
-                .as_object()
-                .unwrap()
-                .clone())
+            .apply_patch(
+                &json!({ "quakeShortcut": "ctrl+g" })
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+            )
             .unwrap_err();
         assert!(err.contains("set_quake_shortcut"), "{err}");
 
         let err = s
-            .apply_patch(&json!({ "schemaVersion": 99 })
-                .as_object()
-                .unwrap()
-                .clone())
+            .apply_patch(&json!({ "schemaVersion": 99 }).as_object().unwrap().clone())
             .unwrap_err();
         assert!(err.contains("schemaVersion"), "{err}");
     }
@@ -494,7 +479,6 @@ mod tests {
         .normalize();
         assert_eq!(s.font_size, MIN_FONT_SIZE);
 
-        // F12: bad edge falls back, out-of-range percent clamps to the bounds.
         let s = Settings {
             quake_edge: "middle".to_owned(),
             quake_height_percent: 500,
@@ -520,30 +504,26 @@ mod tests {
         s = s.normalize();
         assert_eq!(s.quake_edge, "bottom");
         assert_eq!(s.quake_height_percent, 33);
-        // Untouched neighbours survive.
         assert_eq!(s.quake_shortcut, DEFAULT_QUAKE_SHORTCUT);
         assert_eq!(s.theme, DEFAULT_THEME);
 
-        // Unknown edge is rejected; height clamps instead of erroring.
         let err = s
-            .apply_patch(&json!({ "quakeEdge": "sideways" })
-                .as_object()
-                .unwrap()
-                .clone())
+            .apply_patch(
+                &json!({ "quakeEdge": "sideways" })
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+            )
             .unwrap_err();
         assert!(err.contains("unknown quake edge"), "{err}");
 
-        s.apply_patch(&json!({ "quakeHeightPercent": 5 })
-            .as_object()
-            .unwrap())
+        s.apply_patch(json!({ "quakeHeightPercent": 5 }).as_object().unwrap())
             .unwrap();
         assert_eq!(s.quake_height_percent, MIN_QUAKE_HEIGHT_PERCENT);
     }
 
     #[test]
     fn quake_height_shortcut_keys_patch_and_validate() {
-        // Post-M6: the console-height shortcuts are rebindable through the
-        // same key-by-key shortcut patch as everything else.
         let mut s = Settings::default();
         let patch = json!({ "shortcuts": {
             "quakeHeightUp": "ctrl+alt+arrowup",
@@ -552,14 +532,15 @@ mod tests {
         s.apply_patch(patch.as_object().unwrap()).unwrap();
         assert_eq!(s.shortcuts.quake_height_up, "ctrl+alt+arrowup");
         assert_eq!(s.shortcuts.quake_height_down, "ctrl+alt+pagedown");
-        // Untouched neighbours survive.
         assert_eq!(s.shortcuts.toggle_top_bar, "ctrl+t");
 
         let err = s
-            .apply_patch(&json!({ "shortcuts": { "quakeHeightUp": "  " } })
-                .as_object()
-                .unwrap()
-                .clone())
+            .apply_patch(
+                &json!({ "shortcuts": { "quakeHeightUp": "  " } })
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+            )
             .unwrap_err();
         assert!(err.contains("must not be empty"), "{err}");
     }
@@ -574,18 +555,18 @@ mod tests {
         assert_eq!(s.shortcuts.focus_previous, "alt+arrowleft");
 
         let err = s
-            .apply_patch(&json!({ "shortcuts": { "focusNext": "  " } })
-                .as_object()
-                .unwrap()
-                .clone())
+            .apply_patch(
+                &json!({ "shortcuts": { "focusNext": "  " } })
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+            )
             .unwrap_err();
         assert!(err.contains("must not be empty"), "{err}");
     }
 
     #[test]
     fn f23_tab_shortcut_keys_patch_and_validate() {
-        // F23: tab navigation is rebindable through the same key-by-key
-        // shortcut patch as everything else.
         let mut s = Settings::default();
         let patch = json!({ "shortcuts": {
             "tabNext": "ctrl+arrowdown",
@@ -594,36 +575,37 @@ mod tests {
         s.apply_patch(patch.as_object().unwrap()).unwrap();
         assert_eq!(s.shortcuts.tab_next, "ctrl+arrowdown");
         assert_eq!(s.shortcuts.tab_previous, "ctrl+arrowup");
-        // Untouched neighbours survive.
         assert_eq!(s.shortcuts.focus_next, "alt+arrowright");
         assert_eq!(s.shortcuts.toggle_top_bar, "ctrl+t");
 
         let err = s
-            .apply_patch(&json!({ "shortcuts": { "tabNext": "  " } })
-                .as_object()
-                .unwrap()
-                .clone())
+            .apply_patch(
+                &json!({ "shortcuts": { "tabNext": "  " } })
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+            )
             .unwrap_err();
         assert!(err.contains("must not be empty"), "{err}");
     }
 
     #[test]
     fn f23_migration_rebinds_stale_focus_defaults() {
-        // A stored document from before F23 carries the old component-focus
-        // defaults (ctrl+tab / ctrl+shift+tab). Those keys now belong to tab
-        // navigation, so normalize() rebinds the focus cycle to alt+arrows
-        // instead of leaving a collision with tab_next/tab_previous.
+        // A stored document from before the focus/tab migration carries the
+        // old component-focus defaults (`ctrl+tab` / `ctrl+shift+tab`).
+        // Those keys now belong to tab navigation, so `normalize()` rebinds
+        // the focus cycle to alt+arrows instead of leaving a collision.
         let stored = json!({
             "shortcuts": { "focusNext": "ctrl+tab", "focusPrevious": "ctrl+shift+tab" }
         });
-        let s: Settings = serde_json::from_value::<Settings>(stored).unwrap().normalize();
+        let s: Settings = serde_json::from_value::<Settings>(stored)
+            .unwrap()
+            .normalize();
         assert_eq!(s.shortcuts.focus_next, "alt+arrowright");
         assert_eq!(s.shortcuts.focus_previous, "alt+arrowleft");
-        // The tab keys keep their (new) defaults.
         assert_eq!(s.shortcuts.tab_next, "ctrl+tab");
         assert_eq!(s.shortcuts.tab_previous, "ctrl+shift+tab");
 
-        // Idempotent: a second normalize changes nothing.
         let s2 = s.clone().normalize();
         assert_eq!(s2.shortcuts.focus_next, "alt+arrowright");
 
@@ -632,9 +614,44 @@ mod tests {
         let stored = json!({
             "shortcuts": { "focusNext": "ctrl+tab", "focusPrevious": "ctrl+j" }
         });
-        let s: Settings = serde_json::from_value::<Settings>(stored).unwrap().normalize();
+        let s: Settings = serde_json::from_value::<Settings>(stored)
+            .unwrap()
+            .normalize();
         assert_eq!(s.shortcuts.focus_next, "ctrl+tab");
         assert_eq!(s.shortcuts.focus_previous, "ctrl+j");
+    }
+
+    #[test]
+    fn normalize_repairs_an_unparseable_quake_shortcut() {
+        let s = Settings {
+            quake_shortcut: "ctrl+definitely-not-a-key".to_owned(),
+            ..Default::default()
+        }
+        .normalize();
+        assert_eq!(s.quake_shortcut, DEFAULT_QUAKE_SHORTCUT);
+
+        let s = Settings {
+            quake_shortcut: "ctrl+shift+g".to_owned(),
+            ..Default::default()
+        }
+        .normalize();
+        assert_eq!(s.quake_shortcut, "ctrl+shift+g");
+    }
+
+    #[test]
+    fn f23_migration_is_one_shot_once_schema_is_current() {
+        // A document already stamped with the current schema version keeps
+        // the old focus bindings: the migration ran when it was written, so
+        // these are the user's deliberate choice.
+        let stored = json!({
+            "schemaVersion": SCHEMA_VERSION,
+            "shortcuts": { "focusNext": "ctrl+tab", "focusPrevious": "ctrl+shift+tab" }
+        });
+        let s: Settings = serde_json::from_value::<Settings>(stored)
+            .unwrap()
+            .normalize();
+        assert_eq!(s.shortcuts.focus_next, "ctrl+tab");
+        assert_eq!(s.shortcuts.focus_previous, "ctrl+shift+tab");
     }
 
     #[test]
@@ -648,27 +665,25 @@ mod tests {
         assert_eq!(s.shortcuts.close_tab, "ctrl+q");
         assert_eq!(s.shortcuts.copy_selection, "ctrl+c");
         assert_eq!(s.shortcuts.paste, "shift+insert");
-        // Untouched neighbours survive.
         assert_eq!(s.shortcuts.toggle_top_bar, "ctrl+t");
     }
 
     #[test]
     fn stale_tab_jump_keys_in_a_stored_document_are_ignored() {
-        // Old config.json files may still carry the removed F3 tab-jump
-        // keys (`tabJump` array and `tabJumpN`). The struct has no
-        // deny_unknown_fields, so unknown keys must not sink deserialisation.
+        // Old config files may still carry removed tab-jump keys (`tabJump`
+        // array and `tabJumpN`). Unknown keys must not sink deserialisation.
         let stored = json!({
             "shortcuts": { "tabJump": ["ctrl+1", "ctrl+2"], "tabJump3": "alt+3" }
         });
-        let s: Settings = serde_json::from_value::<Settings>(stored).unwrap().normalize();
+        let s: Settings = serde_json::from_value::<Settings>(stored)
+            .unwrap()
+            .normalize();
         assert_eq!(s.shortcuts.close_tab, "ctrl+w"); // defaults intact
         assert_eq!(s.shortcuts.copy_selection, "ctrl+shift+c");
     }
 
     #[test]
     fn disabled_shells_default_empty_and_missing_field_migrates() {
-        // Issue #34: a document stored before the field existed deserialises
-        // to the empty (all enabled) default, not an error.
         let s: Settings = serde_json::from_value::<Settings>(json!({ "fontSize": 18 }))
             .unwrap()
             .normalize();
@@ -687,12 +702,9 @@ mod tests {
         )
         .unwrap();
         s = s.normalize();
-        // Trimmed, empties dropped, duplicates removed (first-seen order).
         assert_eq!(s.disabled_shells, vec!["zsh", "fish"]);
-        // The configured default became disabled: cleared to Auto, not kept.
         assert_eq!(s.default_shell, None);
 
-        // A default that is *not* disabled survives a disabledShells patch.
         let mut s = Settings::default();
         s.apply_patch(
             &json!({ "defaultShell": "bash", "disabledShells": ["zsh"] })
@@ -705,20 +717,27 @@ mod tests {
         assert_eq!(s.default_shell.as_deref(), Some("bash"));
         assert_eq!(s.disabled_shells, vec!["zsh"]);
 
-        // Non-array / non-string values are rejected, not coerced.
         let mut s = Settings::default();
         assert!(s
-            .apply_patch(&json!({ "disabledShells": "zsh" }).as_object().unwrap().clone())
+            .apply_patch(
+                &json!({ "disabledShells": "zsh" })
+                    .as_object()
+                    .unwrap()
+                    .clone()
+            )
             .is_err());
         assert!(s
-            .apply_patch(&json!({ "disabledShells": [1, 2] }).as_object().unwrap().clone())
+            .apply_patch(
+                &json!({ "disabledShells": [1, 2] })
+                    .as_object()
+                    .unwrap()
+                    .clone()
+            )
             .is_err());
     }
 
     #[test]
     fn save_history_auto_defaults_off_and_missing_field_migrates() {
-        // Issue #56: a document stored before the field existed
-        // deserialises to Disabled, not an error.
         let s: Settings = serde_json::from_value::<Settings>(json!({ "fontSize": 18 }))
             .unwrap()
             .normalize();
@@ -729,26 +748,40 @@ mod tests {
     #[test]
     fn save_history_auto_patch_round_trips_and_rejects_non_bool() {
         let mut s = Settings::default();
-        s.apply_patch(&json!({ "saveHistoryAuto": true }).as_object().unwrap().clone())
-            .unwrap();
+        s.apply_patch(
+            &json!({ "saveHistoryAuto": true })
+                .as_object()
+                .unwrap()
+                .clone(),
+        )
+        .unwrap();
         s = s.normalize();
         assert!(s.save_history_auto);
-        // Serialisation echoes the camelCase key back.
         let value = serde_json::to_value(&s).unwrap();
         assert_eq!(value["saveHistoryAuto"], json!(true));
 
-        s.apply_patch(&json!({ "saveHistoryAuto": false }).as_object().unwrap().clone())
-            .unwrap();
+        s.apply_patch(
+            &json!({ "saveHistoryAuto": false })
+                .as_object()
+                .unwrap()
+                .clone(),
+        )
+        .unwrap();
         assert!(!s.save_history_auto);
 
         assert!(s
-            .apply_patch(&json!({ "saveHistoryAuto": "yes" }).as_object().unwrap().clone())
+            .apply_patch(
+                &json!({ "saveHistoryAuto": "yes" })
+                    .as_object()
+                    .unwrap()
+                    .clone()
+            )
             .is_err());
     }
 
     #[test]
     fn themes_list_matches_the_renderer_presets() {
-        // If this fails, update src/settings/themes.js (or vice versa).
+        // If this fails, update `src/settings/themes.js` (or vice versa).
         assert_eq!(
             THEMES,
             ["default", "light", "high-contrast", "solarized-dark"]

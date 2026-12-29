@@ -1,8 +1,5 @@
-// Unit tests for the shared extension → Monaco language map, the file-name
-// language helper and the editor dropdown's option list. The map/helper drive
-// the editor's file-backed load (restore from the layout, and the Open-dialog /
-// native drag-drop pre-read path); the option list guarantees every language id
-// the map can produce is selectable in the dropdown (bug 8).
+// Extension map, file-name helper, and dropdown option list
+// (every mapped id must be selectable).
 
 import { describe, it, expect } from 'vitest';
 import { EXT_LANGUAGE_MAP, languageForFileName, editorLanguageOptions } from './editorLanguage';
@@ -18,7 +15,7 @@ describe('languageForFileName', () => {
     expect(languageForFileName('style.scss')).toBe('scss');
   });
 
-  it('maps Windows batch and PowerShell scripts (bug 8)', () => {
+  it('maps Windows batch and PowerShell scripts', () => {
     // Monaco registers `bat` for .bat/.cmd and `powershell` for .ps1/.psm1/.psd1.
     expect(languageForFileName('build.bat')).toBe('bat');
     expect(languageForFileName('start-mistral.cmd')).toBe('bat');
@@ -29,9 +26,8 @@ describe('languageForFileName', () => {
     expect(languageForFileName('profile.psd1')).toBe('powershell');
   });
 
-  it('resolves the user\'s restored file-backed tabs (bug 8)', () => {
-    // The two file-backed tabs in the real %APPDATA% config on launch — both
-    // previously fell through to plaintext because bat/cmd were unmapped.
+  it('resolves restored file-backed tabs for batch and cmd files', () => {
+    // `.bat`/`.cmd` map to `bat`, not plaintext.
     expect(languageForFileName('C:\\Users\\chm2\\Desktop\\qwen4_fast.bat')).toBe('bat');
     expect(languageForFileName('C:\\Temp\\ninfer-nemochonk-3090\\start-mistral.cmd')).toBe('bat');
   });
@@ -90,8 +86,7 @@ describe('EXT_LANGUAGE_MAP', () => {
 
 describe('editorLanguageOptions', () => {
   it('contains every language id the extension map can produce', () => {
-    // Bug 8's core invariant: a restored tab's language is always a selectable
-    // dropdown option, never a value with no matching <option>.
+    // A restored tab's language must always be a selectable option.
     const options = editorLanguageOptions();
     for (const id of Object.values(EXT_LANGUAGE_MAP)) {
       expect(options).toContain(id);

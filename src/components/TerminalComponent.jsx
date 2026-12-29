@@ -11,19 +11,15 @@ import { useSettings } from '../hooks/useSettings.jsx';
 import { getTheme } from '../settings/themes.js';
 import { matchesBinding } from '../platform/shortcuts';
 import { captureScrollbackLines, parseHistoryEntry } from '../platform/scrollback';
-// #56: opt-in scrollback history — per-terminal `saveHistory` flag.
 import { contextMenuHistoryLabel, effectiveSaveHistory, shouldLoadHistory, shouldSaveHistory } from '../platform/terminalHistory';
 import { isExplorerOpenablePath, openCurrentPathLabel } from '../platform/explorerPath';
 import { findFileLinks, parseFileLinkText, resolveFileLinkPath } from '../platform/terminalFileLinks';
 import { parseFileDropPath } from '../platform/fileDrop';
+import { focusFirstMenuItem, handleMenuKeyDown } from '../platform/menuKeyboard';
 import '@xterm/xterm/css/xterm.css';
 
-// Highlight colours for the search decorations. These mirror the editor's
-// (Monaco / VS Code) find widget: the current match is the blue-grey
-// `editor.findMatchBackground`, the other matches are `editor.findMatchHighlightBackground`
-// (#EA5C00 at 33% alpha) pre-blended over the terminal background #1e1e1e, because
-// xterm decorations only accept opaque #RRGGBB. The overview-ruler colours are
-// required by the addon's options but are not rendered by xterm.js.
+// Search decorations mirror Monaco find colours, pre-blended opaque
+// because xterm decorations accept only #RRGGBB.
 const SEARCH_DECORATIONS = {
   matchBackground: '#623314',
   matchOverviewRuler: '#EA5C00',
@@ -31,65 +27,23 @@ const SEARCH_DECORATIONS = {
   activeMatchColorOverviewRuler: '#515C6A',
 };
 
-// ---------------------------------------------------------------------------
-// Scrollback persistence (P7: backend file store)
-// ---------------------------------------------------------------------------
-//
-// The buffer of an *alive* terminal is kept across app restarts in a backend
-// file — history only, no cwd/cursor/job state, no session resumption. Each
-// terminal gets `<app config dir>/terminal-history/<terminalId>.json`
-// (commands/history.rs); the file is dropped a grace period after the tab
-// closes (FlexLayout keeps inactive tabs mounted, so component unmount ==
-// tab close; the delay lets HMR/remounts cancel the removal — see
-// pendingScrollbackRemovals).
-//
-// Writes happen on a multi-second timer and on lifecycle events (page hidden
-// / pagehide), never per keystroke. The per-terminal text cap is
-// SCROLLBACK_MAX_TEXT, as before; the old localStorage store's ~5 MB origin
-// quota and oldest-first eviction are gone — files are per terminal, uncapped
-// in count, and the backend enforces a hard per-file size safety net.
-// Best-effort — a failed write is logged, never fatal.
-//
-// #56: all of this is opt-in per terminal (`saveHistory` in the tab
-// config). OFF terminals never load, restore, or write history;
-// toggling ON captures immediately and OFF deletes the file at once
-// (see the saveHistory effect above) — the flushes and load gate on
-// the current flag through `saveHistoryRef`.
-//
-// History is stored as PLAIN TEXT only (version 3). An earlier colored design
-// (v2) stored per-line attribute runs and rebuilt them as an SGR stream; that
-// proved fragile — literal-SGR fossils, marker stacking, and escape-state
-// desync — and the user opted to drop color for robustness. Plain text has no
-// escape state, so there is nothing for the parser to desync on. Version-2 and
-// legacy version-1 entries are still read (downgraded to text): pre-P7
-// localStorage entries are migrated into the backend file on first read
-// (see loadScrollbackHistory), and the backend stores whatever envelope the
-// renderer writes, so old shapes keep working.
-
-// xterm scrollback: how many lines the buffer keeps above the viewport. The
-// window is fixed at 40 rows, so 800 lines ≈ 20 screens of scroll-up history.
-// This bounds BOTH live scrolling and the persisted/restored history — capture
-// reads from the buffer, so it can never exceed this. The per-terminal text
-// cap (SCROLLBACK_MAX_TEXT, platform/scrollback.js) stays as a separate
-// storage safety net.
+// Scrollback persistence: plain-text history in backend files, opt-in
+// per terminal (`saveHistory`). Writes on timer/lifecycle, never per
+// keystroke; best-effort (logged, never fatal). Version-2/1 entries
+// are read downgraded to text; legacy localStorage entries migrate once.
 const SCROLLBACK_LINES = 800;
 const SCROLLBACK_FLUSH_INTERVAL_MS = 5000;
 const SCROLLBACK_VERSION = 3;
-// Pre-P7 builds persisted to localStorage under this key prefix. The keys are
-// drained into the backend file store once (loadScrollbackHistory) and never
-// written again.
+// Pre-backend builds used localStorage; keys drain into files once.
 const LEGACY_SCROLLBACK_KEY_PREFIX = 'scrollback:';
 
-// Unmount means "tab closed" (FlexLayout keeps inactive tabs mounted), so
-// cleanup drops the history file — but *deferred*. Vite HMR (dev) also
-// unmounts and remounts the component, and a delete there destroys the
-// history the remount's restore is about to read. A remount restores within
-// milliseconds and cancels the pending removal; a real tab close has no
-// remount, so the file is dropped after the grace period.
+// Unmount means tab closed, but deletion is deferred: HMR remounts
+// cancel it; a real close has no remount.
 const SCROLLBACK_REMOVE_GRACE_MS = 1500;
 const pendingScrollbackRemovals = new Map(); // terminalId -> timeout id
 
-const persistScrollback = (terminalId, terminal) => {
+// `ackedSeq`: last parsed PTY slice; queued slices replay via watermark.
+const persistScrollback = (terminalId, terminal, ackedSeq = 0) => {
   let lines;
   try {
     lines = captureScrollbackLines(terminal);
@@ -98,13 +52,13 @@ const persistScrollback = (terminalId, terminal) => {
     return;
   }
   if (!lines || lines.length === 0) {
-    // Fresh or cleared buffer: drop the stored file rather than keep it stale.
+    // Empty buffer: drop the stored file.
     window.electronAPI.deleteTerminalHistory(terminalId).catch((e) => {
       console.warn('Scrollback remove failed:', e);
     });
     return;
   }
-  const payload = { t: Date.now(), v: SCROLLBACK_VERSION, lines };
+  const payload = { t: Date.now(), v: SCROLLBACK_VERSION, s: ackedSeq, lines };
   window.electronAPI.saveTerminalHistory(terminalId, payload).then((res) => {
     if (res?.success === false) console.warn('Scrollback persist failed:', res.error);
   }).catch((e) => {
@@ -112,14 +66,10 @@ const persistScrollback = (terminalId, terminal) => {
   });
 };
 
-// Load one terminal's history from the backend file store. Resolves to
-// `{savedAt, lines}` (restorable) or null (nothing / failure). When the
-// backend has no file, a pre-P7 localStorage entry for this terminal is
-// migrated into it once — read, saved to the backend, and removed, so the
-// old store is drained, not dual-written.
+// Load history, migrating a legacy localStorage entry into the backend
+// once when no backend file exists. Returns `{savedAt, seq, lines}` or null.
 const loadScrollbackHistory = async (terminalId) => {
-  // Cancel a removal scheduled by a previous unmount (HMR remount): this
-  // remount is restoring the very entry that was queued for deletion.
+  // HMR remount restores the entry queued for deletion: cancel it.
   const pending = pendingScrollbackRemovals.get(terminalId);
   if (pending !== undefined) {
     clearTimeout(pending);
@@ -133,7 +83,6 @@ const loadScrollbackHistory = async (terminalId) => {
   } catch (e) {
     console.warn('Scrollback load failed:', e);
   }
-  // One-time migration of the pre-P7 localStorage entry (if any).
   const legacyKey = `${LEGACY_SCROLLBACK_KEY_PREFIX}${terminalId}`;
   let raw = null;
   try {
@@ -148,48 +97,45 @@ const loadScrollbackHistory = async (terminalId) => {
   } catch {
     parsed = null;
   }
-  try {
-    localStorage.removeItem(legacyKey);
-  } catch (e) {
-    console.warn('Scrollback legacy cleanup failed:', e);
-  }
   const migrated = parseHistoryEntry(parsed);
-  if (!migrated) return null;
-  // Persist the entry as-is (old envelope shapes parse on every later read);
-  // a failed migration save leaves the localStorage copy already removed —
-  // the entry is lost only if the backend write fails, logged below.
+  if (!migrated) {
+    // Unparseable: dropping it loses nothing.
+    try {
+      localStorage.removeItem(legacyKey);
+    } catch (e) {
+      console.warn('Scrollback legacy cleanup failed:', e);
+    }
+    return null;
+  }
+  // Persist first, then delete legacy: a failed save keeps the retry source.
+  let saved = false;
   try {
-    await window.electronAPI.saveTerminalHistory(terminalId, parsed);
+    const res = await window.electronAPI.saveTerminalHistory(terminalId, parsed);
+    saved = res?.success !== false;
+    if (!saved) console.warn('Scrollback migration save failed:', res?.error);
   } catch (e) {
     console.warn('Scrollback migration save failed:', e);
+  }
+  if (saved) {
+    try {
+      localStorage.removeItem(legacyKey);
+    } catch (e) {
+      console.warn('Scrollback legacy cleanup failed:', e);
+    }
   }
   return migrated;
 };
 
-// Write the history back as PLAIN TEXT (no escape sequences at all).
-// `\r\n`, not `\n`: xterm's LF moves the cursor down but does not reset it to
-// column 0, so a bare `\n` would stair-step every line by the length of the
-// one before it. The shell always sends CRLF, so this matches it.
+// Restore as plain text with `\r\n` (bare `\n` stair-steps in xterm).
 const restorePlainLines = (terminal, lines, terminalId) => {
   let out = '';
   for (const text of lines) {
     if (typeof text !== 'string') continue;
     out += text + '\r\n';
   }
-  // Blank-line filler + cursor-home. The new shell's startup output uses
-  // ABSOLUTE cursor moves: PowerShell's version notice is `\x1b[3;1H`, and
-  // PSReadLine redraws the prompt at `\x1b[<row>;<col>H`. In xterm those are
-  // viewport-relative, so they only land correctly while the viewport mirrors
-  // the shell's screen. Restored history sitting in the viewport breaks that
-  // invariant: the notice CUP overwrites a history line mid-buffer and strands
-  // the cursor there (the reproduced "fused lines / cursor jumps into history"
-  // bug). So: fill `rows` blank lines to push the history entirely above the
-  // viewport, then move the cursor up `rows-1` lines to park it at the
-  // viewport top — matching the shell's cleared screen (line 1). Every CUP now
-  // lands on blank filler instead of history. The filler is blank like the
-  // shell's screen, and session output consumes it in order as it grows, so no
-  // permanent gap remains. `rows` is read at write time, after the settle
-  // re-fit, so it is the final row count.
+  // Blank filler + cursor-home: shell startup uses absolute CUPs
+  // (viewport-relative in xterm); history in the viewport would be
+  // overwritten. Filler pushes history above the viewport.
   const rows = terminal.rows;
   out += '\r\n'.repeat(rows);
   if (rows > 1) out += `\x1b[${rows - 1}A`;
@@ -197,45 +143,26 @@ const restorePlainLines = (terminal, lines, terminalId) => {
   console.log('Scrollback restored for terminal:', terminalId, 'lines=', lines.length);
 };
 
-// The WebGL renderer draws to a canvas without `preserveDrawingBuffer`, so
-// screen captures (and tauri-pilot's `screenshot`) come out blank. In dev and
-// test sessions — i.e. whatever the Vite dev server serves — use the DOM
-// renderer so the terminal stays visible to screenshots and accessibility
-// tooling. Shipped builds (vite build, DEV=false) keep WebGL for performance.
-// Dev opt-in: launch with `--webgl` or `FLEXTERM_WEBGL=1`; Rust forwards it
-// as `window.__FLEXTERM_WEBGL__` via an initialization script before any
-// app script runs (see lib.rs). Verified on Linux/WebKitGTK 2.52: WebGL2
-// works in dev and release alike — the dev gate is this constant, not the
-// engine.
+// WebGL canvas has no `preserveDrawingBuffer`, so screenshots come out
+// blank in dev/test. Override: `--webgl` / `FLEXTERM_WEBGL=1`.
 const ENABLE_WEBGL = !import.meta.env.DEV
   || (typeof window !== 'undefined' && window.__FLEXTERM_WEBGL__ === true);
 
 const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory, splitDisabled, onResize, onProcessExit, onSplitTerminal, onCloseTerminal, onToggleSaveHistory, onOpenFilePath, registerFocusable, unregisterFocusable }) => {
-  // #56: per-terminal history opt-in, read from the tab config by the
-  // factory. Reactive (prop -> ref below) so a status-bar toggle
-  // starts/stops saving without remounting this component or its PTY.
-  // The mount effect below depends only on terminalId/shellId/
-  // initialCwd and reads the latest flag through `saveHistoryRef`.
+  // Per-terminal history opt-in; toggle via prop -> ref, no remount.
   const saveHistory = effectiveSaveHistory({ saveHistory: initialSaveHistory });
   const saveHistoryRef = useRef(saveHistory);
-  // Race guard: the ref is flipped *before* any toggle side effect, and
-  // every flush re-checks it synchronously before dispatching, so a
-  // flush that starts before a toggle to OFF cannot write after it.
-  // The OFF delete is immediate (not deferred), so a later ON cannot
-  // be undone by a stale delete.
+  // Flip the ref before side effects; flushes re-check it synchronously.
   useEffect(() => {
     const was = saveHistoryRef.current;
     saveHistoryRef.current = saveHistory;
     if (was === saveHistory) return; // initial mount / unrelated re-render
     const terminal = xtermRef.current;
     if (saveHistory && terminal) {
-      // ON: capture the current buffer immediately (not only on the
-      // next 5 s flush) so the scrollback is saved promptly.
-      persistScrollback(terminalId, terminal);
+      // ON: capture now, not only on the next flush.
+      persistScrollback(terminalId, terminal, lastAckedSeqRef.current);
     } else if (!saveHistory) {
-      // OFF: stop further saves (flushes check the ref) and remove
-      // this terminal's stored file now — not deferred, so a later
-      // ON cannot be undone by a stale delete.
+      // OFF: delete immediately so a later ON is not undone by a stale delete.
       try {
         window.electronAPI?.deleteTerminalHistory?.(terminalId).catch((e) => {
           console.warn('Scrollback remove failed:', e);
@@ -246,35 +173,28 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
     }
   }, [saveHistory, terminalId]);
   const terminalRef = useRef(null);
+  // Last PTY slice seq parsed (ack watermark for scrollback captures).
+  const lastAckedSeqRef = useRef(0);
   const xtermRef = useRef(null);
   const fitAddonRef = useRef(null);
   const containerRef = useRef(null);
   const [isReady, setIsReady] = useState(false);
-  // P4: spawn-failure state. `create_terminal` resolves to
-  // `{success:false, error}` (never rejects), so a failure used to slip past
-  // the `.catch` and leave a blank tab. The message + Retry button render as
-  // an overlay in this tab instead.
+  // Spawn failures resolve `{success:false}` (never reject): show overlay.
   const [spawnError, setSpawnError] = useState(null);
-  // Latest spawn attempt, re-runnable from the Retry button. Set inside the
-  // mount effect (same closure as terminalId/shellId/initialCwd).
+  // Retry re-runs this mount-effect closure.
   const spawnAttemptRef = useRef(null);
 
-  // Right-click context menu. xterm.js registers no contextmenu listener of
-  // its own, so the browser default (suppressed by preventDefault below) is
-  // all we are replacing. The menu acts on *this* terminal — Split targets
-  // the tabset the right-clicked terminal lives in, not the active one.
+  // xterm has no contextmenu handler; Split targets this terminal's tabset.
   const [contextMenu, setContextMenu] = useState(null);
   const contextMenuRef = useRef(null);
+  // Focus to restore on a keyboard dismissal, and a one-shot flag so the
+  // async `canOpenInExplorer` update does not steal arrow-key navigation.
+  const contextMenuReturnFocusRef = useRef(null);
+  const contextMenuShouldFocusRef = useRef(false);
+  const contextMenuClosingRef = useRef(false);
 
-  // "Open current path in Explorer" (Windows) / "Open in File Manager"
-  // (non-Windows): fetch this terminal's cwd (the
-  // backend-reported cwd, same source as the status bar) and open it in the
-  // OS file manager when it is a local directory for this platform. A cwd
-  // from another OS (WSL on Windows) or a shell that has reported nothing
-  // yet yields no openable path — the caller then shows the item disabled /
-  // skips silently. The fetch runs on menu open (to gate the item) and
-  // again on click (the path may have moved in between); only the click
-  // result opens anything.
+  // This terminal's cwd (same source as the status bar), openable only
+  // when local for this platform. Fetched on open (gate) and on click.
   const fetchExplorerPath = async () => {
     try {
       const res = await window.electronAPI?.getTerminalCwd(terminalId);
@@ -301,8 +221,15 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
   const handleContextMenu = (event) => {
     event.preventDefault();
     event.stopPropagation();
-    // Flip near the screen edges: clamp so the menu stays fully visible.
-    // Sizes approximate the rendered menu (7 items + separators).
+    // Capture before the capture-phase close of any previous menu clears it;
+    // never restore to an item of the menu being replaced.
+    if (!contextMenuRef.current?.contains(document.activeElement)) {
+      contextMenuReturnFocusRef.current =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    }
+    contextMenuShouldFocusRef.current = true;
+    contextMenuClosingRef.current = false;
+    // Clamp near edges so the menu stays fully visible.
     const menuWidth = 210;
     const menuHeight = 340;
     const x = Math.max(4, Math.min(event.clientX, window.innerWidth - menuWidth - 4));
@@ -313,28 +240,50 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
       hasSelection: Boolean(xtermRef.current?.getSelection()),
       canOpenInExplorer: false,
     });
-    // Gate the open-in-file-manager item on this terminal's current cwd.
-    // Functional update so a menu closed (or replaced) before the fetch
-    // resolves is left alone.
+    // Functional update: a menu closed before the fetch resolves stays closed.
     fetchExplorerPath().then((cwd) => {
       setContextMenu((prev) => (prev ? { ...prev, canOpenInExplorer: Boolean(cwd) } : prev));
     });
   };
 
-  // Close on click-outside / Escape / any other contextmenu. Capture-phase
-  // listeners so they run before the container's bubble handler: a right-click
-  // over another terminal closes this menu first, then that terminal's handler
-  // reopens its own. Clicks inside the menu are excluded — the items' onClick
-  // closes it after the action runs.
+  const closeContextMenu = (restoreFocus = false) => {
+    // Both handlers can fire for one Escape; guard against double restore.
+    if (contextMenuClosingRef.current) return;
+    contextMenuClosingRef.current = true;
+    setContextMenu(null);
+    const previous = contextMenuReturnFocusRef.current;
+    contextMenuReturnFocusRef.current = null;
+    if (!restoreFocus) return;
+    // Prefer the live textarea: right-click usually leaves focus there.
+    const textarea = terminalRef.current?.querySelector?.('.xterm-helper-textarea');
+    if (textarea) {
+      textarea.focus();
+      return;
+    }
+    if (previous?.isConnected && typeof previous.focus === 'function' && previous !== document.body) {
+      previous.focus();
+      return;
+    }
+    xtermRef.current?.focus?.();
+  };
+
+  useEffect(() => {
+    if (!contextMenu || !contextMenuShouldFocusRef.current) return;
+    contextMenuShouldFocusRef.current = false;
+    focusFirstMenuItem(contextMenuRef.current);
+  }, [contextMenu]);
+
+  // Capture-phase close: a right-click elsewhere closes this menu before
+  // that terminal's handler reopens its own.
   useEffect(() => {
     if (!contextMenu) return;
     const closeOnOutside = (event) => {
       if (contextMenuRef.current?.contains(event.target)) return;
-      setContextMenu(null);
+      closeContextMenu();
     };
-    const closeOnContextMenu = () => setContextMenu(null);
+    const closeOnContextMenu = () => closeContextMenu();
     const closeOnEscape = (event) => {
-      if (event.key === 'Escape') setContextMenu(null);
+      if (event.key === 'Escape') closeContextMenu(true);
     };
     document.addEventListener('mousedown', closeOnOutside, true);
     document.addEventListener('contextmenu', closeOnContextMenu, true);
@@ -346,20 +295,14 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
     };
   }, [contextMenu]);
 
-  const closeContextMenu = () => setContextMenu(null);
-
-  // P4: Retry on the spawn-failure overlay — re-runs the same spawn attempt
-  // the mount effect made (same terminalId/shell/cwd).
+  // Retry re-runs the mount effect's spawn attempt.
   const handleRetrySpawn = () => {
     setSpawnError(null);
     spawnAttemptRef.current?.();
   };
 
-  // Copy goes through the Rust `write_clipboard_text` first: the web
-  // `navigator.clipboard.writeText()` grant on a key gesture is not assumed
-  // (WebKitGTK), and on Linux the native write holds the X11 selection
-  // ownership for the app's lifetime. The web API is only a fallback when
-  // the native command reports failure (e.g. a platform stub).
+  // Native clipboard first: web grant is not assumed (WebKitGTK), and
+  // Linux native write holds X11 selection ownership. Web = fallback.
   const copySelection = async () => {
     const selection = xtermRef.current?.getSelection();
     if (!selection) return;
@@ -377,9 +320,8 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
     }
   };
 
-  // Open the first file link in the current selection (first line only)
-  // in the editor — the backup for paths the hover link provider missed
-  // (wrapped lines, odd quoting). Same resolution as Ctrl+click.
+  // First file link in the selection (first line only): backup for
+  // paths the hover provider missed. Same resolution as Ctrl+click.
   const openSelectionInEditor = () => {
     const selection = xtermRef.current?.getSelection();
     if (!selection) return;
@@ -388,11 +330,7 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
     if (match) void openTerminalFileLink({ path: match.path, line: match.line });
   };
 
-  // F3 paste: the web clipboard API hangs in this WebView2
-  // (`navigator.clipboard.readText()` never settles), so read the OS
-  // clipboard through the Rust `read_clipboard_text` command and feed xterm's
-  // `paste()` — the same input path (bracketed paste included) the native
-  // Ctrl+V paste event takes.
+  // Web `readText()` never settles here; read via Rust and feed `paste()`.
   const pasteFromClipboard = async () => {
     try {
       const res = await window.electronAPI.readClipboardText();
@@ -407,11 +345,9 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
 
   const { settings } = useSettings();
 
-  // Latest search binding for the (mount-once) document key handler, plus a
-  // handle to the debounced resize flow so the live-apply effect can refit
-  // and re-sync the PTY size after a font change.
+  // Latest bindings for the mount-once key handler; resize handle for
+  // live-apply refits after font changes.
   const searchBindingRef = useRef(settings.shortcuts.terminalSearch);
-  // F3: copy/paste bindings, same latest-ref pattern as the search binding.
   const copyBindingRef = useRef(settings.shortcuts.copySelection);
   const pasteBindingRef = useRef(settings.shortcuts.paste);
   const handleResizeRef = useRef(null);
@@ -421,7 +357,6 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
     pasteBindingRef.current = settings.shortcuts.paste;
   }, [settings.shortcuts]);
 
-  // Terminal search (Monaco-style find widget)
   const searchAddonRef = useRef(null);
   const searchInputRef = useRef(null);
   const searchDebounceRef = useRef(null);
@@ -433,14 +368,13 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
   const [resultIndex, setResultIndex] = useState(-1);
   const [resultCount, setResultCount] = useState(0);
 
-  // Latest search state, readable from stable callbacks / key handlers without
-  // re-subscribing on every keystroke.
+  // Latest search state for stable callbacks/key handlers.
   const searchOpenRef = useRef(false);
   const searchTermRef = useRef('');
   const searchOptionsRef = useRef({ caseSensitive: false, wholeWord: false, regex: false });
   const openSearchRef = useRef(null);
   
-  // Refs to hold latest values to avoid stale closures in ResizeObserver
+  // Latest values for ResizeObserver closures.
   const isReadyRef = useRef(false);
   const onResizeRef = useRef(onResize);
   const onProcessExitRef = useRef(onProcessExit);
@@ -457,20 +391,13 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
     onProcessExitRef.current = onProcessExit;
   }, [onProcessExit]);
 
-  // File-link activation (mount-once effect below) reads the latest
-  // onOpenFilePath through this ref, so a fresh App callback never
-  // remounts the terminal.
+  // Latest callback so a fresh App callback never remounts the terminal.
   const onOpenFilePathRef = useRef(onOpenFilePath);
   useEffect(() => {
     onOpenFilePathRef.current = onOpenFilePath;
   }, [onOpenFilePath]);
 
-  // ---------------------------------------------------------------------------
-  // Terminal search (Monaco-style find widget)
-  // ---------------------------------------------------------------------------
-
-  // Keep the "latest state" refs in sync so stable callbacks and the key
-  // handler never read stale values.
+  // Keep latest-state refs in sync.
   useEffect(() => {
     searchOpenRef.current = searchOpen;
   }, [searchOpen]);
@@ -479,9 +406,7 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
     searchOptionsRef.current = { caseSensitive, wholeWord, regex: useRegex };
   }, [caseSensitive, wholeWord, useRegex]);
 
-  // Run one search step against the xterm search addon. `onDidChangeResults`
-  // (subscribed when the addon is created) keeps resultIndex/resultCount in
-  // sync, so this only has to trigger the search itself.
+  // `onDidChangeResults` keeps index/count in sync; this only triggers.
   const performSearch = useRef((direction, term, config) => {
     const addon = searchAddonRef.current;
     if (!addon) return;
@@ -505,9 +430,7 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
       if (direction === 'prev') addon.findPrevious(term, options);
       else addon.findNext(term, options);
     } catch (error) {
-      // Most likely an invalid regular expression: the addon throws while
-      // building the RegExp. Clear any partial highlights and report no
-      // results rather than crashing the terminal.
+      // Invalid regex: clear highlights, report no results.
       console.warn('Terminal search failed:', error);
       addon.clearDecorations();
       setResultIndex(-1);
@@ -515,9 +438,7 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
     }
   }).current;
 
-  // Drop any debounced incremental search that has not fired yet. Called before
-  // every manual search (Enter / arrows / buttons / option toggles / prefill) so
-  // a pending keystroke search cannot fire afterwards and skip a match.
+  // Drop a pending debounced search before every manual search.
   const cancelPendingSearch = () => {
     if (searchDebounceRef.current) {
       clearTimeout(searchDebounceRef.current);
@@ -527,13 +448,13 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
 
   const openSearch = () => {
     if (searchOpenRef.current) {
-      // Already open: just put the cursor back in the box (Monaco behaviour).
+      // Already open: refocus the box.
       searchInputRef.current?.focus();
       searchInputRef.current?.select();
       return;
     }
 
-    // Prefill from the current selection when it is single-line, like Monaco.
+    // Prefill from a single-line selection.
     let initial = searchTermRef.current;
     const terminal = xtermRef.current;
     if (terminal && terminal.hasSelection()) {
@@ -560,7 +481,6 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
     searchAddonRef.current?.clearDecorations();
     setResultIndex(-1);
     setResultCount(0);
-    // Hand focus back to the shell.
     xtermRef.current?.focus();
   };
 
@@ -568,8 +488,7 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
     setSearchTerm(newTerm);
     searchTermRef.current = newTerm;
 
-    // Debounce the incremental search so fast typing does not re-scan the whole
-    // buffer on every keystroke.
+    // Debounce so fast typing does not re-scan the buffer per keystroke.
     cancelPendingSearch();
     searchDebounceRef.current = setTimeout(() => {
       searchDebounceRef.current = null;
@@ -588,7 +507,6 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
     setUseRegex(next.regex);
     searchOptionsRef.current = next;
 
-    // Re-run immediately with the new options.
     cancelPendingSearch();
     if (searchTermRef.current) {
       performSearch('next', searchTermRef.current, next);
@@ -612,12 +530,8 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
     }
   }, [searchOpen]);
 
-  // The configured search binding (default Ctrl+F) opens the find widget, and
-  // the F3 copy/paste bindings act on this terminal's selection / input. The
-  // listener is document-level (so it works regardless of how xterm routes
-  // keystrokes) but only acts when this terminal or its own search box holds
-  // focus, so multiple terminals never fight. The settings modal owns the
-  // keyboard while open, so the bindings stand down then.
+  // Document-level so xterm routing does not matter; acts only when this
+  // terminal is focused, and stands down while the settings modal is open.
   useEffect(() => {
     const handleKeyDown = (event) => {
       if (!containerRef.current || !containerRef.current.contains(document.activeElement)) {
@@ -631,13 +545,12 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
         event.stopPropagation();
         openSearchRef.current?.();
       } else if (matchesBinding(event, copyBindingRef.current)) {
-        // F3: copy this terminal's selection (same code as the context menu).
         event.preventDefault();
         event.stopPropagation();
         copySelection();
       } else if (
         matchesBinding(event, pasteBindingRef.current) &&
-        // …but not while typing in the find widget: that input pastes natively.
+        // Not in the find widget: that input pastes natively.
         document.activeElement !== searchInputRef.current
       ) {
         event.preventDefault();
@@ -646,18 +559,14 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
       }
     };
 
-    // Capture phase, matching the app's other global shortcuts, so the event is
-    // intercepted before xterm or the layout can act on it.
+    // Capture phase: intercept before xterm or the layout.
     document.addEventListener('keydown', handleKeyDown, true);
     return () => {
       document.removeEventListener('keydown', handleKeyDown, true);
     };
   }, []);
 
-  // Live-apply appearance settings (D23): theme / font / size / blink changes
-  // from the settings UI reach open terminals immediately. A font-size change
-  // alters the character grid, so refit and re-run the debounced resize flow
-  // (it no-ops when the PTY dimensions did not actually change).
+  // Live-apply appearance; a font-size change refits the character grid.
   useEffect(() => {
     const terminal = xtermRef.current;
     if (!terminal) return;
@@ -672,17 +581,12 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
       terminal.refresh(0, Math.max(0, terminal.rows - 1));
       handleResizeRef.current?.();
     } catch (e) {
-      // Container may be gone (tab closing); nothing to apply to.
       console.warn('Live-apply terminal options failed:', e);
     }
   }, [settings.theme, settings.fontFamily, settings.fontSize, settings.cursorBlink]);
 
-  // Ctrl+click file link (plain-text provider or OSC 8 `file://`): resolve
-  // the parsed path against THIS terminal's live cwd (same source as the
-  // context-menu Explorer item) and hand the absolute path to App's
-  // openFilePathInEditor funnel. Relative paths with no known cwd are
-  // dropped silently — resolving them against the app process would open
-  // the wrong file.
+  // Resolve against this terminal's live cwd; no cwd => drop (never
+  // resolve against the app process).
   const openTerminalFileLink = async (parsed) => {
     if (!parsed || !onOpenFilePathRef.current) return;
     let cwd = null;
@@ -700,13 +604,10 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
   useEffect(() => {
     if (!terminalRef.current) return;
 
-    // Set by cleanup: the scrollback load is async (backend IPC) and can
-    // resolve after this effect has torn down, so every async write path
-    // checks it before touching the terminal.
+    // Cleanup flag: async scrollback load may resolve after teardown.
     let disposed = false;
 
-    // Create terminal instance. Appearance comes from settings (D23); the
-    // live-apply effect below keeps it in sync when the user changes it.
+    // Appearance from settings; the live-apply effect keeps it in sync.
     const terminal = new Terminal({
       theme: getTheme(settings.theme).theme,
       fontFamily: settings.fontFamily,
@@ -714,11 +615,7 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
       cursorBlink: settings.cursorBlink,
       allowProposedApi: true,
       scrollback: SCROLLBACK_LINES,
-      // OSC 8 hyperlinks (e.g. `rg --hyperlink`): the core only surfaces
-      // non-HTTP URIs when allowNonHttpProtocols is set. Only `file://`
-      // URIs are routed to the editor, Ctrl/Cmd-gated like every other
-      // link here; everything else (including http OSC 8) is ignored —
-      // WebLinksAddon owns plain-text URLs.
+      // OSC 8: only `file://`, Ctrl/Cmd-gated; http handled by WebLinksAddon.
       linkHandler: {
         allowNonHttpProtocols: true,
         activate: (event, uri) => {
@@ -733,10 +630,7 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
     const fitAddon = new FitAddon();
     terminal.loadAddon(fitAddon);
     
-    // Load WebGL addon for better performance (with fallback). Skipped in dev
-    // and test sessions (ENABLE_WEBGL) so screenshots and accessibility
-    // tooling can see the terminal — unless `--webgl` / `FLEXTERM_WEBGL=1`
-    // forced it on (see ENABLE_WEBGL above).
+    // WebGL skipped in dev/test (ENABLE_WEBGL) for screenshots/a11y.
     let webglAddon = null;
     if (ENABLE_WEBGL) {
       try {
@@ -751,9 +645,7 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
       }
     }
 
-    // Search addon (drives the Monaco-style find widget). Loaded before the
-    // terminal is opened; searching only happens on user action, by which time
-    // the terminal has a viewport for the match decorations.
+    // Search addon for the find widget; loaded before open.
     const searchAddon = new SearchAddon();
     terminal.loadAddon(searchAddon);
     searchAddonRef.current = searchAddon;
@@ -762,24 +654,16 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
       setResultCount(results.resultCount);
     });
 
-    // Web links (F4). The addon's default handler opens via `window.open`,
-    // which would not reach the system browser from this webview, so route to
-    // the OS default handler through the opener plugin. The xterm 5.x core
-    // activates a link on a plain mouseup (no modifier check in the core or
-    // the addon), so the handler gates on Ctrl/Cmd to keep the usual
-    // ctrl+click convention — a plain click must not open the link. Disposal
-    // follows the terminal like the other addons.
+    // Route via opener plugin (window.open never reaches the OS browser);
+    // xterm fires on plain mouseup, so gate on Ctrl/Cmd.
     const webLinksAddon = new WebLinksAddon((event, uri) => {
       if (!event.ctrlKey && !event.metaKey) return;
       openUrl(uri).catch((err) => console.warn('Failed to open link:', err));
     });
     terminal.loadAddon(webLinksAddon);
 
-    // Plain-text file paths (Ctrl+click → editor). `provideLinks` runs on
-    // hover only, so no IPC happens until activation; the cwd is fetched
-    // then, against this terminal. Range mapping follows xterm's
-    // convention (start x is 0-based index + 1, end x is the exclusive
-    // index, y is 1-based) — see WebLinkProvider's LinkComputer.
+    // Plain-text file paths; `provideLinks` is hover-only, IPC on activation.
+    // Ranges: start x = index + 1, end x exclusive, y 1-based.
     const fileLinkProvider = {
       provideLinks(bufferLineNumber, callback) {
         const bufferLine = terminal.buffer.active.getLine(bufferLineNumber - 1);
@@ -800,88 +684,66 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
     };
     const fileLinkDisposable = terminal.registerLinkProvider(fileLinkProvider);
 
-    // Debounced resize handler using refs to avoid stale closures
+    // Debounced resize, refs to avoid stale closures.
     let resizeTimeout;
     const lastDimensions = { cols: 0, rows: 0 };
     
     const handleResize = () => {
-      // Clear existing timer
       if (resizeTimeout) clearTimeout(resizeTimeout);
       
-      // Set new timer (100ms debounce)
       resizeTimeout = setTimeout(() => {
-        if (!terminal || !fitAddonRef.current) return;
-        
-        // Guard against zero dimensions (happens when tab is hidden/dragged)
-        // Check if element is attached to DOM and has dimensions
+        if (disposed || !terminal || !fitAddonRef.current) return;
+
+        // Zero dimensions when hidden/dragged.
         const element = terminalRef.current;
         if (!element || element.offsetWidth === 0 || element.offsetHeight === 0) {
           return;
         }
-        
+
         try {
-          // Fit to container
           fitAddon.fit();
 
           const { cols, rows } = terminal;
-          
-          // Don't resize to 0/invalid dimensions
+
           if (cols <= 0 || rows <= 0 || isNaN(cols) || isNaN(rows)) {
             return;
           }
 
-          // Check if dimensions actually changed to prevent loops and unnecessary updates
           if (cols === lastDimensions.cols && rows === lastDimensions.rows) {
-            // Even if dimensions are same, we might need a refresh if coming from hidden state
-            // but usually we can skip the heavy IPC call
             return;
           }
-          
-          lastDimensions.cols = cols;
-          lastDimensions.rows = rows;
 
-          // Use ref.current to see if we are ready to send resize events
-          if (window.electronAPI && isReadyRef.current) {
-            window.electronAPI.resizeTerminal(terminalId, cols, rows);
-          }
+          // Unspawned: don't record, or post-spawn resize sees "unchanged".
+          // Parent's onResize is the sole resize IPC owner.
+          if (!isReadyRef.current) return;
 
-          // Force a redraw to fix any rendering artifacts
-          // Renders from top (0) to bottom (rows-1)
           terminal.refresh(0, rows - 1);
 
-          // Invoke parent callback if available
+          // Record only after dispatch.
           if (onResizeRef.current) {
             onResizeRef.current(cols, rows);
           }
+          lastDimensions.cols = cols;
+          lastDimensions.rows = rows;
         } catch (e) {
           console.warn('Resize error:', e);
         }
       }, 100);
     };
 
-    // Scrollback persistence state. The restore is written only after the
-    // terminal is opened AND fitted to its final size, so the restored block is
-    // laid out in a single pass at the real width — no reflow of an 80-column
-    // block. Live PTY output is gated (dataHandler) until the restore has been
-    // written, so it can never be ordered above the restored history. This
-    // removes the race between the restore write, the debounced first fit /
-    // reflow, and the shell's first output — the source of the "new session
-    // rendered above the restored history" bug.
-    // One history load per mount, shared by the restore write below and the
-    // R12 `sinceMs` spawn handshake (attemptSpawn). #56: OFF terminals
-    // never load — a pre-existing file from an older build is left
-    // untouched at startup (no restore, no destructive cleanup), and
-    // sinceMs stays 0 like the no-file case.
+    // Restore only after open + final fit; live output gates until then,
+    // so it can never be ordered above restored history. One load per
+    // mount, shared with the spawn handshake. OFF: never load.
     const historyPromise = shouldLoadHistory(saveHistoryRef.current)
       ? loadScrollbackHistory(terminalId)
       : Promise.resolve(null);
 
-    // Issue #58: release one PTY ack credit after xterm has parsed the
-    // slice — the write callback, not the enqueue. The backend ignores
-    // acks for unknown/stale seqs, so acking after unmount is harmless.
+    // Ack after parse (write callback), not on enqueue.
     const ackData = (seq) => {
-      if (seq != null && window.electronAPI?.ackTerminalData) {
-        window.electronAPI.ackTerminalData(terminalId, seq);
+      if (seq != null) {
+        // Last acked is the capture watermark.
+        lastAckedSeqRef.current = seq;
+        window.electronAPI?.ackTerminalData?.(terminalId, seq);
       }
     };
 
@@ -891,8 +753,6 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
     const writeRestoreOnce = () => {
       if (restoreStarted) return;
       restoreStarted = true;
-      // The load is async; live output stays gated in pendingOutput until it
-      // lands, so the ordering guarantee above is unchanged.
       const writeRestored = (history) => {
         if (disposed) return; // unmounted while loading: nothing to write
         if (history) {
@@ -904,48 +764,50 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
         }
         pendingOutput = [];
       };
-      // The gate must open even if the load misbehaves — a stuck gate would
-      // freeze live output forever.
+      // Gate must open even if the load misbehaves.
       historyPromise.then(writeRestored, () => writeRestored(null));
     };
 
-    // xterm pads the buffer with empty rows whenever `rows` INCREASES (the
-    // new viewport height is appended below the cursor). If the restore is
-    // written while the container is still settling at a small height and the
-    // debounced fit later raises rows, those padded rows become dead space
-    // below the prompt. So we do not write the restore on the first fit; we
-    // wait for the layout to settle, re-fit to the final size, and only then
-    // write — guaranteeing no rows increase follows the restore.
+    // Rows increases pad dead space below the prompt, so write the
+    // restore only after a settle re-fit, never on the first fit.
     let restoreSettleTimer = null;
     const scheduleRestoreAfterSettle = () => {
       if (restoreSettleTimer !== null || restoreWritten) return;
       restoreSettleTimer = setTimeout(() => {
         restoreSettleTimer = null;
+        if (disposed) return;
         try {
           fitAddon.fit(); // re-fit to the now-settled container
         } catch (e) {
-          // keep last good size if the container went away
+          // keep last good size
         }
         writeRestoreOnce();
       }, 250);
     };
 
-    // Wait for the container to be properly sized before opening terminal
+    // Tracked retries so cleanup cancels a pending open.
+    let openTerminalTimer = null;
+    const scheduleOpenTerminal = (delay) => {
+      if (disposed) return;
+      openTerminalTimer = setTimeout(() => {
+        openTerminalTimer = null;
+        openTerminal();
+      }, delay);
+    };
     const openTerminal = () => {
+      if (disposed) return;
       if (terminalRef.current && terminalRef.current.offsetWidth > 0 && terminalRef.current.offsetHeight > 0) {
         try {
           terminal.open(terminalRef.current);
-          fitAddon.fit(); // Synchronous first fit to get a sane size
-          scheduleRestoreAfterSettle(); // write the restore once size settles
-          handleResize(); // Schedule the PTY resize + normal resize flow
+          fitAddon.fit();
+          scheduleRestoreAfterSettle();
+          handleResize();
         } catch (error) {
           console.warn('Error opening terminal:', error);
-          // Retry after a short delay
-          setTimeout(openTerminal, 100);
+          scheduleOpenTerminal(100);
         }
       } else {
-        // If container isn't ready, try again in a few milliseconds
-        setTimeout(openTerminal, 10);
+        scheduleOpenTerminal(10);
       }
     };
 
@@ -956,7 +818,6 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
     fitAddonRef.current = fitAddon;
     handleResizeRef.current = handleResize;
 
-    // Set up event handlers
     let dataHandler = null;
     let exitHandler = null;
     let dataListener = null;
@@ -964,16 +825,12 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
     let inputDisposable = null;
 
     if (window.electronAPI) {
-      // Create handlers with proper closure
       dataHandler = (id, data, seq) => {
         if (id !== terminalId || !terminal) return;
         const out = data;
         if (!out || out.length === 0) return;
         if (!restoreWritten) {
-          // Gate: hold live output until the restore has been written, so it can
-          // never be ordered above the restored history. Flushed by
-          // writeRestoreOnce once open + fit + restore have completed.
-          // Keep the seq so the flush still acks after parsing.
+          // Gate until restore; keep seq for post-parse ack.
           pendingOutput.push({ out, seq });
           return;
         }
@@ -988,34 +845,36 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
         }
       };
 
-      // Set up listeners and store the actual listener functions for proper cleanup
       dataListener = window.electronAPI.onTerminalData(terminalId, dataHandler);
       exitListener = window.electronAPI.onTerminalExit(exitHandler);
 
-      // Create terminal in main process first. The third argument is the R12
-      // handshake: unix ms of the last persisted scrollback capture (0 = none
-      // stored). If the PTY survived this page reload, the backend replays
-      // everything produced after that timestamp — the gap this reload left
-      // (see `Terminal::reattach` in session.rs). Restored history and replay
-      // are complementary by construction, so nothing duplicates or is lost.
-      // `initialCwd` (F1): spawn directory inherited from the terminal this
-      // tab was split off / added next to. null → home (backend default).
-      // P4: one spawn attempt, re-runnable via Retry. The IPC contract
-      // resolves to `{success:false, error}` on failure (never rejects), so
-      // the resolved value is checked too — only transport errors land in
-      // `.catch`.
+      // Handshake: last capture's ack watermark + stamp; a surviving PTY
+      // replays everything above it. `initialCwd` = inherited spawn dir
+      // (null → home). Retry re-runs this attempt; check the resolved
+      // value too (failures resolve, never reject).
       const attemptSpawn = () => {
         return historyPromise
           .then((history) => {
-            // R12 handshake: unix ms of the last persisted capture, from the
-            // same load the restore write uses (0 = none stored).
+            // Unmounted while history read pending: no owner.
+            if (disposed) return null;
             const sinceMs = history ? history.savedAt : 0;
-            return window.electronAPI.createTerminal(terminalId, shellId, sinceMs, initialCwd);
+            const sinceSeq = history ? history.seq : 0;
+            return window.electronAPI.createTerminal(
+              terminalId, shellId, sinceMs, initialCwd, sinceSeq,
+            );
           })
           .then((result) => {
+            if (result === null) return; // disposed before spawn
             if (result && result.success === false) {
-              console.error('Failed to create terminal:', terminalId, result.error);
-              setSpawnError(result.error || 'Failed to create terminal');
+              if (!disposed) {
+                console.error('Failed to create terminal:', terminalId, result.error);
+                setSpawnError(result.error || 'Failed to create terminal');
+              }
+              return;
+            }
+            if (disposed) {
+              // Spawned after unmount: close the ownerless PTY.
+              window.electronAPI.closeTerminal(terminalId).catch(() => {});
               return;
             }
             console.log('Terminal created successfully:', terminalId);
@@ -1023,16 +882,14 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
             setIsReady(true);
             isReadyRef.current = true; // Update ref immediately for any pending resize
 
-            // Set up user input handler after terminal is created
             inputDisposable = terminal.onData((data) => {
-              // console.log('User input:', terminalId, data);
               window.electronAPI.writeTerminal(terminalId, data);
             });
 
-            // Trigger initial resize after creation
             handleResize();
           })
           .catch((error) => {
+            if (disposed) return;
             console.error('Failed to create terminal:', terminalId, error);
             setSpawnError(error?.message || String(error) || 'Failed to create terminal');
           });
@@ -1041,31 +898,23 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
       attemptSpawn();
     }
 
-    // Set up resize observer
     const resizeObserver = new ResizeObserver(handleResize);
     if (terminalRef.current) {
       resizeObserver.observe(terminalRef.current);
     }
 
-    // Scrollback persistence: flush on a multi-second timer — skipped while
-    // the buffer hasn't changed since the last flush (onWriteParsed fires for
-    // every parsed output batch, so idle terminals never write) — plus on
-    // pagehide as the final flush, and whenever the page becomes hidden: the
-    // quake window is hidden much of the time and WebView2 throttles timers
-    // of hidden pages, so the hide event is the reliable capture point. Never
-    // per keystroke: every flush is a backend IPC round-trip.
+    // Flush on timer + hide/pagehide (hidden WebView2 throttles timers);
+    // `onWriteParsed` dirtiness skips idle terminals. Never per keystroke.
     let scrollbackDirty = true; // the restore above just wrote content
     const scrollbackParsedDisposable = terminal.onWriteParsed(() => {
       scrollbackDirty = true;
     });
     const flushScrollback = () => {
-      // #56: honor the current flag at flush time (timer, pagehide,
-      // visibilitychange all land here). OFF: write nothing and keep
-      // `scrollbackDirty` set so an ON toggle's next flush captures.
+      // OFF: write nothing, keep dirty so a later ON captures.
       if (!shouldSaveHistory(saveHistoryRef.current)) return;
       if (!scrollbackDirty) return;
       scrollbackDirty = false;
-      persistScrollback(terminalId, terminal);
+      persistScrollback(terminalId, terminal, lastAckedSeqRef.current);
     };
     const flushTimer = setInterval(flushScrollback, SCROLLBACK_FLUSH_INTERVAL_MS);
     const handleVisibilityChange = () => {
@@ -1074,17 +923,17 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
     window.addEventListener('pagehide', flushScrollback);
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
-    // Cleanup function
     return () => {
       disposed = true;
+      isReadyRef.current = false;
+      spawnAttemptRef.current = null;
+      if (openTerminalTimer !== null) {
+        clearTimeout(openTerminalTimer);
+        openTerminalTimer = null;
+      }
       console.log('Cleaning up terminal:', terminalId);
 
-      // Scrollback persistence teardown: stop flushing and drop the history
-      // file after a grace period (see pendingScrollbackRemovals): a remount
-      // within the window — HMR in dev — cancels the removal, a real tab
-      // close lets it expire. FlexLayout keeps inactive tabs mounted, so
-      // unmount means the tab closed, including the shell-exit path, where
-      // App.jsx deletes the tab via handleTerminalProcessExit.
+      // Deferred history removal: a remount (HMR) cancels it.
       clearInterval(flushTimer);
       window.removeEventListener('pagehide', flushScrollback);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
@@ -1112,10 +961,9 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
         console.warn('Error scheduling scrollback removal:', error);
       }
 
-      // Clear any pending resize
       if (resizeTimeout) clearTimeout(resizeTimeout);
 
-      // Cancel a pending settle-restore so an unmounted terminal never writes
+      // Cancel pending settle-restore.
       if (restoreSettleTimer !== null) {
         clearTimeout(restoreSettleTimer);
         restoreSettleTimer = null;
@@ -1135,7 +983,6 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
         console.log('Closing terminal in main process:', terminalId);
         window.electronAPI.closeTerminal(terminalId);
         
-        // Remove only the specific listeners for this terminal
         if (dataListener) {
           window.electronAPI.removeListener('terminal-data', dataListener, terminalId);
         }
@@ -1144,7 +991,7 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
         }
       }
       
-      // Dispose WebGL addon explicitly if it exists
+      // Dispose WebGL explicitly.
       if (webglAddon) {
         try {
           webglAddon.dispose();
@@ -1153,9 +1000,7 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
         }
       }
 
-      // Tear down the search: drop the results subscription and any pending
-      // debounced search, and remove the highlight decorations. The addon
-      // itself is disposed with the terminal below.
+      // Tear down search (addon itself disposed with the terminal).
       if (searchDebounceRef.current) {
         clearTimeout(searchDebounceRef.current);
         searchDebounceRef.current = null;
@@ -1180,7 +1025,6 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
       if (terminal) {
         console.log('Disposing terminal instance:', terminalId);
         try {
-          // Wait a bit before disposing to let any pending operations complete
           setTimeout(() => {
             if (terminal) {
               terminal.dispose();
@@ -1192,7 +1036,7 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
       }
     };  }, [terminalId, shellId, initialCwd]);
 
-  // Register/unregister with focus manager
+  // `isReady` dep re-runs this once the terminal exists.
   useEffect(() => {
     if (registerFocusable && xtermRef.current) {
       const focusFunction = () => {
@@ -1201,8 +1045,7 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
         }
       };
       
-      // 4th arg (tab-click focus fix): the container ref, so focusComponent can
-      // detect "already focused" and no-op when this tab is clicked again.
+      // Container ref enables the already-focused no-op check.
       registerFocusable(terminalId, focusFunction, 'terminal', containerRef);
       
       return () => {
@@ -1218,15 +1061,11 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
       className="terminal-container"
       ref={containerRef}
       onContextMenu={handleContextMenu}
-      // BACKLOG bug 2: expose the active terminal theme's background as
-      // --terminal-bg so the .terminal-wrapper padding ring (and the
-      // spawn-error overlay) paint with the theme colour instead of the
-      // window chrome. Re-evaluated on theme change (settings.theme).
+      // Theme background for the padding ring / spawn-error overlay.
       style={{ '--terminal-bg': getTheme(settings.theme).theme.background }}
     >
       <div className="terminal-wrapper">
-        {/* FitAddon measures terminal.element.parentElement. Keep this host
-            unpadded: the outer wrapper owns the 4 px theme-coloured ring. */}
+        {/* FitAddon measures parentElement; outer wrapper owns the ring. */}
         <div
           ref={terminalRef}
           className="terminal-xterm-host"
@@ -1253,11 +1092,12 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
           className="terminal-context-menu"
           style={{ left: contextMenu.x, top: contextMenu.y }}
           role="menu"
+          onKeyDown={(event) => handleMenuKeyDown(event, {
+            container: contextMenuRef.current,
+            onClose: () => closeContextMenu(true),
+          })}
         >
-          {/* Bug 7: a split inside a maximized tabset is a no-op (flexlayout
-              shows only the maximized tabset), so the item is disabled with an
-              explanatory title while this terminal's tabset is maximized, and
-              re-enables after a restore (App passes the live `splitDisabled`). */}
+          {/* Split is a no-op inside a maximized tabset. */}
           <button type="button" role="menuitem" className="terminal-context-menu-item"
             disabled={!!splitDisabled}
             title={splitDisabled ? 'Split is disabled while this tabset is maximized' : undefined}
@@ -1297,12 +1137,7 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
             <Eraser size={13} strokeWidth={1.8} aria-hidden="true" />
             Clear terminal
           </button>
-          {/* #56: per-terminal history toggle — action label naming
-              what the click will do (Enable when OFF, Disable when
-              ON). Same state/persistence as the status-bar HST
-              module (App's handleToggleTerminalHistory); the
-              reactive `saveHistory` prop keeps menu, HST, and
-              flushes in sync without remounting. */}
+          {/* History toggle; reactive prop keeps menu/HST/flushes in sync. */}
           <button type="button" role="menuitem" className="terminal-context-menu-item"
             onClick={() => { closeContextMenu(); onToggleSaveHistory?.(terminalId); }}>
             <History size={13} strokeWidth={1.8} aria-hidden="true" />

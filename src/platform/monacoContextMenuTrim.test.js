@@ -11,7 +11,7 @@ const editorContext = { id: EDITOR_CONTEXT_MENU_ID };
 const peekContext = { id: EDITOR_CONTEXT_PEEK_MENU_ID };
 const commandPalette = { id: 'CommandPalette' };
 
-describe('F18 context-menu trim filter', () => {
+describe('context-menu trim filter', () => {
   it('drops every navigation-group item from EditorContext', () => {
     // The whole first group is group:'navigation' — including the Peek submenu
     // entry, which carries no command (only a submenu id).

@@ -1,25 +1,8 @@
 import React from 'react';
 import { ChevronDown, ChevronUp, X } from 'lucide-react';
 
-/**
- * Monaco-style find widget for the terminal.
- *
- * A compact panel that floats over the upper-right corner of the terminal and
- * mimics the behaviour of Monaco's / VS Code's find control:
- *
- *   [ type-to-find input ][Aa][ab|][.*]  [ 1 of 5 ] [↑][↓][×]
- *
- * - Typing searches incrementally (the parent debounces and highlights every
- *   match via the xterm search addon).
- * - Enter / the ↓ button jump to the next match, Shift+Enter / the ↑ button to
- *   the previous one.
- * - Escape (or ×) closes the widget.
- * - The Aa / ab| / .* buttons toggle case sensitivity, whole-word matching and
- *   regular expressions, exactly like the editor's find widget.
- *
- * This component is purely presentational: all search state and the actual
- * searching live in `TerminalComponent`, which owns the xterm instance.
- */
+// Presentational find widget: all search state and the xterm instance
+// live in `TerminalComponent`.
 const TerminalSearch = ({
   term,
   onTermChange,
@@ -37,8 +20,7 @@ const TerminalSearch = ({
   // Toolbar buttons must not take focus away from the search box, otherwise
   // typing would stop landing in the input after a click.
   const keepFocus = (event) => event.preventDefault();
-  // "1 of 5" while a match is active, "No results" when the term produced
-  // nothing, and nothing at all while the box is empty (as in Monaco).
+  // "1 of 5", "No results", or nothing while the box is empty.
   const renderMatchInfo = () => {
     if (!term) return null;
     if (resultCount === 0) {
@@ -53,7 +35,6 @@ const TerminalSearch = ({
   };
 
   const handleKeyDown = (event) => {
-    // Stop the key from bubbling into the terminal's own handlers.
     event.stopPropagation();
 
     if (event.key === 'Enter') {
@@ -69,7 +50,6 @@ const TerminalSearch = ({
   return (
     <div
       className="terminal-search"
-      // Keep clicks inside the widget from reaching the terminal / window drag.
       onMouseDown={(e) => e.stopPropagation()}
     >
       <input

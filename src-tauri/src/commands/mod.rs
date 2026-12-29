@@ -10,10 +10,9 @@ pub mod window;
 
 use serde_json::{Map, Value};
 
-/// Every command resolves to this shape and **never rejects** (plan §3.1):
-/// `{success:true, ...}` or `{success:false, error}`. The renderer has no
-/// `.catch` on `saveLayout`, and `TerminalComponent` only branches on the
-/// resolved value, so a rejected promise would be an unhandled rejection.
+/// Every command resolves to `{success:true, ...}` or
+/// `{success:false, error}` and never rejects: the renderer branches
+/// only on the resolved value.
 pub fn ok(extra: &[(&str, Value)]) -> Value {
     let mut map = Map::new();
     map.insert("success".to_owned(), Value::Bool(true));

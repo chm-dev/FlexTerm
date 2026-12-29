@@ -1,11 +1,7 @@
 import React, { useEffect } from 'react';
 
-// F5: process-exit notification, generalized to any short notification (the
-// file-drop feature reuses it for rejection toasts). Hand-rolled, no library
-// (roadmap F5). The stack anchors bottom-right; toasts render newest-first so
-// the newest sits on top and the stack grows upward from the corner. Each
-// toast auto-dismisses after TOAST_TTL_MS; clicking one dismisses it early.
-// App caps the stack at MAX_TOASTS by dropping the oldest.
+// Newest first; each toast auto-dismisses after TOAST_TTL_MS (App caps the
+// stack at MAX_TOASTS).
 
 export const TOAST_TTL_MS = 5000;
 export const MAX_TOASTS = 5;
@@ -16,9 +12,8 @@ const ExitToast = ({ toast, onDismiss }) => {
     return () => clearTimeout(timer);
   }, [toast.id, onDismiss]);
 
-  // `detail` is an explicit message (file-drop rejections etc.). Exit toasts
-  // omit it and derive the detail from `exitCode` — null when the shell died
-  // without one (e.g. killed); any number — including 0 — is shown as-is.
+  // Explicit `detail` wins; otherwise derive from `exitCode`, where null
+  // (died without one) differs from any number, including 0.
   const detail =
     toast.detail !== undefined
       ? toast.detail

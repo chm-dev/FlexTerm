@@ -1,34 +1,11 @@
-// Tab-click focus fix (post-M6, 2026-12-17): clicking a tab with the mouse
-// selected it but left keyboard focus on the body instead of the component
-// inside the tab. The fix funnels every tab selection through flexlayout's
-// SELECT_TAB model change (a tab click, the Ctrl+Tab cycle and the palette's
-// "Jump to" all dispatch Actions.selectTab) and focuses the selected tab's
-// component.
-//
-// Two layers are tested here:
-//   1. The pure decision helpers in tabFocus.js (resolveTabFocusTarget,
-//      isComponentFocused) against mock stand-ins — the same pattern as
-//      closeFocus.test.js / focusTabset.test.js.
-//   2. The library facts the fix relies on, verified against the real
-//      flexlayout-react Model: SELECT_TAB carries the tab id in
-//      action.data.tabNode and fires the change listener even when the tab was
-//      already selected; SELECT_TAB sets the active tabset (bug-A invariant);
-//      DELETE_TAB does NOT dispatch a nested SELECT_TAB (so the close-focus
-//      fix is not double-focused by the new hook).
-//
-// The DOM-timing halves (focusComponent's rAF retry loop and the
-// already-focused containment check against document.activeElement) are not
-// unit-testable without a DOM — the vitest suite is deliberately node-only
-// (vitest.config.js: environment: 'node'). isComponentFocused is the pure
-// decision half and IS tested below; the rAF orchestration around it is not.
+// SELECT_TAB carries the tab id in `action.data.tabNode` and fires
+// even when already selected; DELETE_TAB dispatches no nested SELECT_TAB.
 
 import { describe, it, expect } from 'vitest';
 import { Model, Actions } from 'flexlayout-react';
 import { resolveTabFocusTarget, isComponentFocused } from './tabFocus';
 
-// ---------------------------------------------------------------------------
 // Mock stand-ins (no DOM, no flexlayout import in the helpers under test)
-// ---------------------------------------------------------------------------
 
 // A tab node stand-in: getType() === 'tab'.
 const makeTab = (id) => ({
@@ -148,9 +125,7 @@ describe('isComponentFocused', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
 // Integration: the library facts the fix relies on, against the real Model
-// ---------------------------------------------------------------------------
 
 describe('tab-click focus funnel against the real flexlayout Model', () => {
   const buildModel = (tabsets) =>

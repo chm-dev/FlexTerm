@@ -1,36 +1,48 @@
-//! `save_layout` / `load_layout` (plan §3.1 rows 6-7), ports of
-//! `main.js:301-325`.
-//!
-//! The layout is an opaque JSON **object**, stored verbatim under the
-//! `layout` key of `config.json` — the same key name the Electron file uses
-//! (M2 criterion 3). The Rust side never models the FlexLayout tree, so
-//! unknown keys and array order survive the round-trip (plan §2.5).
-//!
-//! Both commands resolve to the envelope and never reject: `App.jsx` calls
-//! `saveLayout` without a `.catch` in four places.
+//! The layout is an opaque JSON object stored verbatim under `layout`.
+//! Both commands resolve to the envelope and never reject; `load_layout`
+//! omits `layoutJson` when nothing is stored.
 
 use serde_json::Value;
 use tauri::State;
 
-use super::ok;
+use super::{err, ok};
 use crate::state::AppState;
 
-/// `saveLayout(layoutJson)` — stores the tree verbatim; the disk write is
-/// debounced by `config.rs` (M2 criterion 7).
+/// JSON object only: other values are rejected on save and hidden on load.
+fn layout_is_object(layout: &Value) -> bool {
+    layout.is_object()
+}
+
 #[tauri::command]
 pub fn save_layout(state: State<'_, AppState>, layout_json: Value) -> Value {
+    if !layout_is_object(&layout_json) {
+        return err("layoutJson must be a JSON object");
+    }
     state.config.set_layout(layout_json);
     ok(&[])
 }
 
-/// `loadLayout()` — the stored layout as a JSON object, or `{success:true}`
-/// with **no** `layoutJson` key when nothing is stored. That absence is
-/// load-bearing: `App.jsx:93` (`result.success && result.layoutJson`) falls
-/// through to the default layout (M2 criterion 5).
+/// Stored layout as a JSON object, or `{success:true}` with **no**
+/// `layoutJson` key when nothing is stored — that absence signals
+/// the default layout.
 #[tauri::command]
 pub fn load_layout(state: State<'_, AppState>) -> Value {
     match state.config.get_layout() {
-        Some(layout) => ok(&[("layoutJson", layout)]),
-        None => ok(&[]),
+        Some(layout) if layout_is_object(&layout) => ok(&[("layoutJson", layout)]),
+        _ => ok(&[]),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::layout_is_object;
+    use serde_json::json;
+
+    #[test]
+    fn layout_must_be_a_json_object() {
+        assert!(layout_is_object(&json!({ "global": {} })));
+        for bad in [json!("a string"), json!([1, 2]), json!(42), json!(null)] {
+            assert!(!layout_is_object(&bad), "{bad} must be rejected");
+        }
     }
 }

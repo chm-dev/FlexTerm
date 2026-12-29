@@ -1,11 +1,7 @@
-//! Named layout presets (plan §7 F10): thin store/read commands over the
-//! `presets` key of `config.json` — a map of preset name → layout JSON
-//! object. The Rust side never interprets the tree; applying a preset is
-//! renderer-side, feeding the preset's layout through the same path as
-//! `load_layout` at startup.
-//!
-//! Duplicate names overwrite (map semantics — the F10 decision). Every
-//! command resolves to the envelope and never rejects (plan §3.1).
+//! Named layout presets: thin store/read commands over the `presets`
+//! key of `config.json` — a map of preset name → layout JSON object.
+//! The Rust side never interprets the tree; duplicate names overwrite.
+//! Every command resolves to the envelope and never rejects.
 
 use serde_json::Value;
 use tauri::State;

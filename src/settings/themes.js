@@ -1,25 +1,13 @@
-// Terminal colour presets for the settings UI (plan §7 backlog, D23).
-//
-// The ids are validated by the Rust `settings` module
-// (src-tauri/src/settings.rs, `THEMES`) — keep the two lists in sync; the
-// Rust test `themes_list_matches_the_renderer_presets` fails if they drift.
-//
-// Only the fields xterm needs for legibility are set per preset: background,
-// foreground, cursor, selection, and the eight basic ANSI colours (the light
-// theme would otherwise be unreadable — xterm's built-in ANSI palette assumes
-// a dark background). Bright colours fall back to xterm defaults except where
-// a preset needs them.
-//
-// The UI chrome stays dark regardless of the preset: the theme applies to the
-// xterm surfaces only (decision recorded in PROGRESS.md).
+// Terminal colour presets. Ids must stay in sync with Rust `THEMES`
+// (test `themes_list_matches_the_renderer_presets`). Only legibility
+// fields per preset: xterm's built-in ANSI palette assumes dark. Chrome
+// stays dark; presets apply to xterm surfaces only.
 
 const presets = [
   {
     id: 'default',
     name: 'Default (dark)',
     theme: {
-      // POV redesign: a neutral ink terminal surface that sits seamlessly
-      // inside the new #0b0b0c panes.
       background: '#0b0b0c',
       foreground: '#d6d6da',
       cursor: '#f5f5f6',
@@ -92,7 +80,7 @@ const presets = [
 
 export const TERMINAL_THEMES = presets;
 
-/** The preset for `id`, or the default when the id is unknown. */
+// Preset for `id`, or the default when unknown.
 export function getTheme(id) {
   return presets.find((p) => p.id === id) ?? presets[0];
 }

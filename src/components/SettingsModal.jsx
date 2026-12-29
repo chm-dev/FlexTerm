@@ -11,6 +11,8 @@ import {
 } from 'lucide-react';
 import BrandGlyph from './BrandGlyph.jsx';
 import { useSettings, DEFAULT_SETTINGS } from '../hooks/useSettings';
+import { defaultsPatch } from '../platform/settings';
+import { useModalFocus } from '../hooks/useModalFocus';
 import { TERMINAL_THEMES } from '../settings/themes';
 import {
   SHORTCUT_ACTIONS,
@@ -24,8 +26,7 @@ function actionLabel(id) {
   return SHORTCUT_ACTIONS.find((a) => a.id === id)?.label ?? id;
 }
 
-// POV redesign: the modal reads as a real preferences window. Each section
-// gets a stable target id and the quiet left rail jumps between them.
+// Rail sections, each with a stable target id.
 const SETTINGS_SECTIONS = [
   { id: 'settings-appearance', label: 'Appearance', Icon: SlidersHorizontal },
   { id: 'settings-shell', label: 'Shell', Icon: SquareTerminal },
@@ -36,12 +37,8 @@ const SETTINGS_SECTIONS = [
   { id: 'settings-quake', label: 'Quake window', Icon: MoveVertical },
 ];
 
-/**
- * Click-to-capture accelerator field. Clicking starts listening; the next
- * non-modifier key commits (the parent decides validity), Escape cancels.
- * `onCommit` is async and may resolve to `{ok:false, error}` — the error is
- * shown under the field.
- */
+// Click to listen; next non-modifier key commits, Escape cancels. An
+// `{ok:false, error}` result is shown under the field.
 function ShortcutCapture({ value, onCommit }) {
   const [capturing, setCapturing] = useState(false);
   const [error, setError] = useState(null);
@@ -90,8 +87,7 @@ function CommittedInput({ value, onCommit, ...rest }) {
   const [draft, setDraft] = useState(value);
   const focused = useRef(false);
 
-  // External change (reset button, server echo): adopt it unless the field
-  // is being edited right now.
+  // Adopt external changes unless the field is being edited.
   useEffect(() => {
     if (!focused.current) setDraft(value);
   }, [value]);
@@ -120,15 +116,8 @@ function CommittedInput({ value, onCommit, ...rest }) {
   );
 }
 
-/**
- * Font-size number field (stepper). Commits on blur/Enter like the
- * font-family field, but — unlike the old uncontrolled `defaultValue`
- * version — tracks external `value` changes while the user is not typing,
- * so stepper clicks, reset and the server echo all show up in the field
- * (the reported "font size decoupled from the input" bug). Out-of-range
- * values are clamped here for immediate feedback; the backend clamps too
- * and its echo is authoritative.
- */
+// Font-size stepper: tracks external `value` while not typing, so
+// stepper/reset/server echo show up. Backend clamps too (authoritative).
 function FontSizeInput({ value, min, max, onCommit, ...rest }) {
   const [draft, setDraft] = useState(String(value));
   const focused = useRef(false);
@@ -154,10 +143,8 @@ function FontSizeInput({ value, min, max, onCommit, ...rest }) {
     <input
       {...rest}
       className="settings-input settings-input--number"
-      // Text (not number): WebKitGTK draws native number spinners next to the
-      // custom -/+ stepper buttons, which gives two sets of controls (#35).
-      // inputMode keeps the numeric keyboard on touch while commit() still
-      // parses + clamps the draft.
+      // Text, not number: WebKitGTK draws native spinners beside the custom
+      // steppers; inputMode keeps the numeric keyboard on touch.
       type="text"
       inputMode="numeric"
       value={draft}
@@ -173,13 +160,8 @@ function FontSizeInput({ value, min, max, onCommit, ...rest }) {
   );
 }
 
-/**
- * F12: quake window height, 10–100 % of the monitor height. The slider
- * tracks a local draft while dragging and commits on release (pointerup /
- * keyup / blur), so a drag does not fire a save per pixel. The backend
- * clamps too and its echo is authoritative; external changes (reset, server
- * echo) are adopted while not dragging.
- */
+// Quake height (10–100%): local draft while dragging, commit on release,
+// so a drag does not save per pixel. Backend clamps; echo is authoritative.
 function QuakeHeightInput({ value, onCommit }) {
   const [draft, setDraft] = useState(value);
   const dragging = useRef(false);
@@ -216,13 +198,8 @@ function QuakeHeightInput({ value, onCommit }) {
   );
 }
 
-/**
- * F10: named layout presets. Lists saved presets (name → layout JSON) with
- * Apply/Delete, plus an inline "save current layout as…" field — no
- * `prompt()`, which is unreliable in WebView2. Saving a name that already
- * exists overwrites it (documented decision); applying swaps the layout and
- * closes the modal so the result is visible.
- */
+// Named presets with Apply/Delete; inline save field (no `prompt()`,
+// unreliable in WebView2). Saving an existing name overwrites it.
 function LayoutPresetsSection({ onSavePreset, onApplyPreset }) {
   const [presets, setPresets] = useState(null); // null = not loaded yet
   const [name, setName] = useState('');
@@ -319,23 +296,28 @@ function LayoutPresetsSection({ onSavePreset, onApplyPreset }) {
   );
 }
 
-/**
- * F11: custom shell profiles (plan §7 F11). Inline add/edit/remove of
- * `{name, executable, args}` rows — no `prompt()` — saved as a whole list
- * through `saveShells`; the backend validates, assigns missing ids and echoes
- * the normalised records back. Custom shells appear alongside the built-ins
- * in every shell picker; built-ins themselves are not editable here. Note:
- * custom shells get no cwd-tracking hook, so splits from them start in home.
- */
+// Custom shell profiles: inline add/edit/remove, saved as a whole list
+// (backend validates and echoes normalised records). No cwd tracking,
+// so splits from them start in home.
 function CustomShellsSection() {
   const [profiles, setProfiles] = useState(null); // null = not loaded yet
   const [error, setError] = useState(null);
   const [saving, setSaving] = useState(false);
 
   const refresh = () => {
-    window.electronAPI?.getCustomShells?.().then((result) => {
-      setProfiles(result?.success ? (result.shells ?? []) : []);
-    });
+    window.electronAPI
+      ?.getCustomShells?.()
+      .then((result) => {
+        if (result?.success) setProfiles(result.shells ?? []);
+        else {
+          setProfiles([]);
+          setError(result?.error ?? 'Could not load shell profiles');
+        }
+      })
+      .catch((e) => {
+        setProfiles([]);
+        setError(String(e));
+      });
   };
 
   // Fresh list on every mount (the modal mounts on open, like the shell list).
@@ -345,14 +327,16 @@ function CustomShellsSection() {
 
   const update = (index, patch) => {
     setProfiles((rows) =>
-      rows.map((row, i) => (i === index ? { ...row, ...patch } : row)),
+      rows === null
+        ? rows
+        : rows.map((row, i) => (i === index ? { ...row, ...patch } : row)),
     );
   };
 
   const save = async () => {
+    if (profiles === null || saving) return;
     setError(null);
-    // Drop rows the user never filled in; args are one space-separated
-    // string in the field, a list on the wire.
+    // Drop unfilled rows; args are one space-separated string, a list on the wire.
     const payload = profiles
       .map((row) => ({
         id: row.id ?? '',
@@ -369,7 +353,14 @@ function CustomShellsSection() {
           row.args.length > 0,
       );
     setSaving(true);
-    const result = await window.electronAPI?.saveShells?.(payload);
+    let result;
+    try {
+      result = await window.electronAPI?.saveShells?.(payload);
+    } catch (e) {
+      setSaving(false);
+      setError(String(e));
+      return;
+    }
     setSaving(false);
     if (!result?.success) {
       setError(result?.error ?? 'Could not save shell profiles');
@@ -441,10 +432,24 @@ function CustomShellsSection() {
         ))}
       {error && <div className="settings-note settings-note--error">{error}</div>}
       <div className="settings-row">
-        <button type="button" className="preset-btn" onClick={() => setProfiles((rows) => [...rows, { id: '', name: '', executable: '', args: '' }])}>
+        <button
+          type="button"
+          className="preset-btn"
+          disabled={profiles === null || saving}
+          onClick={() =>
+            setProfiles((rows) =>
+              rows === null ? rows : [...rows, { id: '', name: '', executable: '', args: '' }],
+            )
+          }
+        >
           Add shell
         </button>
-        <button type="button" className="preset-btn" disabled={saving} onClick={save}>
+        <button
+          type="button"
+          className="preset-btn"
+          disabled={profiles === null || saving}
+          onClick={save}
+        >
           Save
         </button>
       </div>
@@ -452,47 +457,38 @@ function CustomShellsSection() {
   );
 }
 
-/**
- * The preferences surface (plan §7 backlog, D23). Every control commits
- * immediately through `applyPatch` (theme select, checkbox, steppers) or on
- * blur/Enter (font family), so there is no Save button. The quake shortcut
- * goes through `applyQuakeShortcut`, which re-registers the global hotkey in
- * Rust first and only persists on success.
- */
+// Controls commit immediately via `applyPatch` (no Save button); the
+// quake shortcut goes through `applyQuakeShortcut` (re-register first).
 export default function SettingsModal({ open, onClose, onSavePreset, onApplyPreset }) {
   const { settings, applyPatch, applyQuakeShortcut, applyLocalPatch } = useSettings();
   const [shells, setShells] = useState([]);
-  // Issue #34: the unfiltered built-in/detected list, for the enable/disable
-  // toggles — `shells` above is already filtered, so disabled shells would
-  // be invisible (and un-re-enableable) there.
+  // Unfiltered list for enable/disable toggles; `shells` is already filtered.
   const [builtinShells, setBuiltinShells] = useState([]);
   const [shellToggleError, setShellToggleError] = useState(null);
   const [activeSection, setActiveSection] = useState(SETTINGS_SECTIONS[0].id);
   const modalRef = useRef(null);
   const settingsBodyRef = useRef(null);
+  // Focus the modal on open, trap Tab, restore the opener on close.
+  useModalFocus(open, modalRef);
 
   const loadShellLists = () => {
     window.electronAPI?.getAvailableShells?.().then((result) => {
       if (!result?.success) return;
       setShells(result.shells ?? []);
-      // Fall back to the picker list if the backend predates builtinShells:
-      // then every listed shell is enabled by definition.
+      // Fall back to picker list if `builtinShells` is absent: all enabled.
       setBuiltinShells(result.builtinShells ?? result.shells ?? []);
     });
   };
 
-  // Shell lists for the default-shell selector and the enable/disable
-  // toggles (fresh on every open: shells are detected at backend startup).
+  // Fresh shell lists on every open (detected at backend startup).
   useEffect(() => {
     if (!open) return undefined;
     loadShellLists();
-    modalRef.current?.focus();
     return undefined;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
-  // POV: scroll-spy for the settings rail. Tracks the section nearest the
-  // top of the body and keeps its rail item lit. Purely presentational.
+  // Scroll-spy: light the rail item nearest the top of the body.
   useEffect(() => {
     if (!open) return undefined;
     const body = settingsBodyRef.current;
@@ -521,9 +517,8 @@ export default function SettingsModal({ open, onClose, onSavePreset, onApplyPres
     document.getElementById(id)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
   };
 
-  // F11: the Custom shells editor dispatches this after saving profiles —
-  // reload so new/removed profiles show up without a reopen. Issue #34:
-  // the enable/disable toggles dispatch it too, so TopBar/App refresh.
+  // Custom-shell saves and enable/disable toggles dispatch this; reload
+  // so pickers refresh without a reopen.
   useEffect(() => {
     if (!open) return undefined;
     const handler = loadShellLists;
@@ -532,11 +527,8 @@ export default function SettingsModal({ open, onClose, onSavePreset, onApplyPres
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
-  // Issue #34: toggle one built-in/detected shell. The backend is
-  // authoritative: it dedupes, clears a `defaultShell` that becomes disabled
-  // (Auto fallback), and rejects a patch that would leave zero usable
-  // shells. On failure the optimistic context update is rolled back by
-  // re-reading the persisted settings.
+  // Backend is authoritative (dedupes, clears a disabled defaultShell,
+  // rejects leaving zero usable shells); failure re-reads persisted state.
   const toggleShellEnabled = async (id, enabled) => {
     const disabled = settings.disabledShells ?? [];
     const next = enabled
@@ -553,8 +545,7 @@ export default function SettingsModal({ open, onClose, onSavePreset, onApplyPres
     window.dispatchEvent(new Event('shells-changed'));
   };
 
-  // Escape closes — but only when no capture field is listening (its own
-  // window-level capture handler stops the event before it bubbles here).
+  // Escape closes unless a capture field is listening (it stops the event).
   useEffect(() => {
     if (!open) return undefined;
     const handler = (e) => {
@@ -569,18 +560,8 @@ export default function SettingsModal({ open, onClose, onSavePreset, onApplyPres
   const setField = (patch) => applyPatch(patch);
 
   const resetDefaults = async () => {
-    await applyPatch({
-      theme: DEFAULT_SETTINGS.theme,
-      fontFamily: DEFAULT_SETTINGS.fontFamily,
-      fontSize: DEFAULT_SETTINGS.fontSize,
-      cursorBlink: DEFAULT_SETTINGS.cursorBlink,
-      defaultShell: null,
-      disabledShells: [],
-      quakeEdge: DEFAULT_SETTINGS.quakeEdge,
-      quakeHeightPercent: DEFAULT_SETTINGS.quakeHeightPercent,
-      saveHistoryAuto: DEFAULT_SETTINGS.saveHistoryAuto,
-      shortcuts: { ...DEFAULT_SHORTCUTS },
-    });
+    // Quake binding travels separately (re-register before persisting).
+    await applyPatch(defaultsPatch());
     await applyQuakeShortcut(DEFAULT_SETTINGS.quakeShortcut);
   };
 
@@ -596,7 +577,8 @@ export default function SettingsModal({ open, onClose, onSavePreset, onApplyPres
         ref={modalRef}
         tabIndex={-1}
         role="dialog"
-        aria-label="Settings"
+        aria-modal="true"
+        aria-labelledby="settings-title"
       >
         <aside className="settings-side">
           <div className="settings-side__brand">
@@ -635,7 +617,7 @@ export default function SettingsModal({ open, onClose, onSavePreset, onApplyPres
           <header className="settings-header">
             <div>
               <span className="settings-eyebrow">Preferences</span>
-              <h2>Settings</h2>
+              <h2 id="settings-title">Settings</h2>
               <p className="settings-subtitle">Shape the workspace around the way you work.</p>
             </div>
             <button
@@ -747,10 +729,8 @@ export default function SettingsModal({ open, onClose, onSavePreset, onApplyPres
                 ))}
               </select>
             </div>
-            {/* Issue #34: hide/show built-in & detected shells in every
-                picker. Disabling never affects running terminals. The last
-                enabled built-in cannot be unchecked here; the backend
-                enforces the same rule (a usable custom shell excepted). */}
+            {/* Hide/show built-in shells in every picker; running terminals
+                are unaffected. Last enabled built-in is enforced by backend. */}
             <div className="settings-note">
               Built-in &amp; detected shells shown in the pickers. Unchecking a
               shell hides it everywhere; running terminals are unaffected.
@@ -806,9 +786,9 @@ export default function SettingsModal({ open, onClose, onSavePreset, onApplyPres
 
           <LayoutPresetsSection
             onSavePreset={onSavePreset}
-            onApplyPreset={(layoutJson) => {
-              onApplyPreset?.(layoutJson);
-              onClose();
+            onApplyPreset={async (layoutJson) => {
+              // `false` = dirty guard cancelled; keep modal open to retry.
+              if ((await onApplyPreset?.(layoutJson)) !== false) onClose();
             }}
           />
 

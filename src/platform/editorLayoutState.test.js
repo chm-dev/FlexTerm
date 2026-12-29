@@ -1,9 +1,5 @@
-// Unit tests for the bug-10 layout persistence transforms (pure logic + a real
-// flexlayout Model round-trip). The rule under test: a file-backed tab
-// (config.filePath) persists its LANGUAGE but never its CONTENT — content
-// lives in the file (R10) and seeding it back at restore would skip
-// EditorComponent's mount read (bug 9). In-memory tabs keep persisting and
-// restoring {editorContent, editorLanguage} unchanged.
+// File-backed tabs persist language only, never content;
+// in-memory tabs persist/restore both.
 
 import { describe, it, expect } from 'vitest';
 import { Model } from 'flexlayout-react';
@@ -71,7 +67,7 @@ describe('effectiveFileLanguage', () => {
     expect(effectiveFileLanguage('C:\\x\\build.bat', { content: 'x', language: 'json' })).toBe('json');
   });
 
-  it('falls back to the extension when there is no language (bug 8 map)', () => {
+  it('falls back to the extension when there is no language', () => {
     expect(effectiveFileLanguage('C:\\x\\build.bat', undefined)).toBe('bat');
     expect(effectiveFileLanguage('C:\\x\\main.rs', { content: 'x' })).toBe('rust');
     expect(effectiveFileLanguage('C:\\x\\run.ps1', {})).toBe('powershell');
@@ -86,7 +82,7 @@ describe('effectiveFileLanguage', () => {
 // ── editorConfigForLayout (persist side) ────────────────────────────────────
 
 describe('editorConfigForLayout — file-backed tabs', () => {
-  it('persists the chosen language and excludes content (bug 10)', () => {
+  it('persists the chosen language and excludes content', () => {
     const config = editorConfigForLayout(
       { filePath: 'C:\\x\\build.bat' },
       { content: 'echo hi', language: 'python' },
@@ -108,7 +104,7 @@ describe('editorConfigForLayout — file-backed tabs', () => {
   });
 
   it('strips a stale legacy editorContent from the config', () => {
-    // Legacy/pre-fix layouts carried file content in the config; the save path
+    // Legacy layouts carried file content in the config; the save path
     // must drop it (the layout never holds file content).
     const config = editorConfigForLayout(
       { filePath: 'C:\\x\\old.bat', editorContent: 'stale content', editorLanguage: 'bat' },
@@ -151,7 +147,7 @@ describe('editorConfigForLayout — in-memory tabs (unchanged behaviour)', () =>
 // ── editorStateForLayout (restore side) ─────────────────────────────────────
 
 describe('editorStateForLayout — file-backed tabs', () => {
-  it('seeds language only — never content (bug 9/10 invariant)', () => {
+  it('seeds language only — never content', () => {
     const seeded = editorStateForLayout({ filePath: 'C:\\x\\build.bat', editorLanguage: 'python' });
     expect(seeded).toEqual({ language: 'python' });
     expect('content' in seeded).toBe(false);
@@ -277,7 +273,7 @@ describe('layout round-trip through a real flexlayout Model', () => {
       { type: 'tab', name: 'Editor', component: 'editor', id: 'editor-1' },
     ]);
     const saved = persistEditorConfigs(Model.fromJson(json).toJson(), {});
-    // No config key was added (the pre-bug-10 behaviour for stateless tabs).
+    // Stateless tabs get no config key added.
     expect('config' in editorTabsOf(saved)[0]).toBe(false);
   });
 

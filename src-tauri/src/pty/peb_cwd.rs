@@ -1,48 +1,19 @@
 //! Working-directory source for the terminal shell process.
-//!
-//! **Unix (issue #27):** read `/proc/<pid>/cwd` — the kernel's live view of
-//! the shell's cwd, covering every shell (bash/zsh/fish, custom profiles)
-//! with no prompt injection. A trailing ` (deleted)` (the shell's directory
-//! was removed) is stripped; non-absolute targets are rejected. The same
-//! on-demand pull as the Windows PEB path: `Terminal::cwd` queries it at
-//! `get_terminal_cwd` time, so a `cd` is visible on the next query.
-//!
-//! **Windows fallback:** shells whose prompt cannot be hooked — read the
-//! target process's PEB `CurrentDirectoryPath`.
-//!
-//! The OSC 7 hooks (`shells::with_cwd_hook`) cover PowerShell (prompt
-//! wrapper) and WSL (`PROMPT_COMMAND`), but two shells fall through:
-//!
-//! - **cmd.exe under Clink**: Clink injects and renders its own prompt
-//!   under ConPTY, so the `prompt`-template OSC 7 never executes
-//!   (verified 2026-12-22: zero OSC 7 in a ConPTY capture; with `/D` the
-//!   hook works — but `/D` would strip the user's AutoRun/Clink).
-//! - **git-bash / custom `bash.exe`**: custom shells get no hook, and a
-//!   `PROMPT_COMMAND` wrapper cannot reliably survive the user's
-//!   `~/.bashrc` (which overwrites it).
-//!
-//! Both are native Windows processes that call `SetCurrentDirectory` on
-//! `cd`, and Windows keeps the PEB's `CurrentDirectoryPath` in sync with
-//! it (verified live on this machine for cmd with and without Clink and
-//! for MSYS2 bash). PowerShell is *not* covered — `Set-Location` keeps
-//! its location in memory and never touches the PEB — so this is gated
-//! to `cmd` and `bash.exe` executables and the OSC 7 tracker remains the
-//! source for everything else.
-//!
-//! Mechanism (from psutil's `win_pwdx`, BSD): `OpenProcess` with
-//! `PROCESS_QUERY_INFORMATION | PROCESS_VM_READ`, `NtQueryInformationProcess`
-//! (`ProcessBasicInformation`) for the PEB base, then `ReadProcessMemory`
-//! walks PEB → `RTL_USER_PROCESS_PARAMETERS` → `CurrentDirectoryPath`
-//! (a `UNICODE_STRING`). The 32-bit (WoW64) layout is handled separately:
-//! `ProcessWow64Information` distinguishes it, and its PEB/parameters
-//! structures use 32-bit pointers. The PEB layout is undocumented and can
-//! shift between Windows versions; [`normalize_peb_path`] rejects anything
-//! that does not look like an absolute drive path, and callers fall back
-//! to the OSC 7 value when the query fails.
-//!
-//! `Terminal::cwd` queries this *on demand* (pull, at `get_terminal_cwd`
-//! time) rather than polling, so a `cd` is visible on the next query with
-//! no background thread and no debounce race.
+//! **Unix:** `/proc/<pid>/cwd` — the kernel's live view, covering every
+//! shell with no prompt injection. A trailing ` (deleted)` is stripped
+//! only when the literal path does not exist; non-UTF-8 and non-absolute
+//! targets are rejected. **Windows:** the PEB `CurrentDirectoryPath`
+//! for shells whose prompt cannot be hooked — cmd (Clink renders its
+//! own prompt, so the OSC 7 template never runs) and `bash.exe` custom
+//! shells (no hook). OSC 7 hooks cover PowerShell and WSL; PowerShell's
+//! `Set-Location` never touches the PEB, so it stays on OSC 7. Both PEB
+//! shells call `SetCurrentDirectory` on `cd`, which the PEB tracks.
+//! Mechanism: `OpenProcess` → `NtQueryInformationProcess` (PEB base) →
+//! `ReadProcessMemory` walks PEB → `RTL_USER_PROCESS_PARAMETERS` →
+//! `CurrentDirectoryPath`, with a separate 32-bit (WoW64) layout. The
+//! PEB layout is undocumented, so results are normalised and callers
+//! fall back to OSC 7 on failure. Queried on demand, so a `cd` is
+//! visible on the next query.
 
 use std::path::Path;
 
@@ -52,7 +23,7 @@ use std::path::Path;
 /// `bash.exe` (git-bash / MSYS2). PowerShell and WSL keep their OSC 7
 /// hooks — PowerShell's PEB never tracks `Set-Location`.
 ///
-/// Unix (issue #27): always true — every shell's cwd is read from `/proc`.
+/// Unix: always true — every shell's cwd is read from `/proc`.
 #[cfg(windows)]
 pub fn peb_cwd_eligible(shell_id: &str, executable: &str) -> bool {
     shell_id == "cmd"
@@ -69,7 +40,7 @@ pub fn peb_cwd_eligible(_shell_id: &str, _executable: &str) -> bool {
 /// `C:\Users\chm2\` → `C:/Users/chm2`; `D:\` → `D:/`. Rejects anything
 /// that is not an absolute drive-letter path.
 /// Compiled on every platform: the Windows PEB reader is its only caller,
-/// but the pure normalization stays unit-testable everywhere (issue #25).
+/// but the pure normalization stays unit-testable everywhere.
 #[cfg(any(windows, test))]
 pub fn normalize_peb_path(raw: &str) -> Option<String> {
     let bytes = raw.as_bytes();
@@ -84,7 +55,11 @@ pub fn normalize_peb_path(raw: &str) -> Option<String> {
     let out = trimmed.replace('\\', "/");
     if out.len() == 2 {
         // Drive root (`D:\`) is usable; a bare drive letter (`C:`) is not.
-        return if has_slash { Some(format!("{out}/")) } else { None };
+        return if has_slash {
+            Some(format!("{out}/"))
+        } else {
+            None
+        };
     }
     Some(out)
 }
@@ -133,13 +108,8 @@ mod peb {
         ) -> i32;
     }
 
-    type NtQueryInformationProcessFn = unsafe extern "system" fn(
-        Handle,
-        u32,
-        *mut core::ffi::c_void,
-        u32,
-        *mut u32,
-    ) -> i32;
+    type NtQueryInformationProcessFn =
+        unsafe extern "system" fn(Handle, u32, *mut core::ffi::c_void, u32, *mut u32) -> i32;
 
     const PROCESS_QUERY_INFORMATION: u32 = 0x0400;
     const PROCESS_VM_READ: u32 = 0x0010;
@@ -278,10 +248,19 @@ mod tests {
 
     #[test]
     fn normalize_converts_backslashes_and_strips_trailing() {
-        assert_eq!(normalize_peb_path(r"C:\Users\chm2\"), Some("C:/Users/chm2".to_owned()));
+        assert_eq!(
+            normalize_peb_path(r"C:\Users\chm2\"),
+            Some("C:/Users/chm2".to_owned())
+        );
         assert_eq!(normalize_peb_path(r"D:\"), Some("D:/".to_owned()));
-        assert_eq!(normalize_peb_path(r"E:\msys64\home\"), Some("E:/msys64/home".to_owned()));
-        assert_eq!(normalize_peb_path("C:/already"), Some("C:/already".to_owned()));
+        assert_eq!(
+            normalize_peb_path(r"E:\msys64\home\"),
+            Some("E:/msys64/home".to_owned())
+        );
+        assert_eq!(
+            normalize_peb_path("C:/already"),
+            Some("C:/already".to_owned())
+        );
         assert_eq!(normalize_peb_path(r"C:\"), Some("C:/".to_owned()));
     }
 
@@ -307,16 +286,18 @@ mod tests {
             assert!(!peb_cwd_eligible("custom-1", "zsh.exe"));
             // Windows absolute paths: `Path::file_name` only splits on `\`
             // under Windows, so a backslash path is one long filename
-            // elsewhere and the assertions below would test the wrong thing
-            // (issue #25).
+            // elsewhere and the assertions below would test the wrong thing.
             assert!(peb_cwd_eligible("custom-1", r"E:\msys64\usr\bin\bash.exe"));
-            assert!(peb_cwd_eligible("custom-2", r"C:\Program Files\Git\bin\BASH.EXE"));
+            assert!(peb_cwd_eligible(
+                "custom-2",
+                r"C:\Program Files\Git\bin\BASH.EXE"
+            ));
             assert!(!peb_cwd_eligible("custom-1", r"E:\bash.exe.bak"));
             assert!(!peb_cwd_eligible("custom-1", r"E:\bin\"));
         }
         #[cfg(not(windows))]
         {
-            // Unix (issue #27): every shell's cwd is read from /proc/<pid>/cwd.
+            // Unix: every shell's cwd is read from /proc/<pid>/cwd.
             assert!(peb_cwd_eligible("bash", "bash"));
             assert!(peb_cwd_eligible("zsh", "zsh"));
             assert!(peb_cwd_eligible("fish", "/usr/bin/fish"));
@@ -349,10 +330,7 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir = std::env::temp_dir().join(format!(
-            "fct-{tag}-{}-{nanos}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("fct-{tag}-{}-{nanos}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -434,7 +412,11 @@ mod tests {
         let mut child = guard.0.take().expect("child still held by guard");
         let _ = child.kill();
         let _ = child.wait();
-        assert_eq!(query_process_cwd(pid), None, "dead process still reports a cwd");
+        assert_eq!(
+            query_process_cwd(pid),
+            None,
+            "dead process still reports a cwd"
+        );
     }
 
     /// A real directory named `x (deleted)` must be preserved verbatim: the
@@ -469,8 +451,6 @@ mod tests {
     }
 
     /// Live: the PEB read itself, for a process spawned in a known cwd.
-    /// (Tracking `cd` inside a live shell was verified separately, with a
-    /// ctypes probe on this machine — see PROGRESS.md 2026-12-22.)
     #[cfg(windows)]
     #[test]
     #[ignore = "live shell verification (machine-dependent); run with --ignored"]
@@ -479,12 +459,14 @@ mod tests {
 
         let dir = std::env::temp_dir().join(format!("fct-peb-cmd-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let pair = native_pty_system().openpty(PtySize {
-            rows: 24,
-            cols: 80,
-            pixel_width: 0,
-            pixel_height: 0,
-        }).unwrap();
+        let pair = native_pty_system()
+            .openpty(PtySize {
+                rows: 24,
+                cols: 80,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .unwrap();
         let mut cmd = CommandBuilder::new("cmd.exe");
         cmd.cwd(&dir);
         let child = pair.slave.spawn_command(cmd).unwrap();
@@ -511,12 +493,14 @@ mod tests {
         }
         let dir = std::env::temp_dir().join(format!("fct-peb-bash-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let pair = native_pty_system().openpty(PtySize {
-            rows: 24,
-            cols: 80,
-            pixel_width: 0,
-            pixel_height: 0,
-        }).unwrap();
+        let pair = native_pty_system()
+            .openpty(PtySize {
+                rows: 24,
+                cols: 80,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .unwrap();
         let mut cmd = CommandBuilder::new(bash);
         cmd.cwd(&dir);
         let child = pair.slave.spawn_command(cmd).unwrap();

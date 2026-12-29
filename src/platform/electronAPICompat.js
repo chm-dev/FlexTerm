@@ -1,24 +1,16 @@
-// Re-creates `window.electronAPI` on top of Tauri's invoke()/Channel, so the
-// renderer keeps calling the Electron API names unchanged (porting plan §3.2).
+// `window.electronAPI` over Tauri invoke/Channel, Electron names unchanged.
 import { invoke, Channel } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 
-// `terminal-data` is keyed by terminal id: a chunk is delivered only to its
-// owning terminal's listeners, instead of fanning out to every terminal and
-// relying on each handler's `id !== terminalId` early-return (O(N) callbacks
-// per chunk). `terminal-exit` keeps the broadcast set — exits are rare and
-// the handler's id check is the routing there.
+// `terminal-data` is keyed by terminal id (avoids O(N) fan-out per chunk);
+// `terminal-exit` broadcasts (rare).
 const terminalDataListeners = new Map(); // terminalId -> Set<cb>
 const listeners = { 'terminal-exit': new Set() };
 const live = new Map(); // terminalId -> { data, exit } to keep refs alive
 
-// Terminal output arrives as `"<seq>:<base64>"` (see session.rs, issue #58):
-// Tauri's channel would deliver raw bytes as a JSON array of byte literals —
-// parsed by V8 one number at a time — which made output visibly laggy.
-// `fromBase64` is native; the loop is a fallback for older runtimes. The
-// base64 alphabet contains no `:`, so splitting on the first colon is
-// unambiguous. The seq is the ack-credit key: listeners ack it (via
-// `ackTerminalData`) once `terminal.write` has parsed the bytes.
+// Output arrives as `"<seq>:<base64>"`: raw-byte channels serialise as JSON
+// number arrays (slow). Base64 has no `:`, so first-colon split is safe.
+// `seq` is the ack key, acked once `terminal.write` parses the bytes.
 const decodeBase64 =
   typeof Uint8Array.fromBase64 === 'function'
     ? (b64) => Uint8Array.fromBase64(b64)
@@ -30,142 +22,117 @@ const decodeBase64 =
       };
 
 const splitDataPayload = (payload) => {
-  const colon = typeof payload === 'string' ? payload.indexOf(':') : -1;
-  if (colon < 0) return { seq: null, bytes: decodeBase64(payload) };
-  const seq = Number(payload.slice(0, colon));
-  return { seq: Number.isFinite(seq) ? seq : null, bytes: decodeBase64(payload.slice(colon + 1)) };
+  try {
+    if (typeof payload !== 'string') return { seq: null, bytes: new Uint8Array() };
+    const colon = payload.indexOf(':');
+    if (colon < 0) return { seq: null, bytes: decodeBase64(payload) };
+    const seq = Number(payload.slice(0, colon));
+    return { seq: Number.isFinite(seq) ? seq : null, bytes: decodeBase64(payload.slice(colon + 1)) };
+  } catch {
+    // Malformed chunk must not throw into the dispatcher.
+    return { seq: null, bytes: new Uint8Array() };
+  }
+};
+
+// IPC contract: every command resolves `{success, ...}` / failure envelope,
+// never rejects. `invoke` may reject or return a non-envelope.
+const errorMessage = (e) => (e instanceof Error ? e.message : String(e ?? 'IPC invocation failed'));
+const isEnvelope = (v) => v !== null && typeof v === 'object' && typeof v.success === 'boolean';
+const safeInvoke = async (command, args) => {
+  try {
+    const result = args === undefined ? await invoke(command) : await invoke(command, args);
+    return isEnvelope(result)
+      ? result
+      : { success: false, error: `Malformed response from ${command}` };
+  } catch (e) {
+    return { success: false, error: errorMessage(e) };
+  }
 };
 
 window.electronAPI = {
-  // `sinceMs`: unix ms of this terminal's last persisted scrollback capture
-  // (R12 handshake). When the PTY survives a page reload, the backend replays
-  // everything produced after this timestamp so the gap in the DOM is filled.
-  // `null` (no stored entry) replays nothing.
-  // `cwd` (F1): spawn directory inherited from another terminal — passed by
-  // App.jsx when splitting or adding a tab from an existing terminal. The
-  // backend ignores it (spawns in home) when null or not a directory.
-  createTerminal(terminalId, shellId, sinceMs = null, cwd = null) {
+  // `sinceSeq` preferred over `sinceMs` for reattach replay (fallback if no
+  // seq captured); `cwd` is ignored when null/not a directory.
+  async createTerminal(terminalId, shellId, sinceMs = null, cwd = null, sinceSeq = null) {
+    if (typeof terminalId !== 'string' || terminalId === '') {
+      return { success: false, error: 'createTerminal requires a terminalId' };
+    }
     const data = new Channel();
     data.onmessage = (payload) => {
-      const { seq, bytes } = splitDataPayload(payload); // "<seq>:<base64>" -> Uint8Array
-      const cbs = terminalDataListeners.get(terminalId);
-      if (cbs) for (const cb of cbs) cb(terminalId, bytes, seq);
+      try {
+        const { seq, bytes } = splitDataPayload(payload); // "<seq>:<base64>" -> Uint8Array
+        const cbs = terminalDataListeners.get(terminalId);
+        if (cbs) for (const cb of cbs) cb(terminalId, bytes, seq);
+      } catch {
+        // Bad chunk must not break the channel for later chunks.
+      }
     };
     const exit = new Channel();
-    // F5: the event fires only for unexpected exits — explicit closes set the
-    // backend `closing` flag, which suppresses it (session.rs `emit_exit`).
-    // `ExitEvent` carries the shell's exit code (camelCase, null when
-    // unknown); pass it through so App can show it in the exit toast.
+    // Only unexpected exits fire (explicit close sets backend `closing`).
     exit.onmessage = (payload) => {
       live.delete(terminalId);
       for (const cb of listeners['terminal-exit']) cb(terminalId, payload?.exitCode ?? null);
     };
-    live.set(terminalId, { data, exit });
-    return invoke('create_terminal', { terminalId, shellId, onData: data, onExit: exit, sinceMs, cwd });
+    // Keep refs only once spawn is confirmed; `existed:true` passes through.
+    const result = await safeInvoke('create_terminal', {
+      terminalId, shellId, onData: data, onExit: exit, sinceMs, cwd, sinceSeq,
+    });
+    if (result.success) live.set(terminalId, { data, exit });
+    return result;
   },
-  // F1: cwd a terminal has reported via OSC 7 (null when unknown), for a
-  // split or new tab to inherit.
-  getTerminalCwd: (terminalId) => invoke('get_terminal_cwd', { terminalId }),
-  writeTerminal: (terminalId, data) => invoke('write_terminal', { terminalId, data }),
-  // F3: OS-clipboard read/write through Rust — `navigator.clipboard.readText()`
-  // hangs in this WebView2, and `writeText()`'s grant on a key gesture is not
-  // assumed on WebKitGTK, so copy goes through the native command first and
-  // only falls back to the web API when it reports failure (see
-  // TerminalComponent's copySelection). Both resolve to `{success, ...}` and
-  // never reject.
-  readClipboardText: () => invoke('read_clipboard_text'),
-  writeClipboardText: (text) => invoke('write_clipboard_text', { text }),
-  resizeTerminal: (terminalId, cols, rows) => invoke('resize_terminal', { terminalId, cols, rows }),
+  // OSC 7 cwd (null when unknown), for split/new-tab inheritance.
+  getTerminalCwd: (terminalId) => safeInvoke('get_terminal_cwd', { terminalId }),
+  writeTerminal: (terminalId, data) => safeInvoke('write_terminal', { terminalId, data }),
+  // `navigator.clipboard.readText()` hangs in WebKitGTK/WebView2; native
+  // first, web API only as fallback (TerminalComponent copySelection).
+  readClipboardText: () => safeInvoke('read_clipboard_text'),
+  writeClipboardText: (text) => safeInvoke('write_clipboard_text', { text }),
+  resizeTerminal: (terminalId, cols, rows) => safeInvoke('resize_terminal', { terminalId, cols, rows }),
   closeTerminal: (terminalId) => {
-    // The exit channel never fires for an explicit close (plan §3.3), so the
-    // Channel refs have to be dropped here or they leak one per closed tab.
+    // Exit channel never fires for explicit close; drop refs or leak.
     live.delete(terminalId);
-    return invoke('close_terminal', { terminalId });
+    return safeInvoke('close_terminal', { terminalId });
   },
-  // Issue #58: ack one PTY slice after `terminal.write`'s parse callback
-  // fired. Fire-and-forget (the backend resolves `{success:true}` even
-  // for unknown/stale seqs, and the result is never branched on); the
-  // catch only guards against a transport failure, never the ack itself.
+  // Ack one slice after parse; fire-and-forget (never branched on).
   ackTerminalData(terminalId, seq) {
     if (seq == null) return;
-    invoke('pty_data_ack', { terminalId, seq }).catch(() => {});
+    void safeInvoke('pty_data_ack', { terminalId, seq });
   },
-  getAvailableShells: () => invoke('get_available_shells'),
+  getAvailableShells: () => safeInvoke('get_available_shells'),
 
-  // P7 (plan §7): per-terminal scrollback files under the app config dir
-  // (`commands/history.rs`) — replaced the localStorage store. `payload` is
-  // the renderer's `{t, v, lines}` envelope, stored verbatim (backend stores
-  // opaquely, like `save_layout`). `loadTerminalHistory` resolves to
-  // `{success:true, exists:false}` with **no** `payload` key when nothing is
-  // stored (the `load_layout` convention) and `{..., exists:true, payload}`
-  // otherwise. `deleteTerminalHistory` is idempotent — the tab-close cleanup
-  // calls it unconditionally.
+  // Scrollback files under the config dir, stored verbatim. Load with
+  // nothing stored: `{exists:false}` and **no** `payload` key.
   saveTerminalHistory: (terminalId, payload) =>
-    invoke('save_terminal_history', { terminalId, payload }),
-  loadTerminalHistory: (terminalId) => invoke('load_terminal_history', { terminalId }),
-  deleteTerminalHistory: (terminalId) => invoke('delete_terminal_history', { terminalId }),
+    safeInvoke('save_terminal_history', { terminalId, payload }),
+  loadTerminalHistory: (terminalId) => safeInvoke('load_terminal_history', { terminalId }),
+  deleteTerminalHistory: (terminalId) => safeInvoke('delete_terminal_history', { terminalId }),
 
-  // F11: custom shell profiles (plan §7 F11) — user-defined
-  // `{id, name, executable, args}` records under config.json's revived
-  // `shells` key. `getCustomShells` returns the raw records (the Settings
-  // editor edits those; built-ins are never included); `saveShells` replaces
-  // the whole list and resolves to the normalised records (missing ids are
-  // assigned backend-side). `get_available_shells` above already lists the
-  // profiles alongside the built-ins for the pickers.
-  getCustomShells: () => invoke('get_custom_shells'),
-  saveShells: (shells) => invoke('save_shells', { shells }),
+  // Custom shell profiles: raw records, built-ins excluded; save replaces
+  // the whole list (missing ids assigned backend-side).
+  getCustomShells: () => safeInvoke('get_custom_shells'),
+  saveShells: (shells) => safeInvoke('save_shells', { shells }),
 
-  // F9: file-backed editor tabs (plan §7 F9). Plain path args, the usual
-  // `{success,...}` envelope (commands/files.rs). `readTextFile` returns
-  // `content` (UTF-8 only — binary files fail); `writeTextFile` creates
-  // missing parent directories.
-  readTextFile: (path) => invoke('read_text_file', { path }),
-  writeTextFile: (path, content) => invoke('write_text_file', { path, content }),
-  // F15: reveal a file-backed tab's file in Windows Explorer
-  // (`explorer /select,<path>`); the editor's "Open File location" menu
-  // item calls this. Usual `{success,...}` envelope — Explorer's own exit
-  // code is never surfaced (it is non-zero even on success).
-  revealFileInExplorer: (path) => invoke('reveal_file_in_explorer', { path }),
-  // Open a *directory* in Windows Explorer (`explorer "<path>"`) — the
-  // terminal context menu's "Open current path in Explorer" and the
-  // status-bar folder icon. Same envelope / fire-and-forget semantics as
-  // revealFileInExplorer; the backend rejects non-directories.
-  openPathInExplorer: (path) => invoke('open_path_in_explorer', { path }),
-  // F14: external-change detection for file-backed editor tabs. Resolves to
-  // `{success:true, mtimeMs}` (last-modified time, ms since the Unix epoch)
-  // or `{success:false, error}`. One-shot read, kept for any caller that
-  // needs a single stat; the editor itself now subscribes via the watch
-  // commands below (#55).
-  getFileMtime: (path) => invoke('get_file_mtime', { path }),
-  // #55: push-based file-mtime tracking. `watchFileMtime` resolves to
-  // `{success:true, mtimeMs}` — a non-null mtimeMs is the safe initial
-  // baseline, null means the file is currently unstattable — and the
-  // backend then emits `file-mtime-changed` (`{path, mtimeMs}`, change-only)
-  // until `unwatchFileMtime` drops the subscription. Reference-counted
-  // per path, so several editors watching one file are safe; unwatch is
-  // idempotent. A repeat watch on an already-watched path returns a fresh
-  // stat but does not reset the backend baseline — EditorComponent pairs
-  // its post-Save re-watch with an unwatch to keep the refcount balanced.
-  watchFileMtime: (path) => invoke('watch_file_mtime', { path }),
-  unwatchFileMtime: (path) => invoke('unwatch_file_mtime', { path }),
-  // #55: push subscriptions. `listen` resolves to the unlisten function;
-  // the callback receives the event payload directly (not the
-  // `{id, payload}` envelope), mirroring `onTerminalExit`'s unwrapped
-  // delivery. Callers must invoke the resolved unlisten on cleanup
-  // (handling the not-yet-resolved case, as App.jsx does).
+  // UTF-8 only (binary fails); write creates missing parent directories.
+  readTextFile: (path) => safeInvoke('read_text_file', { path }),
+  writeTextFile: (path, content) => safeInvoke('write_text_file', { path, content }),
+  // Reveal in file manager; exit code never surfaced (non-zero on success).
+  revealFileInExplorer: (path) => safeInvoke('reveal_file_in_explorer', { path }),
+  // Directory only; backend rejects non-directories.
+  openPathInExplorer: (path) => safeInvoke('open_path_in_explorer', { path }),
+  // Push-based mtime watch: `mtimeMs` is the initial baseline, null =
+  // unstattable. Refcounted per path; repeat watch does not reset the
+  // backend baseline, so re-watch pairs with unwatch.
+  watchFileMtime: (path) => safeInvoke('watch_file_mtime', { path }),
+  unwatchFileMtime: (path) => safeInvoke('unwatch_file_mtime', { path }),
+  // `listen` resolves to unlisten; callback gets payload directly.
   onTerminalCwdChanged(cb) {
     return listen('terminal-cwd-changed', (event) => cb(event.payload));
   },
   onFileMtimeChanged(cb) {
     return listen('file-mtime-changed', (event) => cb(event.payload));
   },
-  // CLI (`flexterm <file>[:line]` / `<dir>`): drain the backend's pending
-  // open-request queue. Resolves to `{success:true, requests:[...]}`
-  // (empty when nothing is queued); App.jsx drains once on mount and again
-  // whenever the `flexterm-open-requests` event fires.
-  takePendingOpens: () => invoke('take_pending_opens_cmd'),
-  // Keyed by terminal id (see `terminalDataListeners` above). Returns the
-  // callback so the caller can pass it back to `removeListener` on unmount.
+  // Drain pending CLI open-requests; empty when nothing is queued.
+  takePendingOpens: () => safeInvoke('take_pending_opens_cmd'),
+  // Returns the callback for `removeListener` on unmount.
   onTerminalData(terminalId, cb) {
     let cbs = terminalDataListeners.get(terminalId);
     if (!cbs) terminalDataListeners.set(terminalId, (cbs = new Set()));
@@ -173,9 +140,7 @@ window.electronAPI = {
     return cb;
   },
   onTerminalExit(cb) { listeners['terminal-exit'].add(cb); return cb; },
-  // For `terminal-data`, pass the terminal id so only that terminal's bucket
-  // is touched (empty buckets are pruned); without an id, scan every bucket
-  // (cold path — unmount only). Other channels keep the Set semantics.
+  // `terminal-data` needs the id (prunes empty buckets); others are Sets.
   removeListener(channel, listener, terminalId) {
     if (channel === 'terminal-data') {
       if (terminalId !== undefined) {
@@ -194,41 +159,22 @@ window.electronAPI = {
     }
     listeners[channel]?.delete(listener);
   },
-  removeAllListeners(channel) {
-    if (channel === 'terminal-data') { terminalDataListeners.clear(); return; }
-    listeners[channel]?.clear();
-  },
-  windowControl: (action) => invoke('window_control', { action }),
+  windowControl: (action) => safeInvoke('window_control', { action }),
 
-  // Layout persistence (plan §3.1 rows 6-7). The layout is a JSON *object*:
-  // `App.jsx` passes `model.toJson()` straight through and Rust stores it
-  // verbatim under the Electron `layout` key, debouncing the disk write.
-  // Commands never reject, so `App.jsx`'s un-caught `saveLayout` calls stay
-  // safe. `loadLayout` resolves to `{success:true}` with **no** `layoutJson`
-  // key when nothing is stored — that absence is what drives App's
-  // default-layout fallback (App.jsx:93).
-  saveLayout: (layoutJson) => invoke('save_layout', { layoutJson }),
-  loadLayout: () => invoke('load_layout'),
+  // Layout is a JSON *object*, stored verbatim. `loadLayout` with nothing
+  // stored omits `layoutJson` — that absence drives the default fallback.
+  saveLayout: (layoutJson) => safeInvoke('save_layout', { layoutJson }),
+  loadLayout: () => safeInvoke('load_layout'),
 
-  // Named layout presets (plan §7 F10). `presets` is a map of name → layout
-  // object; `savePreset` overwrites a same-named preset (documented
-  // decision). Applying is renderer-side: App.jsx feeds the preset's layout
-  // through the same path as the startup `loadLayout`.
-  listPresets: () => invoke('list_presets'),
-  savePreset: (name, layoutJson) => invoke('save_preset', { name, layoutJson }),
-  deletePreset: (name) => invoke('delete_preset', { name }),
+  // `savePreset` overwrites a same-named preset; applying is renderer-side.
+  listPresets: () => safeInvoke('list_presets'),
+  savePreset: (name, layoutJson) => safeInvoke('save_preset', { name, layoutJson }),
+  deletePreset: (name) => safeInvoke('delete_preset', { name }),
 
-  // Application preferences (plan §7 backlog, D23). All three resolve to
-  // `{success:true, settings}` / `{success:true, shortcut}` or
-  // `{success:false, error}` and never reject. `saveSettings` takes a partial
-  // (camelCase) patch; `setQuakeShortcut` re-registers the global hotkey and
-  // only persists once the new binding is live.
-  getSettings: () => invoke('get_settings'),
-  saveSettings: (patch) => invoke('save_settings', { patch }),
-  setQuakeShortcut: (shortcut) => invoke('set_quake_shortcut', { shortcut }),
-  // Post-M6: dynamic quake-window height. `delta` is in percentage points
-  // (+5/-5 from the quakeHeightUp/Down shortcuts); the command clamps to
-  // 10–100, persists through the debounced writer, live-resizes the window
-  // when visible, and resolves to `{success:true, quakeHeightPercent}`.
-  adjustQuakeHeight: (delta) => invoke('adjust_quake_height', { delta }),
+  // Partial camelCase patch; `setQuakeShortcut` persists only once live.
+  getSettings: () => safeInvoke('get_settings'),
+  saveSettings: (patch) => safeInvoke('save_settings', { patch }),
+  setQuakeShortcut: (shortcut) => safeInvoke('set_quake_shortcut', { shortcut }),
+  // `delta` in percentage points; backend clamps 10–100 and live-resizes.
+  adjustQuakeHeight: (delta) => safeInvoke('adjust_quake_height', { delta }),
 };

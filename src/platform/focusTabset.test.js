@@ -1,5 +1,4 @@
-// Bug A (post-M6): unit tests for the active-tabset sync decision.
-// Pure logic — mock flexlayout model/node stand-ins, no DOM (node env).
+// Active-tabset sync decision (mock stand-ins, node env).
 
 import { describe, it, expect } from 'vitest';
 import { Model, Actions } from 'flexlayout-react';

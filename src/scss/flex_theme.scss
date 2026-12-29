@@ -1,8 +1,7 @@
 @use "./colors.module.scss" as *;
 
-// POV redesign: FlexLayout owns the pane geometry (34px strip, 6px splitter),
-// so its theme is the source of truth for the tab pills and splitters. The
-// rules below intentionally come after the library base sheet.
+// FlexLayout owns pane geometry (34px strip, 6px splitter); custom rules
+// intentionally come after the library base sheet.
 $font-size: 12.5px !default;
 $font-family: 'Geist Variable', 'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif !default;
 
@@ -131,9 +130,7 @@ $font-family: 'Geist Variable', 'Geist', -apple-system, BlinkMacSystemFont, 'Seg
 // base stylesheet into the theme's scope so the mixins above apply to it.
 @import "flexlayout-react/style/_base";
 
-// ------------------------------------------------------------------
 // Custom layer — everything here wins over the library base.
-// ------------------------------------------------------------------
 
 .flexlayout__layout {
   background: var(--ink-1);
@@ -146,11 +143,8 @@ $font-family: 'Geist Variable', 'Geist', -apple-system, BlinkMacSystemFont, 'Seg
 .flexlayout__tabset_tabbar_outer {
   background: transparent !important;
   padding: 0 2px;
-  // Real border, not an inset shadow: the hairline then sits inside the
-  // 34px strip's box, so the tab container centres the 26px pill in the
-  // remaining 33px (3.5px / 3.5px). The old inset shadow was painted over
-  // the strip's last pixel row, leaving only 3px of dark gap below the
-  // active pill against 4px above.
+  // Real border, not inset shadow: hairline stays inside the strip box
+  // so the pill centres evenly (inset shadow ate the last pixel row).
   border-bottom: 1px solid var(--line);
 }
 

@@ -1,5 +1,4 @@
-// POV redesign palette: neutral ink surfaces, one restrained signal accent.
-// These Sass values are exported to JS for Monaco/Terminal consumers.
+// Ink palette, exported to JS for Monaco/Terminal consumers.
 $color_text             : #ededf0 !default;
 $color_background       : #0b0b0c !default;
 $color_base             : #080809 !default;
@@ -14,13 +13,11 @@ $color_drag2            : rgb(200, 247, 81) !default;
 $color_drag1_background : rgba(255, 255, 255, 0.06) !default;
 $color_drag2_background : rgba(255, 255, 255, 0.06) !default;
 
-// Terminal specific colors
 $terminal-bg       : #0b0b0c !default;
 $terminal-fg       : #d6d6da !default;
 $terminal-cursor   : #f5f5f6 !default;
 $terminal-selection: rgba(255, 255, 255, 0.15) !default;
 
-// Editor specific colors
 $editor-bg            : #0b0b0c !default;
 $editor-fg            : #d6d6da !default;
 $editor-line-highlight: #141417 !default;

@@ -1,34 +1,11 @@
-// Maximize/restore focus fix (BACKLOG bug 6, 2026-12-24): clicking a tabset's
-// maximize button (or double-clicking its header) and restoring it left the
-// affected component without keyboard focus — the button click moves DOM focus
-// to the toolbar button, and flexlayout dispatches no tab selection for the
-// toggle, so the app's focus funnel never ran. The fix hooks the one action a
-// maximize/restore DOES dispatch (MAXIMIZE_TOGGLE) and focuses the toggled
-// tabset's selected tab.
-//
-// Two layers are tested here, same pattern as moveFocus.test.js:
-//   1. The pure decision helper in maximizeFocus.js
-//      (resolveMaximizeFocusTarget) against mock stand-ins.
-//   2. The library facts the fix relies on, verified against the real
-//      flexlayout-react Model: MAXIMIZE_TOGGLE carries the tabset id in
-//      action.data.node and dispatches NO nested SELECT_TAB (so the new hook
-//      is the only focus path for a toggle — not a double-focus with the
-//      tab-click funnel); maximizing sets the maximized AND active tabset and
-//      leaves the selection untouched; restoring clears the maximized tabset,
-//      keeps it active, and leaves the selection untouched — so the resolver
-//      returns the same selected tab in both directions.
-//
-// The DOM-timing half (focusComponent's rAF retry / already-focused no-op) is
-// not unit-testable without a DOM — the vitest suite is deliberately node-only
-// (vitest.config.js: environment: 'node').
+// MAXIMIZE_TOGGLE carries the tabset id in `action.data.node` and
+// dispatches no nested SELECT_TAB; resolver returns the selected tab.
 
 import { describe, it, expect } from 'vitest';
 import { Model, Actions } from 'flexlayout-react';
 import { resolveMaximizeFocusTarget } from './maximizeFocus';
 
-// ---------------------------------------------------------------------------
 // Mock stand-ins (no DOM, no flexlayout import in the helper under test)
-// ---------------------------------------------------------------------------
 
 // A tab node stand-in: getType() === 'tab'.
 const makeTab = (id) => ({
@@ -101,9 +78,7 @@ describe('resolveMaximizeFocusTarget', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
 // Integration: the library facts the fix relies on, against the real Model
-// ---------------------------------------------------------------------------
 
 describe('maximize-focus funnel against the real flexlayout Model', () => {
   const buildModel = (tabsets) =>

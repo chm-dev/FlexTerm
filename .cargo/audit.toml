@@ -1,0 +1,9 @@
+# cargo-audit allowlist, auto-loaded from `.cargo/audit.toml` when the
+# audit runs from the repo root (cargo-audit has no `--config` flag).
+# Add an advisory id under
+# `[advisories] ignore` only with a recorded rationale — no upstream fix
+# available, or the vulnerable code is not reachable — and re-review on
+# every dependency bump. Currently empty: the locked Rust graph is
+# expected to be clean.
+[advisories]
+ignore = []

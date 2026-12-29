@@ -1,7 +1,5 @@
 import React from 'react';
 
-// The product mark: a terminal prompt inside an off-white tile — the only
-// bright "logo" surface in the chrome, so the eye lands on the product first.
 const BrandGlyph = ({ size = 28, className = 'brand-glyph' }) => (
   <svg className={className} width={size} height={size} viewBox="0 0 28 28" aria-hidden="true">
     <rect x="0.5" y="0.5" width="27" height="27" rx="8.5" fill="#f1f1ee" />

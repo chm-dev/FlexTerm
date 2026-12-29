@@ -1,8 +1,5 @@
-// #1 (OPTIMIZATIONS.md): `terminal-data` dispatch is keyed by terminal id.
-// Pure wiring test — mock the Tauri `Channel`/`invoke` boundary, capture the
-// per-terminal Channel instances `createTerminal` installs, and drive their
-// `onmessage` directly (node env, no WebView). `createTerminal`'s returned
-// invoke promise is irrelevant to dispatch, so it resolves immediately.
+// `terminal-data` dispatch keyed by terminal id, via mocked
+// Tauri Channel/invoke boundaries (node env, no WebView).
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
@@ -19,9 +16,8 @@ vi.mock('@tauri-apps/api/core', () => {
   return { Channel: FakeChannel, invoke };
 });
 
-// #55: `listen` records handlers per event name and resolves to an
-// unlisten that removes the handler — the shape the components rely on
-// for late-unmount cleanup.
+// `listen` records handlers per event and resolves to an unlisten
+// that removes the handler, for late-unmount cleanup.
 const eventHandlers = new Map(); // event name -> Set<cb>
 const listen = vi.fn((eventName, cb) => {
   let cbs = eventHandlers.get(eventName);
@@ -54,7 +50,7 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
-describe('clipboard commands (#29)', () => {
+describe('clipboard commands', () => {
   it('writeClipboardText invokes write_clipboard_text with the text', async () => {
     const api = await loadApi();
     await api.writeClipboardText('hello\r\nworld');
@@ -68,7 +64,7 @@ describe('clipboard commands (#29)', () => {
   });
 });
 
-describe('terminal-data dispatch is keyed by terminal id (#1)', () => {
+describe('terminal-data dispatch is keyed by terminal id', () => {
   it('delivers a chunk only to the owning terminal\'s listeners', async () => {
     const api = await loadApi();
     const seenA = [];
@@ -123,17 +119,6 @@ describe('terminal-data dispatch is keyed by terminal id (#1)', () => {
     expect(cb).not.toHaveBeenCalled();
   });
 
-  it('removeAllListeners clears every terminal-data bucket', async () => {
-    const api = await loadApi();
-    const cb = vi.fn();
-    api.onTerminalData('terminal-1', cb);
-    api.removeAllListeners('terminal-data');
-
-    await api.createTerminal('terminal-1', 'cmd');
-    dataChannel(0).onmessage('1:aGk=');
-    expect(cb).not.toHaveBeenCalled();
-  });
-
   it('dispatch to an unregistered terminal id is a no-op', async () => {
     const api = await loadApi();
     await api.createTerminal('terminal-1', 'cmd');
@@ -155,7 +140,7 @@ describe('terminal-data dispatch is keyed by terminal id (#1)', () => {
   });
 });
 
-describe('push subscriptions (#55)', () => {
+describe('push subscriptions', () => {
   it('watchFileMtime / unwatchFileMtime invoke the backend watch commands', async () => {
     const api = await loadApi();
     await api.watchFileMtime('/tmp/a.txt');
@@ -193,7 +178,7 @@ describe('push subscriptions (#55)', () => {
   });
 });
 
-describe('PTY data seq prefix + ack credit (#58)', () => {
+describe('PTY data seq prefix + ack credit', () => {
   it('splits the seq from base64 and passes it to listeners', async () => {
     const api = await loadApi();
     const seen = [];
@@ -225,7 +210,7 @@ describe('PTY data seq prefix + ack credit (#58)', () => {
   });
 });
 
-describe('push subscriptions (#55) (continued)', () => {
+describe('push subscriptions (continued)', () => {
   it('the two push channels are independent', async () => {
     const api = await loadApi();
     const cwdCb = vi.fn();
@@ -236,5 +221,85 @@ describe('push subscriptions (#55) (continued)', () => {
     emitEvent('file-mtime-changed', { path: '/tmp/a.txt', mtimeMs: 1 });
     expect(cwdCb).not.toHaveBeenCalled();
     expect(mtimeCb).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('never-reject contract + PT-6 sinceSeq', () => {
+  it('createTerminal forwards sinceMs, cwd and sinceSeq (5th argument)', async () => {
+    const api = await loadApi();
+    const result = await api.createTerminal('t1', 'bash', 1700000000000, '/srv', 42);
+    expect(result).toEqual({ success: true });
+    expect(invoke).toHaveBeenCalledWith(
+      'create_terminal',
+      expect.objectContaining({
+        terminalId: 't1',
+        shellId: 'bash',
+        sinceMs: 1700000000000,
+        cwd: '/srv',
+        sinceSeq: 42,
+      }),
+    );
+  });
+
+  it('createTerminal defaults sinceSeq to null so the backend falls back to sinceMs', async () => {
+    const api = await loadApi();
+    await api.createTerminal('t1', 'bash', 123, '/srv');
+    expect(invoke).toHaveBeenCalledWith(
+      'create_terminal',
+      expect.objectContaining({ sinceMs: 123, sinceSeq: null }),
+    );
+  });
+
+  it('passes existed:true through on a successful reattach', async () => {
+    const api = await loadApi();
+    invoke.mockResolvedValueOnce({ success: true, existed: true });
+    const result = await api.createTerminal('t1', 'bash');
+    expect(result).toEqual({ success: true, existed: true });
+  });
+
+  it('normalises an invoke rejection to {success:false, error} instead of throwing', async () => {
+    const api = await loadApi();
+    invoke.mockRejectedValueOnce(new Error('transport down'));
+    await expect(api.getSettings()).resolves.toEqual({ success: false, error: 'transport down' });
+    invoke.mockRejectedValueOnce('string failure');
+    await expect(api.writeClipboardText('x')).resolves.toEqual({
+      success: false,
+      error: 'string failure',
+    });
+  });
+
+  it('normalises a malformed (non-envelope) response to a failure', async () => {
+    const api = await loadApi();
+    invoke.mockResolvedValueOnce({ shells: [] }); // no success flag
+    await expect(api.getAvailableShells()).resolves.toEqual({
+      success: false,
+      error: 'Malformed response from get_available_shells',
+    });
+  });
+
+  it('createTerminal on invoke rejection resolves a failure and keeps channels usable', async () => {
+    const api = await loadApi();
+    invoke.mockRejectedValueOnce(new Error('spawn boom'));
+    const result = await api.createTerminal('t1', 'bash', 0, null, 0);
+    expect(result).toEqual({ success: false, error: 'spawn boom' });
+  });
+
+  it('createTerminal rejects a missing terminalId without invoking', async () => {
+    const api = await loadApi();
+    await expect(api.createTerminal('', 'bash')).resolves.toEqual({
+      success: false,
+      error: 'createTerminal requires a terminalId',
+    });
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it('a malformed data payload does not throw into the dispatcher', async () => {
+    const api = await loadApi();
+    const seen = [];
+    api.onTerminalData('t1', (...args) => seen.push(args));
+    await api.createTerminal('t1', 'bash');
+    expect(() => dataChannel(0).onmessage(12345)).not.toThrow();
+    expect(() => dataChannel(0).onmessage('!!!not-base64!!!')).not.toThrow();
+    expect(seen).toHaveLength(2);
   });
 });

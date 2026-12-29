@@ -87,6 +87,30 @@ jobs:
       - name: Rust check (all targets)
         run: cargo check --manifest-path src-tauri/Cargo.toml --all-targets --locked
 
+      - name: Rust format check
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
+
+      - name: Rust clippy
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings
+
+      # Dependency audit (RustSec advisory DB); fails on vulnerable
+      # advisories. The allowlist lives in `.cargo/audit.toml`, which
+      # cargo-audit auto-loads from the repo root (`[advisories]
+      # ignore`); add an entry only with a recorded rationale (no fix
+      # available / not reachable).
+      - name: Rust dependency audit
+        run: |
+          cargo install cargo-audit --locked --quiet
+          cargo audit --file src-tauri/Cargo.lock
+
+      # Production-only report: known no-fix advisories (DOMPurify via
+      # monaco-editor, uuid via FortuneSheet) are tracked, not gated —
+      # a hard gate here would fail on every run until upstream fixes
+      # land. Dev-toolchain entries are excluded on purpose.
+      - name: npm dependency audit (report only)
+        continue-on-error: true
+        run: npm audit --omit=dev
+
       - name: Build bundles
         run: npm run build
 

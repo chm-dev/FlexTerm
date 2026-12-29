@@ -1,25 +1,12 @@
-//! `read_text_file` / `write_text_file` (roadmap F9): plain text I/O for
-//! file-backed editor tabs, plus `reveal_file_in_explorer` (F15: the
-//! editor's "Open File location" menu item reveals the bound file in
-//! Windows Explorer / the Linux file manager), `open_path_in_explorer`
-//! (terminal cwd: the context menu's "Open current path in Explorer" and
-//! the status-bar folder icon open the terminal's working directory in the
-//! file manager) and `get_file_mtime`
-//! (F14: external-change detection — the renderer polls the bound file's
-//! last-modified time to flag a tab whose file changed on disk after it
-//! was opened).
-//!
-//! Why not `tauri-plugin-fs`: every command in this crate resolves to the
-//! `{success, ...}` envelope and never rejects (plan §3.1) — plugin-fs
-//! throws on I/O errors, which would break the renderer's un-caught call
-//! convention — and its scope-based capability config would need a `**`
-//! allow-rule to accept arbitrary user-picked paths, a broader grant than
-//! these two narrow commands. `tauri-pilot ipc` drives both directly.
-//!
-//! Guards: empty/whitespace paths rejected, reads stat-checked (must be a
-//! regular file, ≤ 20 MiB — Monaco is not a tool for 100 MB files), writes
-//! create missing parent directories. UTF-8 only: `read_to_string` fails on
-//! invalid UTF-8 (binary files), which surfaces as `{success:false}`.
+//! Text file I/O for file-backed editor tabs, file-manager reveal/open
+//! (Explorer on Windows, FileManager1/`xdg-open` on Linux), and
+//! file-mtime change detection. Not `tauri-plugin-fs`: it throws on I/O
+//! errors (these commands never reject) and would need a `**` scope for
+//! arbitrary user-picked paths. Guards: paths used verbatim (only
+//! whitespace-only rejected), regular file ≤ 20 MiB, writes reject
+//! symlinks and go through same-directory temp + `sync_all` + rename,
+//! creating missing parents. UTF-8 only; blocking commands run on the
+//! blocking pool.
 
 use serde_json::Value;
 use std::path::Path;
@@ -28,18 +15,16 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use super::{err, ok};
 use crate::state::AppState;
 
-/// Read-side guard: refuse files larger than this (bytes).
+/// Read and write guard: refuse files larger than this (bytes).
 const MAX_FILE_SIZE: u64 = 20 * 1024 * 1024;
 
-#[tauri::command]
-pub fn read_text_file(path: String) -> Value {
-    let path = path.trim();
-    if path.is_empty() {
+fn read_text_file_inner(path: &str) -> Value {
+    if path.trim().is_empty() {
         return err("empty path");
     }
     let p = Path::new(path);
@@ -57,15 +42,26 @@ pub fn read_text_file(path: String) -> Value {
     }
 }
 
-/// Pure write (no AppState): extracted from the command so unit tests can
-/// exercise it without a Tauri runtime and so the command can refresh the
-/// mtime-watcher's baseline after a successful write (issue #55).
+#[tauri::command]
+pub async fn read_text_file(path: String) -> Value {
+    tauri::async_runtime::spawn_blocking(move || read_text_file_inner(&path))
+        .await
+        .unwrap_or_else(|_| err("read worker thread failed"))
+}
+
+/// Pure write (no AppState), so tests need no Tauri runtime and the
+/// command can refresh the mtime baseline after success. Guards mirror
+/// the read path plus symlink rejection: `rename` would replace the
+/// link itself. The write is atomic (same-directory temp, `sync_all`,
+/// rename), so a crash mid-write leaves the old file intact.
 fn write_text_file_impl(path: String, content: String) -> Value {
-    let path = path.trim();
-    if path.is_empty() {
+    if path.trim().is_empty() {
         return err("empty path");
     }
-    let p = Path::new(path);
+    if content.len() as u64 > MAX_FILE_SIZE {
+        return err(format!("content is larger than {MAX_FILE_SIZE} bytes"));
+    }
+    let p = Path::new(&path);
     if let Some(parent) = p.parent() {
         if !parent.as_os_str().is_empty() && !parent.exists() {
             if let Err(e) = std::fs::create_dir_all(parent) {
@@ -73,56 +69,116 @@ fn write_text_file_impl(path: String, content: String) -> Value {
             }
         }
     }
-    match std::fs::write(p, content) {
+    match std::fs::symlink_metadata(p) {
+        Ok(m) => {
+            if m.file_type().is_symlink() {
+                return err(format!("{path} is a symlink"));
+            }
+            if !m.is_file() {
+                return err(format!("{path} is not a regular file"));
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return err(format!("cannot stat {path}: {e}")),
+    }
+    match write_atomic(p, content.as_bytes()) {
         Ok(()) => ok(&[]),
         Err(e) => err(format!("cannot write {path}: {e}")),
     }
 }
 
+/// Write `content` to `target` via a unique temp file in the target's
+/// directory, fsync, then rename. The temp name is pid + counter so
+/// concurrent saves of the same file do not share one temp.
+fn write_atomic(target: &Path, content: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let dir = target
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let file_name = target
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "file".to_owned());
+    let mut last_err = std::io::Error::other("no temp file");
+    for attempt in 0..16 {
+        let n = COUNTER.fetch_add(1, Ordering::SeqCst);
+        let tmp = dir.join(format!(
+            ".{file_name}.flexterm-tmp-{}-{n}-{attempt}",
+            std::process::id()
+        ));
+        let mut file = match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+        {
+            Ok(f) => f,
+            Err(e) => {
+                last_err = e;
+                continue;
+            }
+        };
+        let result = (|| -> std::io::Result<()> {
+            file.write_all(content)?;
+            file.sync_all()
+        })();
+        drop(file);
+        if let Err(e) = result {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
+        }
+        match std::fs::rename(&tmp, target) {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                last_err = e;
+                let _ = std::fs::remove_file(&tmp);
+            }
+        }
+    }
+    Err(last_err)
+}
+
 #[tauri::command]
-pub fn write_text_file(state: State<'_, AppState>, path: String, content: String) -> Value {
-    let result = write_text_file_impl(path.clone(), content);
+pub async fn write_text_file(app: AppHandle, path: String, content: String) -> Value {
+    let key = path.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || write_text_file_impl(path, content))
+        .await
+        .unwrap_or_else(|_| err("write worker thread failed"));
     if result["success"] == Value::Bool(true) {
-        // Issue #55: the app's own Save must not read as an external change.
-        // Refresh the watcher's baseline to the just-written mtime so the
-        // next poll tick emits nothing for this write; the renderer still
-        // re-records its own baseline after Save (defence in depth).
-        state.file_mtimes.note_written(&path);
+        // The app's own Save must not read as an external change:
+        // refresh the watcher's baseline to the just-written mtime.
+        app.state::<AppState>().file_mtimes.note_written(&key);
     }
     result
 }
 
-/// F14: last-modified time of a file as milliseconds since the Unix epoch.
-/// Guards mirror `read_text_file` (non-empty path, existing regular file) but
-/// without the size cap — statting a huge file is harmless. Extracted from
-/// `get_file_mtime` so the read + guards are unit-testable without Tauri.
+/// Last-modified time as ms since the Unix epoch. Guards mirror
+/// `read_text_file` minus the size cap (statting is harmless); split
+/// from `get_file_mtime` so they are unit-testable without Tauri.
 fn file_mtime_ms(path: &str) -> Result<u64, String> {
-    let trimmed = path.trim();
-    if trimmed.is_empty() {
+    if path.trim().is_empty() {
         return Err("empty path".to_owned());
     }
-    let p = Path::new(trimmed);
-    let m = std::fs::metadata(p).map_err(|e| format!("cannot stat {trimmed}: {e}"))?;
+    let p = Path::new(path);
+    let m = std::fs::metadata(p).map_err(|e| format!("cannot stat {path}: {e}"))?;
     if !m.is_file() {
-        return Err(format!("{trimmed} is not a regular file"));
+        return Err(format!("{path} is not a regular file"));
     }
     let modified = m
         .modified()
-        .map_err(|e| format!("cannot read mtime of {trimmed}: {e}"))?;
+        .map_err(|e| format!("cannot read mtime of {path}: {e}"))?;
     let millis = modified
         .duration_since(std::time::UNIX_EPOCH)
-        .map_err(|e| format!("mtime of {trimmed} is before the Unix epoch: {e}"))?
+        .map_err(|e| format!("mtime of {path} is before the Unix epoch: {e}"))?
         .as_millis();
     Ok(millis as u64)
 }
 
-/// F14: external-change detection for file-backed editor tabs. The renderer
-/// records this mtime when a tab opens (and re-records it after the app's own
-/// Save writes the file), then polls: a differing mtime means the file changed
-/// on disk since the buffer was loaded, so the tab gets a star and closing it
-/// asks for confirmation. Usual `{success,...}` envelope; a missing/unreadable
-/// file resolves to `{success:false}` (the renderer treats that as "unknown",
-/// never as a change, so a transient stat error cannot raise a false flag).
+/// External-change detection: the renderer records this mtime when a
+/// tab opens and re-records it after its own Save; a differing mtime
+/// means the file changed on disk. A missing/unreadable file resolves
+/// to `{success:false}` — "unknown", never a change.
 #[tauri::command]
 pub fn get_file_mtime(path: String) -> Value {
     match file_mtime_ms(&path) {
@@ -131,24 +187,17 @@ pub fn get_file_mtime(path: String) -> Value {
     }
 }
 
-/// Issue #55: push-based file-mtime tracking. The renderer used to poll
-/// `get_file_mtime` every 3 s per mounted file-backed editor (54–63
-/// req/min); mounted editors now subscribe via `watch_file_mtime` /
-/// `unwatch_file_mtime` and a single watcher thread stats every watched
-/// path at the same 3 s cadence, emitting `file-mtime-changed` only when
-/// the mtime actually changes. Semantics are preserved: a stat failure
-/// is "unknown" (never a change), the path key is the trimmed string
-/// exactly as subscribed (no canonicalisation, so event paths match the
-/// renderer's), and the renderer still compares against its own
-/// baseline — the backend only reports facts. Reference counting lets
-/// several mounted editors watch one path; the entry is dropped when
-/// the last unsubscribes. `write_text_file` refreshes the baseline so
-/// the app's own Save never emits. No OS watcher (inotify etc.): the
-/// existing poll already has the exact semantics, and atomic-save /
-/// network-fs hazards make OS events riskier (47-ipc.md).
+/// Push-based file-mtime tracking: editors subscribe via
+/// `watch_file_mtime`/`unwatch_file_mtime` and one watcher thread stats
+/// every watched path every 3 s, emitting `file-mtime-changed` only on
+/// change. A stat failure is "unknown" (never a change); keys are the
+/// path exactly as subscribed, so event paths match the renderer's.
+/// Refcounted per path; `write_text_file` refreshes the baseline so
+/// own Saves never emit. Polling (not OS events): atomic-save /
+/// network-fs hazards make OS events riskier.
 pub const FILE_MTIME_CHANGED_EVENT: &str = "file-mtime-changed";
 
-/// Same cadence as the renderer's old `MTIME_POLL_INTERVAL_MS` (3 s).
+/// Watcher cadence (3 s).
 const FILE_MTIME_WATCH_INTERVAL: Duration = Duration::from_secs(3);
 
 /// Payload of the `file-mtime-changed` event. Emitted at most once per
@@ -163,17 +212,14 @@ pub struct FileMtimeChanged {
 
 #[derive(Debug)]
 struct FileMtimeEntry {
-    /// Identity of this entry instance: assigned on creation, preserved
-    /// across refcount bumps, discarded on removal. A poll pass
-    /// snapshots it and applies its observations only to the *same*
-    /// instance, so an unsubscribe + resubscribe mid-pass can never
-    /// receive a stale observation meant for the previous instance.
+    /// Entry-instance identity (preserved across refcount bumps).
+    /// A poll pass applies observations only to the same instance, so
+    /// a mid-pass unsubscribe+resubscribe cannot get stale data.
     generation: u64,
-    /// How many mounted editors watch this path.
+    /// Mounted editors watching this path.
     refs: u32,
-    /// Last mtime observed (subscribe, a poll tick, or an own-save).
-    /// `None` = never successfully statted yet; the first successful
-    /// stat only records the baseline, it does not emit.
+    /// Last mtime observed; `None` = never statted successfully. The
+    /// first successful stat only sets the baseline, never emits.
     last_known: Option<u64>,
 }
 
@@ -192,29 +238,22 @@ impl FileMtimeWatcher {
         Self::default()
     }
 
-    /// Subscribe to `path` (trimmed, verbatim key). Returns the current
-    /// mtime when it can be statted, `None` when unknown — the renderer
-    /// uses a non-null return as its initial baseline without a racing
-    /// extra `get_file_mtime` call. Only an empty path errors. A repeat
-    /// subscribe for an already-watched path only bumps the refcount; it
-    /// does not reset `last_known` (a change since the first subscribe
-    /// must still emit once for every subscriber).
+    /// Subscribe to `path` (verbatim key). Returns the current mtime
+    /// when statted, else `None`, so the renderer baselines without a
+    /// racing extra call. A repeat subscribe only bumps the refcount
+    /// and must not reset `last_known`.
     pub fn subscribe(&self, path: &str) -> Result<Option<u64>, String> {
-        let trimmed = path.trim();
-        if trimmed.is_empty() {
+        if path.trim().is_empty() {
             return Err("empty path".to_owned());
         }
-        let current = file_mtime_ms(trimmed).ok();
+        let current = file_mtime_ms(path).ok();
         let mut entries = self.entries.lock().unwrap();
-        match entries.get_mut(trimmed) {
+        match entries.get_mut(path) {
             Some(entry) => entry.refs = entry.refs.saturating_add(1),
             None => {
-                let generation = self
-                    .next_generation
-                    .fetch_add(1, Ordering::SeqCst)
-                    + 1;
+                let generation = self.next_generation.fetch_add(1, Ordering::SeqCst) + 1;
                 entries.insert(
-                    trimmed.to_owned(),
+                    path.to_owned(),
                     FileMtimeEntry {
                         generation,
                         refs: 1,
@@ -226,13 +265,11 @@ impl FileMtimeWatcher {
         Ok(current)
     }
 
-    /// Drop one subscription; the entry is removed when the last
-    /// subscriber leaves. Idempotent: unknown/empty paths are a no-op,
-    /// so a double unmount cleanup cannot error.
+    /// Drop one subscription; remove the entry when the last leaves.
+    /// Idempotent: unknown/empty paths are no-ops.
     pub fn unsubscribe(&self, path: &str) {
-        let trimmed = path.trim();
         let mut entries = self.entries.lock().unwrap();
-        let drop_entry = match entries.get_mut(trimmed) {
+        let drop_entry = match entries.get_mut(path) {
             Some(entry) if entry.refs > 1 => {
                 entry.refs -= 1;
                 false
@@ -241,23 +278,16 @@ impl FileMtimeWatcher {
             None => return,
         };
         if drop_entry {
-            entries.remove(trimmed);
+            entries.remove(path);
         }
     }
 
-    /// One poll pass over all watched paths: snapshot each entry's
-    /// `(generation, last_known)`, stat each (outside the lock), then
-    /// record changes under the lock — but only for an entry whose
-    /// generation *and* `last_known` are unchanged since the snapshot.
-    /// That drops stale observations when a path was unsubscribed and
-    /// re-subscribed mid-pass (the new entry baselined on the current
-    /// mtime must not receive the old pass's pre-change value and emit
-    /// it as a false external change), and when an own-save refreshed
-    /// the baseline mid-pass. A skipped observation is not lost: the
-    /// next tick sees the current value. A successful stat differing
-    /// from a *known* previous value emits exactly one change; the
-    /// first successful stat only establishes the baseline; a failed
-    /// stat leaves `last_known` untouched (unknown ≠ change).
+    /// One poll pass: snapshot `(generation, last_known)`, stat outside
+    /// the lock, then apply only if generation *and* `last_known` are
+    /// unchanged — dropping stale observations from mid-pass
+    /// unsubscribe+resubscribe or own-save refreshes. A changed stat
+    /// from a known value emits once; a failed stat leaves
+    /// `last_known` untouched.
     pub fn poll_once(&self, stat: &dyn Fn(&str) -> Result<u64, String>) -> Vec<FileMtimeChanged> {
         let snapshot: Vec<(String, u64, Option<u64>)> = self
             .entries
@@ -295,51 +325,58 @@ impl FileMtimeWatcher {
         changes
     }
 
-    /// Record the just-written mtime as the baseline after the app's
-    /// own `write_text_file`, so that write never emits. No-op for
-    /// unwatched paths or a failed stat. Generation-guarded like
-    /// [`Self::poll_once`]: a resubscribe between the stat and the
-    /// apply must not inherit this write's baseline.
+    /// Record the just-written mtime as the baseline, so the app's own
+    /// Save never emits. No-op for unwatched paths / failed stat;
+    /// generation-guarded like `poll_once`.
     pub fn note_written(&self, path: &str) {
-        let trimmed = path.trim();
         let Some(generation) = self
             .entries
             .lock()
             .unwrap()
-            .get(trimmed)
+            .get(path)
             .map(|entry| entry.generation)
         else {
             return;
         };
-        let Ok(ms) = file_mtime_ms(trimmed) else {
+        let Ok(ms) = file_mtime_ms(path) else {
             return;
         };
-        if let Some(entry) = self.entries.lock().unwrap().get_mut(trimmed) {
+        if let Some(entry) = self.entries.lock().unwrap().get_mut(path) {
             if entry.generation == generation {
                 entry.last_known = Some(ms);
             }
         }
     }
 
-    /// Start the single watcher thread (idempotent; stays running for
-    /// the app's life — one sleeping thread costs nothing, and exiting
-    /// on empty would race a concurrent subscribe). Polls at
-    /// [`FILE_MTIME_WATCH_INTERVAL`] and emits change-only events via
-    /// `AppHandle` from this thread.
+    /// Start the single watcher thread (idempotent; it stays running
+    /// for the app's life — exiting on empty would race a subscribe).
+    /// Emits change-only events via `AppHandle`.
     pub fn ensure_started(&self, app: &AppHandle) {
         if self.started.swap(true, Ordering::SeqCst) {
             return;
         }
         let watcher = self.clone();
+        let app_for_error = app.clone();
         let app = app.clone();
-        let _ = std::thread::Builder::new()
+        if let Err(e) = std::thread::Builder::new()
             .name("file-mtime-watcher".to_owned())
             .spawn(move || loop {
                 for change in watcher.poll_once(&|p| file_mtime_ms(p)) {
                     let _ = app.emit(FILE_MTIME_CHANGED_EVENT, change);
                 }
                 std::thread::sleep(FILE_MTIME_WATCH_INTERVAL);
-            });
+            })
+        {
+            // Reset so a later subscribe retries.
+            self.started.store(false, Ordering::SeqCst);
+            if let Ok(config_dir) = app_for_error.path().app_config_dir() {
+                crate::log::line(
+                    &config_dir,
+                    &format!("WARN: file-mtime-watcher spawn failed: {e}"),
+                );
+            }
+            eprintln!("WARN: file-mtime-watcher spawn failed: {e}");
+        }
     }
 
     #[cfg(test)]
@@ -348,11 +385,9 @@ impl FileMtimeWatcher {
     }
 }
 
-/// Subscribe a mounted file-backed editor to push mtime changes.
-/// Returns `{success:true, mtimeMs}` with the current mtime (or
-/// `mtimeMs:null` when it cannot be statted yet) so the renderer can
-/// baseline immediately; afterwards `file-mtime-changed` events carry
-/// `{path, mtimeMs}` on change only.
+/// Subscribe an editor to push mtime changes, returning the current
+/// mtime (or `mtimeMs:null`) for immediate baselining; later
+/// `file-mtime-changed` events carry `{path, mtimeMs}` on change only.
 #[tauri::command]
 pub fn watch_file_mtime(app: AppHandle, state: State<'_, AppState>, path: String) -> Value {
     match state.file_mtimes.subscribe(&path) {
@@ -370,126 +405,113 @@ pub fn watch_file_mtime(app: AppHandle, state: State<'_, AppState>, path: String
     }
 }
 
-/// Drop one `watch_file_mtime` subscription (editor unmount / Save As
-/// rebind). Idempotent; `{success:true}` even for unknown paths.
+/// Drop one `watch_file_mtime` subscription. Idempotent;
+/// `{success:true}` even for unknown paths.
 #[tauri::command]
 pub fn unwatch_file_mtime(state: State<'_, AppState>, path: String) -> Value {
     state.file_mtimes.unsubscribe(&path);
     ok(&[])
 }
 
-/// F15 guard: non-empty path that stats as an existing regular file.
-/// Mirrors `read_text_file`'s guards minus the size cap — revealing a
-/// large file in Explorer is harmless. Extracted from
-/// `reveal_file_in_explorer` so the validation is unit-testable without
-/// spawning Explorer (a real window would open under `cargo test`).
+/// Guard: non-empty path that stats as an existing regular file (no
+/// size cap — revealing a large file is harmless). Split from the
+/// command so it is unit-testable without spawning Explorer.
 fn validate_reveal_path(path: &str) -> Result<std::path::PathBuf, String> {
-    let trimmed = path.trim();
-    if trimmed.is_empty() {
+    if path.trim().is_empty() {
         return Err("empty path".to_owned());
     }
-    let p = std::path::Path::new(trimmed);
+    let p = std::path::Path::new(path);
     match std::fs::metadata(p) {
-        Err(e) => Err(format!("cannot stat {trimmed}: {e}")),
-        Ok(m) if !m.is_file() => Err(format!("{trimmed} is not a regular file")),
+        Err(e) => Err(format!("cannot stat {path}: {e}")),
+        Ok(m) if !m.is_file() => Err(format!("{path} is not a regular file")),
         Ok(_) => Ok(p.to_path_buf()),
     }
 }
 
-/// F15: reveal a file in the file manager (`explorer /select,<path>` on
-/// Windows; `org.freedesktop.FileManager1.ShowItems` on Linux, falling
-/// back to opening the parent directory), backing the editor's
-/// "Open File location" menu item (file-backed tabs only — the renderer
-/// hides the item for plain in-memory tabs).
-///
-/// Fire-and-forget: `explorer.exe` exits non-zero even on success, so the
-/// exit status is never inspected; the only real failure is the shell
-/// refusing to launch it (see `reveal_in_explorer`). On Linux the D-Bus
-/// call is bounded by a worker thread (see `bounded_filemanager1_call`).
+/// Reveal a file in the file manager (`explorer /select,<path>` on
+/// Windows; FileManager1 `ShowItems` on Linux, falling back to the
+/// parent directory). Fire-and-forget: `explorer.exe` exits non-zero
+/// even on success, so only a launch failure is reported.
 #[tauri::command]
-pub fn reveal_file_in_explorer(path: String) -> Value {
-    let p = match validate_reveal_path(&path) {
-        Ok(p) => p,
-        Err(e) => return err(e),
-    };
-    match reveal_in_explorer(&p) {
-        Ok(()) => ok(&[]),
-        Err(e) => err(e),
-    }
+pub async fn reveal_file_in_explorer(path: String) -> Value {
+    tauri::async_runtime::spawn_blocking(move || {
+        let p = match validate_reveal_path(&path) {
+            Ok(p) => p,
+            Err(e) => return err(e),
+        };
+        match reveal_in_explorer(&p) {
+            Ok(()) => ok(&[]),
+            Err(e) => err(e),
+        }
+    })
+    .await
+    .unwrap_or_else(|_| err("reveal worker thread failed"))
 }
 
-/// Terminal cwd guard: non-empty path that stats as an existing directory.
-/// Mirrors `validate_reveal_path` but for folders — a WSL terminal's Linux
-/// cwd (`/home/…`) fails the `is_dir` stat on Windows, and the renderer
-/// additionally filters non-Windows paths before calling (see
-/// `src/platform/explorerPath.js`). Extracted from `open_path_in_explorer`
-/// so the validation is unit-testable without spawning Explorer.
+/// Guard: non-empty path that stats as an existing directory. Split
+/// from the command so it is unit-testable without spawning Explorer;
+/// a WSL cwd fails the `is_dir` stat on Windows by design.
 fn validate_explorer_dir_path(path: &str) -> Result<std::path::PathBuf, String> {
-    let trimmed = path.trim();
-    if trimmed.is_empty() {
+    if path.trim().is_empty() {
         return Err("empty path".to_owned());
     }
-    let p = std::path::Path::new(trimmed);
+    let p = std::path::Path::new(path);
     match std::fs::metadata(p) {
-        Err(e) => Err(format!("cannot stat {trimmed}: {e}")),
-        Ok(m) if !m.is_dir() => Err(format!("{trimmed} is not a directory")),
+        Err(e) => Err(format!("cannot stat {path}: {e}")),
+        Ok(m) if !m.is_dir() => Err(format!("{path} is not a directory")),
         Ok(_) => Ok(p.to_path_buf()),
     }
 }
 
-/// Open a directory in the file manager (`explorer "<path>"` on Windows;
-/// `org.freedesktop.FileManager1.ShowFolders` on Linux, falling back to
-/// `xdg-open`), backing the terminal context menu's "Open current path in
-/// Explorer" and the status-bar folder icon. Fire-and-forget like
-/// `reveal_file_in_explorer`: `explorer.exe` exits non-zero even on
-/// success, so the exit status is never inspected; the only real failure
-/// is the shell refusing to launch it (see `shell_execute_explorer`).
-/// On Linux the D-Bus call is bounded by a worker thread.
+/// Open a directory in the file manager (`explorer "<path>"` on
+/// Windows; FileManager1 `ShowFolders` on Linux, falling back to
+/// `xdg-open`). Fire-and-forget like `reveal_file_in_explorer`:
+/// `explorer.exe` exits non-zero even on success.
 #[tauri::command]
-pub fn open_path_in_explorer(path: String) -> Value {
-    let p = match validate_explorer_dir_path(&path) {
-        Ok(p) => p,
-        Err(e) => return err(e),
-    };
-    match open_dir_in_explorer(&p) {
-        Ok(()) => ok(&[]),
-        Err(e) => err(e),
-    }
+pub async fn open_path_in_explorer(path: String) -> Value {
+    tauri::async_runtime::spawn_blocking(move || {
+        let p = match validate_explorer_dir_path(&path) {
+            Ok(p) => p,
+            Err(e) => return err(e),
+        };
+        match open_dir_in_explorer(&p) {
+            Ok(()) => ok(&[]),
+            Err(e) => err(e),
+        }
+    })
+    .await
+    .unwrap_or_else(|_| err("open worker thread failed"))
 }
 
-/// Explorer's command-line parser only recognises backslash paths: a
-/// quoted forward-slash parameter (`"C:/Users/…"`) is silently ignored and
-/// Explorer falls back to its default folder — verified live 2026-12-22
-/// (the cwd sources both emit forward slashes: PEB normalisation and OSC
-/// 7), and `ShellExecuteW` still returns success, so the fallback is
-/// invisible to the caller. `Path` preserves the caller's separators, so
-/// normalise before handing the path to Explorer.
-/// Compiled on every platform: only the Windows launch path calls it, but the
-/// pure normalization stays unit-testable everywhere (issue #25).
+/// Explorer only recognises backslash paths: a quoted forward-slash
+/// parameter is silently ignored (default folder opens) while
+/// `ShellExecuteW` still reports success, so normalise first. Compiled
+/// on every platform so the pure normalization stays unit-testable.
 #[cfg(any(windows, test))]
 fn explorer_param_path(path: &Path) -> String {
     path.display().to_string().replace('/', "\\")
 }
 
-/// Launches Explorer via `ShellExecuteW` so the parameters reach
-/// CreateProcess verbatim: the classic `explorer /select,"C:\dir\file.txt"`
-/// form with the path quoted (spaces survive). `std::process::Command::arg`
-/// would re-quote the whole argument (`"/select,\"…\""`), which Explorer's
-/// command-line parser does not reliably accept. The plain folder form
-/// passes the quoted path as the sole parameter.
+/// Launch Explorer via `ShellExecuteW` so parameters reach
+/// CreateProcess verbatim; `Command::arg` would re-quote the whole
+/// argument and Explorer's parser rejects it.
 #[cfg(windows)]
 fn shell_execute_explorer(parameters: &str) -> Result<(), String> {
+    use windows::core::PCWSTR;
     use windows::Win32::UI::Shell::ShellExecuteW;
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-    use windows::core::PCWSTR;
 
-    let wide: Vec<u16> = parameters.encode_utf16().chain(std::iter::once(0)).collect();
+    let wide: Vec<u16> = parameters
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
     let verb: Vec<u16> = "open".encode_utf16().chain(std::iter::once(0)).collect();
-    let file: Vec<u16> = "explorer.exe".encode_utf16().chain(std::iter::once(0)).collect();
+    let file: Vec<u16> = "explorer.exe"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
 
-    // SAFETY: standard ShellExecuteW usage — null parent window, "open"
-    // verb on an executable, per the Win32 API rules (shell32 docs). The
-    // wide buffers outlive the call.
+    // SAFETY: standard ShellExecuteW usage; wide buffers outlive the call.
     let result = unsafe {
         ShellExecuteW(
             None,
@@ -500,9 +522,8 @@ fn shell_execute_explorer(parameters: &str) -> Result<(), String> {
             SW_SHOWNORMAL,
         )
     };
-    // ShellExecuteW returns HINSTANCE (an opaque handle): the Win32 contract
-    // is "> 32 means success, <= 32 is an error code" (e.g.
-    // SE_ERR_FILE_NOT_FOUND = 2), so compare the pointer as an isize.
+    // `ShellExecuteW` returns HINSTANCE: > 32 means success, <= 32 is
+    // an error code, so compare the pointer as `isize`.
     let code = result.0 as isize;
     if code > 32 {
         Ok(())
@@ -531,25 +552,11 @@ fn open_dir_in_explorer(_path: &Path) -> Result<(), String> {
     Err("opening folders in a file manager is only supported on Windows and Linux".to_owned())
 }
 
-// ---------------------------------------------------------------------------
-// Linux (org.freedesktop.FileManager1 over the session D-Bus, xdg-open
-// fallback)
-// ---------------------------------------------------------------------------
-//
-// Reveal must *select* the item, which `xdg-open <file>` cannot do (it
-// opens the file itself), so Linux reveal goes through
-// `FileManager1.ShowItems` first and only falls back to opening the
-// parent directory when the D-Bus call fails (no session bus, no
-// FileManager1 provider, method error, or the bounded wait expiring).
-// Opening a directory may use either entry point; ShowFolders is tried
-// first for symmetry and the same failure handling.
-//
-// The D-Bus call runs on a detached worker thread bounded by
-// `FILE_MANAGER_TIMEOUT` (the clipboard piece's `run_with_timeout`
-// pattern, duplicated here so `commands/clipboard.rs` stays untouched):
-// a hung file manager must neither block the IPC caller nor the GTK/UI
-// main thread. `zbus` (already locked at 5.19.0 via tauri) is used in
-// blocking form — pure-Rust async-io transport, no extra runtime.
+// Linux: FileManager1 over the session D-Bus, `xdg-open` fallback.
+// Reveal must *select* the item, which `xdg-open` cannot do, so it
+// tries `ShowItems` first and falls back to the parent directory.
+// D-Bus calls run bounded by `FILE_MANAGER_TIMEOUT` on a worker
+// thread, so a hung file manager blocks neither caller nor UI.
 
 /// Bound for a FileManager1 D-Bus call. The bus daemon's own reply
 /// timeout is far longer; this is what the caller actually waits.
@@ -563,10 +570,8 @@ const FILE_MANAGER1_PATH: &str = "/org/freedesktop/FileManager1";
 #[cfg(target_os = "linux")]
 const FILE_MANAGER1_INTERFACE: &str = "org.freedesktop.FileManager1";
 
-/// Test/verification escape hatch: when set to a non-empty value other
-/// than `0`, skip FileManager1 entirely and use the `xdg-open` fallback.
-/// Lets the fallback be exercised live (e.g. with Nemo's FileManager1
-/// service unavailable) without uninstalling anything.
+/// Escape hatch: a non-empty value other than `0` skips FileManager1
+/// and uses the `xdg-open` fallback.
 #[cfg(target_os = "linux")]
 const FORCE_XDG_OPEN_ENV: &str = "FLEXTERM_FILEMANAGER_FORCE_XDG_OPEN";
 
@@ -586,9 +591,8 @@ fn force_xdg_fallback() -> bool {
     force_xdg_fallback_from_env_value(std::env::var_os(FORCE_XDG_OPEN_ENV).as_deref())
 }
 
-/// Which backend a Linux open/reveal should try first. Pure so the
-/// force-fallback decision is unit-testable without touching the
-/// process environment.
+/// Backend to try first; pure so the force-fallback decision is
+/// unit-testable without the process environment.
 #[cfg(target_os = "linux")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FileManagerBackend {
@@ -606,8 +610,7 @@ fn file_manager_backend(force_fallback: bool) -> FileManagerBackend {
 }
 
 /// Absolute form of `path`: canonicalised when possible (resolves
-/// relative paths, `.`/`..` and symlinks — what a file manager should
-/// display), otherwise the path joined onto the current directory.
+/// `.`/`..` and symlinks), else joined onto the current directory.
 #[cfg(target_os = "linux")]
 fn absolute_path(path: &Path) -> std::path::PathBuf {
     if let Ok(canonical) = std::fs::canonicalize(path) {
@@ -632,10 +635,8 @@ fn reveal_parent_dir(path: &Path) -> std::path::PathBuf {
 }
 
 /// `file://` URI for an absolute path, percent-encoding every byte
-/// outside the RFC 3986 unreserved set (`A-Z a-z 0-9 - _ . ~`) plus the
-/// `/` separator — spaces become `%20`, non-ASCII becomes the UTF-8
-/// bytes percent-encoded (e.g. `ü` → `%C3%BC`). Works on raw bytes, so
-/// non-UTF-8 file names encode correctly too.
+/// outside the RFC 3986 unreserved set plus `/`. Raw bytes, so
+/// non-UTF-8 names encode correctly.
 #[cfg(target_os = "linux")]
 fn file_uri_for_path(path: &Path) -> String {
     use std::os::unix::ffi::OsStrExt;
@@ -651,17 +652,14 @@ fn file_uri_for_path(path: &Path) -> String {
     uri
 }
 
-/// Body for a FileManager1 `ShowItems`/`ShowFolders` call: the URIs and
-/// an empty startup-notification id (valid per the freedesktop spec;
-/// the app has no startup-id to hand off).
+/// FileManager1 `ShowItems`/`ShowFolders` body: the URIs and an
+/// empty startup-notification id (valid; the app has none).
 #[cfg(target_os = "linux")]
 fn filemanager1_call_args(uris: &[String]) -> (Vec<String>, String) {
     (uris.to_vec(), String::new())
 }
 
-/// Argument vector for `xdg-open`: just the path. `xdg-open` takes a
-/// plain path (not a `file://` URI) and dispatches to the default
-/// handler for directories.
+/// `xdg-open` argument: the plain path, not a `file://` URI.
 #[cfg(target_os = "linux")]
 fn xdg_open_args(path: &Path) -> Vec<std::ffi::OsString> {
     vec![path.as_os_str().to_os_string()]
@@ -703,15 +701,24 @@ fn bounded_filemanager1_call(method: &str, uris: Vec<String>) -> Result<(), Stri
     })
 }
 
-/// Spawn `xdg-open` fire-and-forget (no `wait` — the handler detaches
-/// and returns immediately; only the launch itself is checked).
+/// Spawn `xdg-open` fire-and-forget; a detached reaper waits on the
+/// child so a finished handler is not left as a zombie.
 #[cfg(target_os = "linux")]
 fn spawn_xdg_open(path: &Path) -> Result<(), String> {
-    std::process::Command::new("xdg-open")
+    let mut child = std::process::Command::new("xdg-open")
         .args(xdg_open_args(path))
         .spawn()
-        .map(|_| ())
-        .map_err(|e| format!("cannot launch xdg-open for {}: {e}", path.display()))
+        .map_err(|e| format!("cannot launch xdg-open for {}: {e}", path.display()))?;
+    if let Err(e) = std::thread::Builder::new()
+        .name("xdg-open-reaper".to_owned())
+        .spawn(move || {
+            let _ = child.wait();
+        })
+    {
+        // No reaper: still better than blocking the caller on `wait`.
+        eprintln!("WARN: xdg-open reaper spawn failed: {e}");
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "linux")]
@@ -747,11 +754,9 @@ fn open_dir_in_explorer(path: &Path) -> Result<(), String> {
     }
 }
 
-/// Run `op` on a detached worker thread, waiting at most `timeout`.
-/// Same shape as `commands::clipboard::run_with_timeout` (duplicated
-/// here rather than shared so the clipboard piece stays untouched);
-/// a stuck `op` yields a timeout error instead of blocking the caller,
-/// and the worker is left detached until `op` returns on its own.
+/// Run `op` on a detached worker thread, waiting at most `timeout`
+/// (duplicated from `commands::clipboard`); a stuck `op` yields a
+/// timeout error and the worker detaches until it returns.
 #[cfg(target_os = "linux")]
 fn run_with_timeout<T, F>(timeout: Duration, op: F) -> Result<T, String>
 where
@@ -807,7 +812,10 @@ mod linux_tests {
         assert_eq!(reveal_parent_dir(Path::new("/file.txt")), Path::new("/"));
         assert_eq!(
             filemanager1_call_args(&["file:///a".to_owned(), "file:///b".to_owned()]),
-            (vec!["file:///a".to_owned(), "file:///b".to_owned()], String::new())
+            (
+                vec!["file:///a".to_owned(), "file:///b".to_owned()],
+                String::new()
+            )
         );
         assert_eq!(
             xdg_open_args(Path::new("/home/chm/dir")),
@@ -818,10 +826,18 @@ mod linux_tests {
     #[test]
     fn force_fallback_env_and_backend_selection() {
         assert!(!force_xdg_fallback_from_env_value(None));
-        assert!(!force_xdg_fallback_from_env_value(Some(std::ffi::OsStr::new(""))));
-        assert!(!force_xdg_fallback_from_env_value(Some(std::ffi::OsStr::new("0"))));
-        assert!(force_xdg_fallback_from_env_value(Some(std::ffi::OsStr::new("1"))));
-        assert!(force_xdg_fallback_from_env_value(Some(std::ffi::OsStr::new("true"))));
+        assert!(!force_xdg_fallback_from_env_value(Some(
+            std::ffi::OsStr::new("")
+        )));
+        assert!(!force_xdg_fallback_from_env_value(Some(
+            std::ffi::OsStr::new("0")
+        )));
+        assert!(force_xdg_fallback_from_env_value(Some(
+            std::ffi::OsStr::new("1")
+        )));
+        assert!(force_xdg_fallback_from_env_value(Some(
+            std::ffi::OsStr::new("true")
+        )));
         assert_eq!(
             file_manager_backend(false),
             FileManagerBackend::FileManager1
@@ -851,7 +867,11 @@ mod linux_tests {
         });
         assert!(result.is_err(), "{result:?}");
         assert!(result.unwrap_err().contains("timed out"));
-        assert!(started.elapsed() < Duration::from_millis(250), "{:?}", started.elapsed());
+        assert!(
+            started.elapsed() < Duration::from_millis(250),
+            "{:?}",
+            started.elapsed()
+        );
     }
 }
 
@@ -865,35 +885,103 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("sample.txt");
 
-        // Write into a not-yet-existing subdirectory (parent creation guard).
         let nested = dir.join("sub").join("deep").join("sample.txt");
         let res = write_text_file_impl(nested.to_string_lossy().into_owned(), "hello".into());
         assert_eq!(res["success"], true, "{res}");
 
-        let res = read_text_file(nested.to_string_lossy().into_owned());
+        let res = read_text_file_inner(&nested.to_string_lossy());
         assert_eq!(res["success"], true, "{res}");
         assert_eq!(res["content"], "hello");
 
-        // Overwrite truncates.
         write_text_file_impl(path.to_string_lossy().into_owned(), "old content".into());
         write_text_file_impl(path.to_string_lossy().into_owned(), "new".into());
-        let res = read_text_file(path.to_string_lossy().into_owned());
+        let res = read_text_file_inner(&path.to_string_lossy());
         assert_eq!(res["content"], "new");
 
-        // Guards: empty path, missing file, directory.
-        assert_eq!(read_text_file("  ".to_string())["success"], false);
-        assert_eq!(write_text_file_impl(String::new(), "x".into())["success"], false);
+        assert_eq!(read_text_file_inner("  ")["success"], false);
+        assert_eq!(
+            write_text_file_impl(String::new(), "x".into())["success"],
+            false
+        );
         let missing = dir.join("nope.txt");
-        assert_eq!(read_text_file(missing.to_string_lossy().into_owned())["success"], false);
-        assert_eq!(read_text_file(dir.to_string_lossy().into_owned())["success"], false);
+        assert_eq!(
+            read_text_file_inner(&missing.to_string_lossy())["success"],
+            false
+        );
+        assert_eq!(
+            read_text_file_inner(&dir.to_string_lossy())["success"],
+            false
+        );
 
         std::fs::remove_dir_all(&dir).ok();
     }
 
-    /// F15: the path guard only. The spawn itself is deliberately not
-    /// tested — `cargo test` must not open real Explorer windows, and
-    /// explorer.exe exits non-zero even on success, so there is no
-    /// reliable exit status to assert on anyway.
+    #[test]
+    fn write_guards_cap_dir_and_spaced_names() {
+        let dir = std::env::temp_dir().join(format!(
+            "fs-guards-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("sample.txt");
+        let big = "x".repeat((MAX_FILE_SIZE + 1) as usize);
+        assert_eq!(
+            write_text_file_impl(path.to_string_lossy().into_owned(), big)["success"],
+            false
+        );
+        assert!(!path.exists());
+        assert_eq!(
+            write_text_file_impl(dir.to_string_lossy().into_owned(), "x".into())["success"],
+            false
+        );
+        let spaced = dir.join(" spaced name.txt ");
+        assert_eq!(
+            write_text_file_impl(spaced.to_string_lossy().into_owned(), "ok".into())["success"],
+            true
+        );
+        let res = read_text_file_inner(&spaced.to_string_lossy());
+        assert_eq!(res["content"], "ok", "{res}");
+        assert!(file_mtime_ms(&spaced.to_string_lossy()).unwrap() > 0);
+        let leftovers: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.contains("flexterm-tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_rejects_symlink_target() {
+        let dir = std::env::temp_dir().join(format!(
+            "fs-symlink-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("target.txt");
+        std::fs::write(&target, "original").unwrap();
+        let link = dir.join("link.txt");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert_eq!(
+            write_text_file_impl(link.to_string_lossy().into_owned(), "hacked".into())["success"],
+            false
+        );
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "original");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Path guard only; the spawn is untestable (`cargo test` must not
+    /// open real Explorer windows, and it exits non-zero on success).
     #[test]
     fn reveal_path_guard() {
         let dir = std::env::temp_dir().join(format!("f15-reveal-{}", std::process::id()));
@@ -901,9 +989,7 @@ mod tests {
         let file = dir.join("sample.txt");
         std::fs::write(&file, "x").unwrap();
 
-        // Existing regular file passes.
         assert!(validate_reveal_path(&file.to_string_lossy()).is_ok());
-        // Guards: empty/whitespace, missing file, directory.
         assert!(validate_reveal_path("").is_err());
         assert!(validate_reveal_path("   ").is_err());
         let missing = dir.join("nope.txt");
@@ -913,10 +999,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
-    /// `open_path_in_explorer`: the directory guard only. The launch itself
-    /// is deliberately not tested — `cargo test` must not open real
-    /// Explorer windows, and explorer.exe exits non-zero even on success,
-    /// so there is no reliable exit status to assert on anyway.
+    /// Directory guard only; the launch is untestable for the same
+    /// reason as the reveal guard above.
     #[test]
     fn explorer_dir_path_guard() {
         let dir = std::env::temp_dir().join(format!("f17-explorer-{}", std::process::id()));
@@ -924,10 +1008,7 @@ mod tests {
         let file = dir.join("sample.txt");
         std::fs::write(&file, "x").unwrap();
 
-        // Existing directory passes.
         assert!(validate_explorer_dir_path(&dir.to_string_lossy()).is_ok());
-        // Guards: empty/whitespace, missing path, regular file, and a
-        // Linux-style WSL cwd (not a Windows directory).
         assert!(validate_explorer_dir_path("").is_err());
         assert!(validate_explorer_dir_path("   ").is_err());
         let missing = dir.join("nope");
@@ -938,10 +1019,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
-    /// Explorer parameter form: forward slashes (what the cwd sources
-    /// emit) become backslashes, backslashes pass through untouched, and
-    /// a forward-slash UNC becomes a real UNC. No spawn — the launch
-    /// behaviour itself was verified live against ShellExecuteW.
+    /// Forward slashes become backslashes; a forward-slash UNC becomes
+    /// a real UNC. No spawn.
     #[test]
     fn explorer_param_path_normalises_separators() {
         assert_eq!(
@@ -956,17 +1035,13 @@ mod tests {
             explorer_param_path(Path::new("//server/share/dir")),
             r"\\server\share\dir"
         );
-        // Mixed separators, as a hand-joined path might produce.
         assert_eq!(
             explorer_param_path(Path::new("C:/Users\\chm2")),
             r"C:\Users\chm2"
         );
     }
 
-    /// F14: the mtime read + guards. The change *comparison* itself is pure
-    /// renderer logic (`src/platform/fileChangeDetection.js`, unit-tested
-    /// there); here we only verify the command returns a plausible mtime, that
-    /// it tracks a real mtime change, and that the guards hold.
+    /// Mtime read + guards (the comparison is renderer logic).
     #[test]
     fn file_mtime_guard_and_change() {
         let dir = std::env::temp_dir().join(format!("f14-mtime-{}", std::process::id()));
@@ -974,15 +1049,11 @@ mod tests {
         let file = dir.join("sample.txt");
         std::fs::write(&file, "x").unwrap();
 
-        // Existing regular file → success with a positive mtime.
         let res = get_file_mtime(file.to_string_lossy().into_owned());
         assert_eq!(res["success"], true, "{res}");
         let ms = res["mtimeMs"].as_u64().expect("mtimeMs is a number");
         assert!(ms > 0, "mtime should be positive, got {ms}");
 
-        // Setting a known mtime must be reflected — proves we read the real
-        // mtime, not a constant. `set_modified` touches only the modified time
-        // (created/access are left untouched).
         let known = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000);
         // `set_modified` needs write access (Win32 SetFileTime requires
         // FILE_WRITE_ATTRIBUTES), so open the handle for writing, not reading.
@@ -992,17 +1063,22 @@ mod tests {
         assert_eq!(res2["success"], true, "{res2}");
         assert_eq!(res2["mtimeMs"].as_u64(), Some(1_000_000));
 
-        // Guards: empty/whitespace, missing file, directory.
         assert_eq!(get_file_mtime(String::new())["success"], false);
         assert_eq!(get_file_mtime("  ".to_string())["success"], false);
         let missing = dir.join("nope.txt");
-        assert_eq!(get_file_mtime(missing.to_string_lossy().into_owned())["success"], false);
-        assert_eq!(get_file_mtime(dir.to_string_lossy().into_owned())["success"], false);
+        assert_eq!(
+            get_file_mtime(missing.to_string_lossy().into_owned())["success"],
+            false
+        );
+        assert_eq!(
+            get_file_mtime(dir.to_string_lossy().into_owned())["success"],
+            false
+        );
 
         std::fs::remove_dir_all(&dir).ok();
     }
 
-    // ── Issue #55: FileMtimeWatcher ─────────────────────────────────────────
+    // FileMtimeWatcher
 
     fn mtime_test_dir(tag: &str) -> std::path::PathBuf {
         let nanos = std::time::SystemTime::now()
@@ -1033,7 +1109,6 @@ mod tests {
         let watcher = FileMtimeWatcher::new();
 
         assert_eq!(watcher.subscribe(&path), Ok(Some(1_000_000)));
-        // Second subscriber: refcount only; baseline is not reset.
         assert_eq!(watcher.subscribe(&path), Ok(Some(1_000_000)));
         assert_eq!(watcher.len(), 1);
         assert!(watcher.poll_once(&|p| file_mtime_ms(p)).is_empty());
@@ -1066,7 +1141,6 @@ mod tests {
         assert_eq!(watcher.len(), 0, "last unsubscribe removes the entry");
         set_file_mtime(&file, 4_000);
         assert!(watcher.poll_once(&|p| file_mtime_ms(p)).is_empty());
-        // Idempotent: unknown/empty unsubscribes are no-ops.
         watcher.unsubscribe(&path);
         watcher.unsubscribe("");
         assert!(watcher.subscribe("").is_err());
@@ -1163,13 +1237,9 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
-    /// Regression (re-verification of #55): a poll pass snapshots
-    /// entries, then stats outside the lock. If the path is
-    /// unsubscribed (last ref) and re-subscribed mid-pass, the new
-    /// entry baselines on the *current* mtime; the old pass's stale
-    /// observation must be dropped, not emitted as a false external
-    /// change. The stat closure runs between snapshot and apply, so
-    /// the interleaving is deterministic, not a timing bet.
+    /// Regression: a mid-pass unsubscribe+resubscribe must not receive
+    /// the old pass's stale observation. The stat closure runs between
+    /// snapshot and apply, so the interleaving is deterministic.
     #[test]
     fn file_mtime_watcher_drops_stale_observation_after_resubscribe_mid_poll() {
         let dir = mtime_test_dir("resubscribe");
@@ -1180,7 +1250,6 @@ mod tests {
         let watcher = FileMtimeWatcher::new();
         assert_eq!(watcher.subscribe(&path), Ok(Some(1_000_000)));
 
-        // External change on disk, not yet seen by any poll.
         set_file_mtime(&file, 2_000);
 
         let path_for_stat = path.clone();
@@ -1196,7 +1265,6 @@ mod tests {
                     "resubscribe must baseline on the current mtime"
                 );
             }
-            // The stale observation this pass was built from.
             Ok(1_000_000)
         });
         assert!(
@@ -1204,8 +1272,6 @@ mod tests {
             "stale observation must not emit: {changes:?}"
         );
 
-        // The new entry's baseline is current, so a real-stat pass is
-        // also quiet; a later real change still emits exactly once.
         assert!(watcher.poll_once(&|p| file_mtime_ms(p)).is_empty());
         set_file_mtime(&file, 3_000);
         assert_eq!(

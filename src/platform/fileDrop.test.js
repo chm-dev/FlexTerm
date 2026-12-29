@@ -1,7 +1,5 @@
-// Unit tests for the file-drop helpers (dragging a text file from Explorer
-// onto the layout). Pure logic only — `text/uri-list` parsing, the 10 MiB
-// size gate, the binary/read-error classification, the file-name extract, and
-// the byte-read fallback's UTF-8 decode (the binary gate).
+// File-drop helpers: uri-list parsing, 10 MiB gate, binary/read-error
+// classification, name extract, UTF-8 decode gate.
 
 import { describe, it, expect } from 'vitest';
 import {

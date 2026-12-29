@@ -1,8 +1,7 @@
-// P9: unit tests for the settings merge/normalisation (plan §7 polish table).
-// Pure functions only — the React provider is exercised through these.
+// Settings merge/normalisation (pure; provider exercised through these).
 
 import { describe, it, expect } from 'vitest';
-import { DEFAULT_SETTINGS, mergeSettings } from './settings';
+import { DEFAULT_SETTINGS, defaultsPatch, mergeSettings, normalizeSettings } from './settings';
 import { DEFAULT_SHORTCUTS } from './shortcuts';
 
 describe('mergeSettings', () => {
@@ -21,7 +20,7 @@ describe('mergeSettings', () => {
     expect(prev.fontSize).toBe(14); // prev not mutated
   });
 
-  it('defaults disabledShells to [] (issue #34: all shells enabled)', () => {
+  it('defaults disabledShells to [] (all shells enabled)', () => {
     expect(DEFAULT_SETTINGS.disabledShells).toEqual([]);
     // A stored document from before the field existed merges onto defaults.
     const next = mergeSettings(undefined, { fontSize: 18 });
@@ -33,7 +32,7 @@ describe('mergeSettings', () => {
     expect(DEFAULT_SETTINGS.disabledShells).toEqual([]); // defaults untouched
   });
 
-  it('defaults saveHistoryAuto to false (#56) and merges a patch', () => {
+  it('defaults saveHistoryAuto to false and merges a patch', () => {
     expect(DEFAULT_SETTINGS.saveHistoryAuto).toBe(false);
     // A stored document from before the field existed merges onto
     // the Disabled default.
@@ -42,7 +41,7 @@ describe('mergeSettings', () => {
     expect(DEFAULT_SETTINGS.saveHistoryAuto).toBe(false); // defaults untouched
   });
 
-  it('merges F12 quake keys and the editorMinimap key', () => {
+  it('merges quake keys and the editorMinimap key', () => {
     const next = mergeSettings(DEFAULT_SETTINGS, {
       editorMinimap: false,
       quakeEdge: 'bottom',
@@ -65,10 +64,68 @@ describe('mergeSettings', () => {
     expect(DEFAULT_SHORTCUTS.toggleTopBar).toBe('ctrl+t'); // global defaults untouched
   });
 
+});
+
+describe('defaultsPatch (reset to defaults)', () => {
+  it('covers the complete DEFAULT_SETTINGS shape, including editorMinimap', () => {
+    const patch = defaultsPatch();
+    for (const key of Object.keys(DEFAULT_SETTINGS)) {
+      if (key === 'schemaVersion' || key === 'quakeShortcut') continue;
+      expect(patch[key]).toEqual(DEFAULT_SETTINGS[key]);
+    }
+    expect(patch.editorMinimap).toBe(true);
+  });
+
+  it('excludes backend-managed schemaVersion and quakeShortcut', () => {
+    const patch = defaultsPatch();
+    expect('schemaVersion' in patch).toBe(false);
+    expect('quakeShortcut' in patch).toBe(false);
+  });
+
+  it('returns a fresh shortcuts copy', () => {
+    const patch = defaultsPatch();
+    expect(patch.shortcuts).toEqual(DEFAULT_SETTINGS.shortcuts);
+    expect(patch.shortcuts).not.toBe(DEFAULT_SETTINGS.shortcuts);
+  });
+});
+
+describe('mergeSettings (continued)', () => {
   it('does not mutate prev', () => {
     const prev = { ...DEFAULT_SETTINGS, shortcuts: { ...DEFAULT_SHORTCUTS } };
     const snapshot = JSON.stringify(prev);
     mergeSettings(prev, { shortcuts: { paste: 'ctrl+shift+v' }, fontSize: 20 });
     expect(JSON.stringify(prev)).toBe(snapshot);
+  });
+});
+describe('normalizeSettings (authoritative replace)', () => {
+  it('replaces state instead of merging: optimistic-only shortcuts do not survive', () => {
+    // Simulates a failed patch that optimistically set a shortcut the
+    // persisted document does not carry; the re-read must win wholesale.
+    const backendDoc = { ...DEFAULT_SETTINGS, shortcuts: { ...DEFAULT_SHORTCUTS } };
+    delete backendDoc.shortcuts.closeTab;
+    const normalized = normalizeSettings(backendDoc);
+    // Missing binding is filled from defaults, not left as the optimistic value.
+    expect(normalized.shortcuts.closeTab).toBe(DEFAULT_SHORTCUTS.closeTab);
+    expect(normalized).not.toBe(backendDoc);
+  });
+
+  it('fills missing top-level keys from defaults', () => {
+    const normalized = normalizeSettings({ theme: 'dark' });
+    expect(normalized.theme).toBe('dark');
+    expect(normalized.fontSize).toBe(DEFAULT_SETTINGS.fontSize);
+    expect(normalized.editorMinimap).toBe(true);
+  });
+
+  it('returns defaults for a missing document', () => {
+    expect(normalizeSettings(undefined)).toEqual(DEFAULT_SETTINGS);
+    expect(normalizeSettings(null)).toEqual(DEFAULT_SETTINGS);
+  });
+
+  it('does not mutate the backend document or the defaults', () => {
+    const doc = { theme: 'dark', shortcuts: { paste: 'ctrl+shift+v' } };
+    const snapshot = JSON.stringify(doc);
+    normalizeSettings(doc);
+    expect(JSON.stringify(doc)).toBe(snapshot);
+    expect(DEFAULT_SETTINGS.theme).toBe('default');
   });
 });

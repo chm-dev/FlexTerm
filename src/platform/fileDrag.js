@@ -1,48 +1,18 @@
-// Native (Tauri) file drag-and-drop onto the layout — the mirrored-drag
-// state machine behind `tauri://drag-enter` / `drag-over` / `drag-drop` /
-// `drag-leave` (App.jsx wires the events; this module owns the decisions).
-//
-// Why a state machine: the OS drag emits no DOM mouse events, so the drag is
-// mirrored into FlexLayout's mouse-based drag engine by synthesising
-// mousemove/mouseup at the OS cursor position. The previous implementation
-// `await`ed the file read before starting the mirrored drag, so any drop
-// released before the IPC resolved was dropped on the floor (the ~1-in-10–15
-// flakiness in #42), and a `mouseup` with no preceding `mousemove` took
-// FlexLayout's cancel path (no `dropInfo`, no `addNode`).
-//
-// This controller therefore starts the mirrored drag *synchronously* on
-// drag-enter with an optimistic, language-only editor state and starts the
-// file read in parallel. The read is a validation gate only: the editor does
-// its own mount read for file-backed tabs (see EditorComponent's Bug 11 /
-// Bug 9 handling), so the controller never seeds `content` — seeding
-// `content: ''` would suppress that mount read and a late content update
-// would be ignored for file-backed tabs. A read failure cancels the drag
-// (pre-drop) or removes the just-added tab (post-drop), toasts, and cleans
-// up the optimistic state.
-//
-// Sessions are per-drag objects, not a single "active" flag: a read that
-// settles after its drag was dropped, left, or superseded is judged against
-// that session's own phase, so a stale read can never toast, delete, or
-// clean up a newer drag's tab. `primed` tracks whether any synthesised
-// `mousemove` has ever crossed FlexLayout's 5px-from-origin threshold
-// (`addTabWithDragAndDrop` starts at `_startX/_startY = 0`, `_dragging =
-// false`); a drop that never primed the drag first gets a guaranteed
-// threshold-crossing move, then the exact drop move, then `mouseup`.
-//
-// All DOM / IPC / React work goes through injected adapters, so the whole
-// lifecycle is unit-testable with fakes (fileDrag.test.js).
+// Mirrored-drag state machine for `tauri://drag-*`: the OS drag emits no
+// DOM mouse events, so FlexLayout is driven by synthesised moves.
+// Drag starts synchronously on enter with a language-only state; the file
+// read runs in parallel as a validation gate only (the editor owns its
+// mount read — seeding `content` would suppress it). Per-drag sessions
+// keep stale reads from touching a newer drag.
 
 import { classifyReadError, fileBaseName } from './fileDrop';
 import { languageForFileName } from './editorLanguage';
 
-// FlexLayout's drag threshold (DragDrop._onMouseMove): a `mousemove` only
-// starts the drag when it is more than 5px from the start position. With
-// `addTabWithDragAndDrop(undefined, ...)` the start position is (0, 0).
+// FlexLayout drag threshold: `mousemove` starts the drag only >5px from
+// origin (0,0 for `addTabWithDragAndDrop(undefined, …)`).
 export const DRAG_THRESHOLD_PX = 5;
 
-// Convert a Tauri drag payload position (physical px) to viewport CSS px
-// for FlexLayout, which subtracts the layout rect itself. Returns undefined
-// for a missing position.
+// Physical px → viewport CSS px; undefined for a missing position.
 export function toCssPosition(position, devicePixelRatio = 1) {
   if (!position || typeof position.x !== 'number' || typeof position.y !== 'number') {
     return undefined;
@@ -51,8 +21,7 @@ export function toCssPosition(position, devicePixelRatio = 1) {
   return { x: position.x / dpr, y: position.y / dpr };
 }
 
-// True when a move from `start` to `position` crosses FlexLayout's threshold
-// and therefore flips its `_dragging` flag.
+// True when the move crosses the threshold (flips `_dragging`).
 export function exceedsDragThreshold(position, startPosition = { x: 0, y: 0 }) {
   if (!position || !startPosition) return false;
   return (
@@ -61,11 +30,7 @@ export function exceedsDragThreshold(position, startPosition = { x: 0, y: 0 }) {
   );
 }
 
-// A position guaranteed to cross the threshold from the (0, 0) origin of an
-// `addTabWithDragAndDrop(undefined, ...)` drag, kept near the drop so the
-// transient drop target it computes is close to the real one (the exact
-// drop-position move immediately follows and recomputes it). Client
-// coordinates are non-negative, so `max(pos + 6, 6)` is always > 5.
+// Guaranteed threshold-crossing position near the drop (exact move follows).
 export function primePosition(position) {
   return {
     x: Math.max(position.x + 6, DRAG_THRESHOLD_PX + 1),
@@ -73,13 +38,8 @@ export function primePosition(position) {
   };
 }
 
-// Tear a mirrored drag down via FlexLayout's private `_onDragCancel`, but
-// only while the engine says a drag is actually in progress. Both terminal
-// paths (`_onMouseUp` and `_onDragCancel` itself) set `_active = false` and
-// `hideGlass()` clears `_rootElement`; an unguarded second call dereferences
-// `undefined` (`this._rootElement.removeEventListener` — the #42 TypeError,
-// via `_onDragLeave` and via App's post-drop `drag-leave`). Returns true when
-// the cancel was dispatched.
+// Guarded `_onDragCancel`: a second call after `_onMouseUp` dereferences
+// the cleared `_rootElement`. Only cancel while actually active.
 export function cancelMirroredDrag(dragDrop) {
   if (!dragDrop || typeof dragDrop.isActive !== 'function' || !dragDrop.isActive()) {
     return false;
@@ -92,20 +52,9 @@ export function cancelMirroredDrag(dragDrop) {
   }
 }
 
-// FlexLayout's glass pane listens for HTML5 drag events too. WebKitGTK still
-// delivers DOM drag events for an OS file drag, and those interleave with the
-// mirrored drag:
-//  - `addTabWithDragAndDrop(undefined, …)` never seeds DragDrop._dragDepth,
-//    so a DOM `dragleave` on the glass can drive `_onDragLeave` to
-//    `_onDragCancel` and silently cancel the mirrored drag *before* Tauri's
-//    `drag-drop` arrives (a failed drop with no console output);
-//  - when Tauri's drop wins instead, the same delayed `dragleave` runs after
-//    `hideGlass()` cleared `_rootElement`, throwing
-//    `this._rootElement.removeEventListener` (the #42 error on success).
-// The native mirror does not need FlexLayout's HTML5 handlers: Tauri drives
-// it through `drag-enter`/`drag-over`/`drag-drop` and synthesized mouse
-// events. Remove those three listeners from the glass and install one guard
-// that only prevents WebKit's default drag/drop behaviour (navigation).
+// WebKitGTK DOM drag events interleave with the mirror and can cancel it
+// or throw after `hideGlass()`. Remove FlexLayout's HTML5 handlers; keep
+// only a preventDefault guard against WebKit navigation.
 const guardedGlassPanes = new WeakSet();
 const preventDefaultDragHandler = (event) => {
   if (event.type === 'dragenter' || event.type === 'dragover' || event.type === 'drop') {
@@ -129,17 +78,9 @@ export function suppressGlassDomDrag(dragDrop) {
   return true;
 }
 
-// Create the drag controller. Adapters (all supplied by App.jsx):
-//   readTextFile(path)            -> Promise<{ success, content?, error? }> (may throw)
-//   allocateEditorId()            -> string, synchronously unique (ref counter)
-//   seedEditorState(editorId, path)   language-only optimistic editor state
-//   removeEditorState(editorId)
-//   startDrag(json, onDrop)       -> boolean (false = layout not mounted)
-//   synthesize(type, x, y)        dispatch a synthetic document MouseEvent
-//   cancelDrag()                  guarded cancelMirroredDrag(DragDrop.instance)
-//   deleteTab(editorId)           remove a tab already added by the drop
-//   toast(name, detail)
-//   requestFocus(editorId)
+// Adapters supplied by App.jsx: readTextFile, allocateEditorId,
+// seedEditorState, removeEditorState, startDrag, synthesize, cancelDrag,
+// deleteTab, toast, requestFocus.
 export function createNativeFileDragController(deps) {
   const {
     readTextFile,
@@ -154,22 +95,16 @@ export function createNativeFileDragController(deps) {
     requestFocus,
   } = deps;
 
-  // The most recently begun session. Sessions that already dropped a tab
-  // stay reachable through their captured read closure until the read
-  // settles; only a still-dragging session is superseded by a new enter.
+  // Most recent session; dropped sessions stay reachable via their read
+  // closure until it settles. Only a still-dragging one is superseded.
   let current = null;
 
   const clearCurrent = (session) => {
     if (current === session) current = null;
   };
 
-  // End a still-dragging session without adding a tab: drop the optimistic
-  // state and (optionally) tear the mirrored drag down. The session is
-  // closed *before* cancelDrag so a re-entrant onDrop from the cancel path
-  // sees an ended phase and is ignored.
+  // Close before cancelDrag so a re-entrant onDrop sees an ended phase.
   const endDraggingSession = (session, { cancel = false } = {}) => {
-    // 'dropping' is the synchronous mouseup dispatch: onDrop may fire (or
-    // the drop may resolve with no dropInfo) mid-dispatch.
     if (session.phase !== 'dragging' && session.phase !== 'dropping') return;
     session.phase = 'ended';
     clearCurrent(session);
@@ -188,8 +123,7 @@ export function createNativeFileDragController(deps) {
       removeEditorState(session.editorId);
       toast(fileBaseName(session.path), classifyReadError(error));
     }
-    // 'ended' / 'dropping' / 'closed': the drag already resolved without a
-    // tab, or the session already settled — a late failure changes nothing.
+    // Other phases: already resolved/settled — a late failure is a no-op.
   };
 
   const settleRead = (session, res) => {
@@ -197,9 +131,7 @@ export function createNativeFileDragController(deps) {
       failRead(session, res?.error);
       return;
     }
-    // Read gate passed. While dragging, nothing to do — the drop still has
-    // to land. After a drop the editor's own mount read owns the content;
-    // this session is done.
+    // Gate passed; after a drop the editor's mount read owns content.
     if (session.phase === 'added') {
       session.phase = 'closed';
       clearCurrent(session);
@@ -213,15 +145,12 @@ export function createNativeFileDragController(deps) {
   };
 
   return {
-    // Synchronous: start the mirrored drag and the file read in the same
-    // tick, so a fast drop is never lost waiting for the IPC.
+    // Same tick for drag + read, so a fast drop is never lost to IPC.
     handleEnter({ paths, position } = {}) {
       if (!paths || paths.length === 0) return false;
       const path = paths[0];
       if (current?.phase === 'dragging') {
-        // Rapid re-enter before any leave/drop: tear the previous drag down
-        // rather than letting startDrag early-return on its still-active
-        // `_dragging` flag.
+        // Re-enter: tear down, else startDrag early-returns on `_dragging`.
         endDraggingSession(current, { cancel: true });
       }
       const editorId = allocateEditorId();
@@ -238,7 +167,6 @@ export function createNativeFileDragController(deps) {
           name: fileBaseName(path),
           component: 'editor',
           id: editorId,
-          // F9: full path as the tab tooltip; F13: file-backed tabs are not renamed.
           helpText: path,
           enableRename: false,
           config: { filePath: path },
@@ -249,19 +177,17 @@ export function createNativeFileDragController(deps) {
             session.phase = 'added';
             requestFocus(node.getId());
           } else {
-            // Cancelled while dragging (e.g. FlexLayout's own dragleave
-            // path) — FlexLayout only calls onDrop with no node when it
-            // was dragging; a non-dragging mouseup never reaches here.
+            // No node: cancelled while dragging (non-dragging mouseups
+            // never reach onDrop).
             endDraggingSession(session);
           }
         },
       );
       if (!started) return false;
       current = session;
-      // Language-only: deliberately no `content` key (see module header).
+      // Language-only: no `content` key, or the mount read is suppressed.
       seedEditorState(editorId, path);
       if (position) move(session, position);
-      // Parallel validation read. A rejection is a failure too.
       Promise.resolve()
         .then(() => readTextFile(path))
         .then(
@@ -286,8 +212,7 @@ export function createNativeFileDragController(deps) {
         return;
       }
       session.phase = 'dropping';
-      // A mouseup before any threshold-crossing mousemove takes the cancel
-      // path with no dropInfo; prime first, then aim at the exact drop.
+      // Unprimed mouseup takes the cancel path; prime, then exact drop.
       if (!session.primed) {
         const prime = primePosition(dropPosition);
         session.primed = true;
@@ -295,10 +220,8 @@ export function createNativeFileDragController(deps) {
       }
       move(session, dropPosition);
       synthesize('mouseup', dropPosition.x, dropPosition.y);
-      // Synchronous dispatch: if onDrop ran, the phase is 'added' or
-      // 'ended'. Still 'dropping' means FlexLayout computed no dropInfo
-      // (released outside the layout) and never called onDrop — no tab was
-      // added, so drop the optimistic state now instead of stranding it.
+      // Still 'dropping' = no dropInfo (released outside layout): no tab
+      // was added, so drop the optimistic state instead of stranding it.
       if (session.phase === 'dropping') {
         session.phase = 'ended';
         clearCurrent(session);
@@ -307,9 +230,7 @@ export function createNativeFileDragController(deps) {
     },
 
     handleLeave() {
-      // Only a still-dragging session needs teardown. After a drop this is
-      // a no-op — the engine already ended (and the unguarded cancel here
-      // was a second crash path), and an 'added' session still awaits its
+      // Only a still-dragging session needs teardown; 'added' awaits its
       // validation read.
       if (current?.phase === 'dragging') {
         endDraggingSession(current, { cancel: true });
