@@ -550,29 +550,26 @@ pub fn run() {
                         WindowEvent::Focused(focused) => {
                             state.focused.store(focused, Ordering::SeqCst);
                         }
-                        WindowEvent::Resized(_) | WindowEvent::Moved(_) => {
-                            // Mid-slide geometry must not reach config:
-                            // the animation thread saves the final
-                            // position itself.
-                            if !state.quake.animating.load(Ordering::SeqCst) {
-                                if let Some(window) = app.get_webview_window(WINDOW_LABEL) {
-                                    window::bounds::save(&window, &state.config);
-                                }
+                        // Mid-slide geometry must not reach config: the
+                        // animation thread saves the final position itself.
+                        WindowEvent::Resized(_) | WindowEvent::Moved(_)
+                            if !state.quake.animating.load(Ordering::SeqCst) =>
+                        {
+                            if let Some(window) = app.get_webview_window(WINDOW_LABEL) {
+                                window::bounds::save(&window, &state.config);
                             }
                         }
-                        WindowEvent::Destroyed => {
-                            // Tauri does not exit when the last window
-                            // goes away on Windows; `window_control("close")`
-                            // relies on this — tear PTYs down and exit.
-                            if app.webview_windows().is_empty() {
-                                // Capture cwds before the shells die.
-                                capture_terminal_cwds(&state);
-                                state.terminals.close_all();
-                                // SIGKILL session survivors (Unix only).
-                                sweep_sessions(&state);
-                                state.config.flush();
-                                app.exit(0);
-                            }
+                        // Tauri does not exit when the last window goes away
+                        // on Windows; `window_control("close")` relies on this
+                        // — tear PTYs down and exit.
+                        WindowEvent::Destroyed if app.webview_windows().is_empty() => {
+                            // Capture cwds before the shells die.
+                            capture_terminal_cwds(&state);
+                            state.terminals.close_all();
+                            // SIGKILL session survivors (Unix only).
+                            sweep_sessions(&state);
+                            state.config.flush();
+                            app.exit(0);
                         }
                         _ => {}
                     }

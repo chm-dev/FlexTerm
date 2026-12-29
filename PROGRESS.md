@@ -5,6 +5,35 @@ done, key decisions, and outcomes. Consult on demand when you need the why or
 the proof — do **not** read this at session start; read `HANDOFF.md` first.
 
 ---
+## 2026-12-29 — CI green-up round 2: `collapsible_match` in the window-event handler (branch `fix/cr-59-remediation`)
+
+Run #48 (green-up commit `5ea7837`) validated the round-1 fixes — on
+both OSes: fmt (now with the rustfmt/clippy components), frontend
+tests, Rust tests, and `cargo check` all green — but **clippy failed on
+both runners**: the first-ever 1.95.0 clippy execution on this code.
+Two errors, identical on both OSes: `clippy::collapsible_match` at
+`src/lib.rs:557` and `:567` — the nested `if`s in the
+`WindowEvent::Resized|Moved` and `WindowEvent::Destroyed` match arms
+can be collapsed into match guards. The local 1.100.1 clippy does not
+flag this pattern (lint behavior differs between versions), which is
+why the local gate missed it.
+
+Fix: collapse both `if`s into arm guards (`WindowEvent::Destroyed if
+app.webview_windows().is_empty() => …`). Semantically identical — the
+`_ => {}` catch-all absorbs the guard-false case exactly like the old
+inner `if`; the "why" comments moved above the arms.
+
+Verified (local 1.100.1): fmt/check/clippy clean, plus an explicit
+`-W clippy::collapsible_match` pass over all targets clean; `cargo test`
+159/159. Note: one test run hit transient `PermissionDenied` creating
+scratch dirs under `%TEMP%` (56 failures, environment-only — CI's Rust
+tests passed on run #48; a rerun with `TEMP` inside the workspace is
+fully green). Full `npm run build` green → fresh NSIS installer from
+the final tree. Committed + pushed; run #49 is the first candidate for
+a fully green CI (1.95 clippy is still unverifiable locally — CI is
+the gate).
+
+---
 ## 2026-12-29 — CI green-up: toolchain components + Windows-only context-menu test (branch `fix/cr-59-remediation`)
 
 Triaged the first CI run on this branch (run #46, checkpoint `c859e4a`,

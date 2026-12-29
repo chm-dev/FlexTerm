@@ -16,14 +16,20 @@ is the source of truth. Read `AGENTS.md` first for workflow and rules.
   hardcoded `bash` as the reserved shell id (Windows built-ins are
   `cmd`/`powershell`/`wps`/`wsl`). Every fix is `cfg(windows)`-gated
   or platform-neutral. Details: `PROGRESS.md` (2026-12-29 entries).
-- **CI green-up — committed and pushed (follow-up commit).** The first
-  CI run on this branch (run #46) failed both jobs for reasons unrelated
-  to the compile fix: the toolchain step lacked the `rustfmt, clippy`
-  components (the new fmt/clippy gates errored "not installed"), and
-  the explorer-gate context-menu test hardcoded POSIX cwd `/tmp` +
-  Linux-only labels. Both fixed; 539 frontend tests now green on
-  Windows locally.
-- **CR #59 remediation — checkpoint `c859e4a` + the two commits above.**
+- **CI green-up — two follow-up commits, both pushed.** Run #46 failed
+  both jobs for reasons unrelated to the compile fix: the toolchain step
+  lacked the `rustfmt, clippy` components (the new fmt/clippy gates
+  errored "not installed"), and the explorer-gate context-menu test
+  hardcoded POSIX cwd `/tmp` + Linux-only labels — both fixed (`5ea7837`;
+  539 frontend tests green on Windows locally). Run #48 then cleared
+  fmt/tests/check on both OSes but failed **clippy on both runners** —
+  the first-ever 1.95.0 execution, which flags two
+  `collapsible_match` violations in the window-event handler that the
+  local 1.100.1 clippy does not. Collapsed into match guards
+  (semantically identical; `_ => {}` catch-all absorbs the guard-false
+  case). Run #49 is the first candidate for a fully green CI.
+- **CR #59 remediation — checkpoint `c859e4a` + the Windows/CI fix
+  commits above.**
   Branch `fix/cr-59-remediation` off `main` (`fda1ec7`); do **not**
   switch branches. Issue #59 stays **open**, board **In Review** —
   merging to `main` and closing #59 are gated by the user's live test
@@ -50,11 +56,11 @@ is the source of truth. Read `AGENTS.md` first for workflow and rules.
   203 cargo tests, fmt/clippy/check clean on Rust 1.101.0; full
   `npm run build` exit 0 (deb + AppImage). The Windows fixes do not
   touch Linux-compiled code.
-- **CI:** run #46 (checkpoint) failed on the two issues above. The
-  green-up push starts the first run with both fixes — and the first
-  real 1.95.0 fmt/clippy/audit execution (1.95 can't be run locally;
-  the Windows toolchain lacks the components). Triage any red gate
-  before calling Windows green.
+- **CI:** run #46 failed on the two round-1 issues; run #48 (both fixes)
+  passed fmt/tests/check on both OSes and failed only on 1.95 clippy
+  (`collapsible_match`, now fixed). 1.95 clippy/audit cannot be run
+  locally (the Windows toolchain lacks the components) — CI is the gate.
+  Triage any red gate in run #49 before calling Windows green.
 
 ## Residual risks / not live-checked
 
@@ -72,8 +78,9 @@ is the source of truth. Read `AGENTS.md` first for workflow and rules.
 
 ## Next steps
 
-1. Check the CI run on the green-up commit — triage any red gate before
-   calling Windows green.
+1. Check run #49 (the collapsible_match commit) — triage any red gate
+   before calling Windows green; clippy/audit/build on 1.95 are first
+   real executions.
 2. User verifies the Windows build: `npm run build` on the branch, or
    run the kept installer `FlexTerm_1.0.0_x64-setup.exe` (built from
    the fixed tree).
