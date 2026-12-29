@@ -236,7 +236,8 @@ pub fn augment_user_bin_path() -> Option<std::ffi::OsString> {
 /// hook reporting its directory over OSC 7, parsed by the PTY reader
 /// so a split or new tab can inherit it. Custom shells get no hook.
 /// - **pwsh/wps**: a `-Command` preamble wraps `prompt`, chaining to
-///   the user's prompt and installed after the profile loads.
+///   the user's prompt and installed after the profile loads. The hook
+///   parses as a single line: every statement must end with `; `.
 /// - **cmd**: `cmd /k` gains a `prompt` template opening with OSC 7;
 ///   an `if defined PROMPT` guard chains to a user-set `%PROMPT%`.
 /// - **wsl**: defines `__fc_osc7`, exports it and `PROMPT_COMMAND`,
@@ -254,7 +255,7 @@ const CWD_HOOK: &str = concat!(
     "[Console]::Write(\"$e]7;file:///\" + ((Get-Location).Path -replace '\\\\','/') + $b) ",
     "} catch {}; ",
     "if ($__fc_orig) { & $__fc_orig } else { \"PS $(Get-Location)> \" } ",
-    "} ",
+    "}; ",
     "function global:ft { & $env:FLEXTERM_BIN --from-inside @args } ",
 );
 
