@@ -68,14 +68,27 @@ is the source of truth. Read `AGENTS.md` first for workflow and rules.
 - Prior open items unchanged: scrollbar/CLI/`ft` live checks from
   `main`, spreadsheet formula bar/name box, parked M3/M4/M5.
 
+## CR #59 test round — results (2026-12-29)
+
+Orchestrated subagent run (one agent per test) over
+`docs/cr59-regression-test-plan.md` — full results table + sign-off
+summary in that file's Results section. Outcome: **44 PASS · 8 FAIL ·
+1 split · 1 partial · 2 user-only · 1 N/A**. Linux acceptance bar is
+**not** met; 12 findings docs in `docs/CodeReview/` (`cr59-*.md`):
+WM-close dirty-guard bypass (§1.1/1.4), Save As after failed read
+writes 0 bytes (§1.8), Ctrl+S clobbers external changes (§1.10),
+spreadsheet close discards data (§1.11), cold-start CLI drain drops
+args (§2.1/2.8), corrupt layout silently overwritten on clean quit
+(§3.1), idle reattach `seq=0` duplicates scrollback (§4.4), Electron
+migration on existing config (§5.4), UI Save As dialog trims spaces
+(§6.6), Shift+Tab escapes modals (§7.1). No source changes or commits
+were made during the run; tree holds only the plan + findings docs.
+
 ## Next steps
 
-1. User verifies the Windows build: download the run #50 NSIS artifact
-   (CI uploads it from the windows-latest job), or rebuild locally
-   with `npm run build`.
-2. User runs the tester checklist in `docs/cr59-regression-test-plan.md`,
-   highest-sensitivity sections first (editor dirty guards, CLI/tab IDs,
-   PTY, config, CSP). Back up `%APPDATA%\com.flexterm.app\` first; quit
-   any running `flexterm` (quake hotkey is fatal on double-launch).
-3. On acceptance: `fixes #59`, merge to `main`, close #59, move the
-   board item to Done.
+1. Fix the §1–§7 FAILs above (each `docs/CodeReview/cr59-*.md` has
+   repro + suspected root cause), then re-run the affected tests.
+2. User side, in parallel: Windows live test (run #50 NSIS artifact
+   or local `npm run build`), tray checks (§1.2, §6.2 tray half),
+   screen-reader announcement (§7.3), multi-monitor (§6.3).
+3. Only then: `fixes #59`, merge to `main`, close #59, board → Done.

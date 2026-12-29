@@ -5,6 +5,32 @@ done, key decisions, and outcomes. Consult on demand when you need the why or
 the proof — do **not** read this at session start; read `HANDOFF.md` first.
 
 ---
+## 2026-12-29 — CR #59 regression test round: orchestrated subagent run (branch `fix/cr-59-remediation`)
+
+Lead delegated one fresh subagent per delegatable test in
+`docs/cr59-regression-test-plan.md` (baseline + §1.1–1.11, §2.1–2.8,
+§3.1–3.3, §4.1–4.7, §5.1–5.9, §6.1–6.2, §6.4–6.10, §7.1–7.8), integrating
+results into the plan's Results log. All Linux, isolated
+`XDG_CONFIG_HOME`, live config untouched, no source changes, no commits.
+Baseline re-verified: 539/539 frontend, 203/203 cargo, fmt/clippy/check
+clean, `npm run build` exit 0 with binary+bundles from one build;
+`tauri-pilot` works on Linux (Unix socket under `$XDG_RUNTIME_DIR`).
+
+Outcome: **44 PASS · 8 FAIL · 1 split (§6.6) · 1 partial FAIL (§7.1) ·
+2 You-only · 1 N/A** — acceptance bar (§1–§7 all PASS on Linux) **not**
+met. Findings docs in `docs/CodeReview/`: WM close bypasses the dirty
+guard (§1.1/1.4), Save As after failed read writes 0 bytes (§1.8),
+Ctrl+S clobbers external changes (§1.10), spreadsheet close discards
+workbook data (§1.11), cold-start CLI drain drops args (§2.1/2.8),
+corrupt layout silently overwritten on clean quit (§3.1), idle reattach
+flushes `seq=0` duplicating scrollback (§4.4), Electron migration runs
+on existing config (§5.4), UI Save As dialog trims spaced names (§6.6),
+Shift+Tab escapes modals on WebKitGTK (§7.1). Non-blocking: §7.4 tab
+dirty dot title-only, §4.6 divider drag steals focus, §4.7 signal death
+reports code 1. Remaining user-side: tray (§1.2, §6.2), screen-reader
+announcement (§7.3), multi-monitor (§6.3), all Windows live items.
+
+---
 ## 2026-12-29 — Project-root cleanup (branch `fix/cr-59-remediation`)
 
 Removed all agent leftovers from the repo root: 29 scratch `*.log`
