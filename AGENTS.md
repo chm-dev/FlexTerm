@@ -58,6 +58,12 @@ single source of truth.
   branch) → hand over (`In review`) → on acceptance commit `fixes #N`, merge,
   close (`Done`); on rejection return to `In progress` with a comment. Use
   `Parked` only briefly to change priority/order; do not let items sit there.
+- **Manual (user-only) work:** anything only the user can verify (tray /
+  appindicator, screen-reader announcements, multi-monitor DPI, Windows
+  live paths, NSIS install/uninstall) gets the **`manual-test`** label and
+  is assigned to the user (`chm-dev`). Agent-fixable defects stay
+  unassigned. The `manual-test` label is the filter for "needs the user";
+  do not mark such items verified from CI/agent evidence alone.
 - Commit only after the user accepts the handover (unchanged — see Rules).
 
 ## Research (web search)
