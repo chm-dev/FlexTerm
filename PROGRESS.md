@@ -5,6 +5,30 @@ done, key decisions, and outcomes. Consult on demand when you need the why or
 the proof — do **not** read this at session start; read `HANDOFF.md` first.
 
 ---
+## 2026-12-29 — Audit gate first run: zbus vuln fixed via lock bump (branch `fix/cr-59-remediation`)
+
+Run #49: clippy/fmt/tests/check all green on both OSes (the
+`collapsible_match` fix worked); the newly-enabled **dependency audit**
+step then failed on both runners — the first real `cargo audit` run on
+the locked graph (488 crates): **zbus 5.19.0, RUSTSEC-2026-0724**
+("a message with an unknown header field can cut a program off from
+D-Bus", published 2026-12-26, medium 5.5; patched in 5.19.1). The four
+warnings (zbus_names/zvariant/zvariant_derive unmaintained,
+field-offset yanked) are non-fatal and allowed.
+
+Fix: `cargo update -p zbus --precise 5.19.1` — patch-level, within the
+parent's declared range (zbus enters only via the Linux-targeted D-Bus
+stack). The update also re-resolved `windows-sys` for 8 packages
+(0.61.2/0.101.0 → 0.59.0; tempfile's `getrandom` 0.4.4 → 0.3.4) — all
+within manifest-declared ranges (e.g. arboard requires `>=0.52, <0.62`),
+none yanked; zbus itself stays on 0.61.2. Verified: local
+`cargo check --all-targets --locked` green (Windows compiles
+errno/rustix/tempfile/winreg/arboard against 0.59.0) and `cargo audit`
+(exit 0, no vulnerabilities) after installing cargo-audit locally —
+the audit gate can now be checked without a CI round-trip. Linux
+compilation of zbus 5.19.1 is verified by CI's ubuntu build step.
+
+---
 ## 2026-12-29 — CI green-up round 2: `collapsible_match` in the window-event handler (branch `fix/cr-59-remediation`)
 
 Run #48 (green-up commit `5ea7837`) validated the round-1 fixes — on
