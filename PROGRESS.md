@@ -5,6 +5,22 @@ done, key decisions, and outcomes. Consult on demand when you need the why or
 the proof — do **not** read this at session start; read `HANDOFF.md` first.
 
 ---
+## 2026-12-29 — CI fully green: run #50 (branch `fix/cr-59-remediation`)
+
+Run #50 (`e56ad2a`) — first fully green run on this branch, on both
+`windows-latest` and `ubuntu-24.04`: frontend tests, Rust tests,
+`cargo check --all-targets`, rustfmt, **clippy 1.95.0**, **cargo audit**,
+npm audit (report only), and the first **build bundles** step on this
+branch (Windows NSIS + Linux deb/AppImage; artifacts uploaded). Every
+CI gate introduced during CR #59 remediation has now executed at least
+once and passed. The Windows compile issue that started this branch is
+resolved end-to-end: compile → test → lint → audit → bundle. Remaining
+gates are user-side only: live Windows test (installer
+`FlexTerm_1.0.0_x64-setup.exe` at the repo root, rebuilt from `e56ad2a`)
+and the CR #59 checklist (`docs/cr59-regression-test-plan.md`). Merge /
+close #59 / board move stay gated on user acceptance.
+
+---
 ## 2026-12-29 — Audit gate first run: zbus vuln fixed via lock bump (branch `fix/cr-59-remediation`)
 
 Run #49: clippy/fmt/tests/check all green on both OSes (the

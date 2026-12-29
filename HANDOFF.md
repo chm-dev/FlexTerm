@@ -16,20 +16,12 @@ is the source of truth. Read `AGENTS.md` first for workflow and rules.
   hardcoded `bash` as the reserved shell id (Windows built-ins are
   `cmd`/`powershell`/`wps`/`wsl`). Every fix is `cfg(windows)`-gated
   or platform-neutral. Details: `PROGRESS.md` (2026-12-29 entries).
-- **CI green-up — three follow-up commits, all pushed.** Run #46 failed
-  both jobs for reasons unrelated to the compile fix: the toolchain step
-  lacked the `rustfmt, clippy` components (the new fmt/clippy gates
-  errored "not installed"), and the explorer-gate context-menu test
-  hardcoded POSIX cwd `/tmp` + Linux-only labels — both fixed (`5ea7837`;
-  539 frontend tests green on Windows locally). Run #48 cleared
-  fmt/tests/check but failed **clippy on both runners** (first-ever 1.95.0
-  execution): two `collapsible_match` violations in the window-event
-  handler — collapsed into match guards (`145935f`). Run #49 cleared
-  clippy too but failed the **dependency audit** (first real run):
-  zbus 5.19.0 / RUSTSEC-2026-0724 (published 2026-12-26) — bumped to
-  5.19.1 in the lock (patch fix; local `cargo audit` exit 0,
-  `cargo check --locked` green). Run #50 is the first candidate for a
-  fully green CI.
+- **CI fully green — run #50 (`e56ad2a`), both OSes.** Every gate
+  passed, including the first build-bundles run (NSIS + deb/AppImage
+  artifacts uploaded). Three follow-up commits got there (`5ea7837`
+  toolchain components + explorer-gate test, `145935f` clippy
+  `collapsible_match`, `e56ad2a` zbus 5.19.1 for RUSTSEC-2026-0724);
+  full history in `PROGRESS.md` (2026-12-29 entries).
 - **CR #59 remediation — checkpoint `c859e4a` + the Windows/CI fix
   commits above.**
   Branch `fix/cr-59-remediation` off `main` (`fda1ec7`); do **not**
@@ -40,9 +32,9 @@ is the source of truth. Read `AGENTS.md` first for workflow and rules.
   (scope: consolidated-review ED/LT/CF/ST/PT/WN/FS/UI/QA remediation,
   comment-trim pass, CSP regression fix — full list in `PROGRESS.md`,
   2026-12-28 entry).
-- A built NSIS installer from the fixed tree sits at the repo root:
-  `FlexTerm_1.0.0_x64-setup.exe` (untracked test artifact — do not
-  commit; delete after testing).
+- A built NSIS installer from the final tree (`e56ad2a`) sits at the
+  repo root: `FlexTerm_1.0.0_x64-setup.exe` (untracked test artifact —
+  do not commit; delete after testing).
 
 ## Verification
 
@@ -58,12 +50,10 @@ is the source of truth. Read `AGENTS.md` first for workflow and rules.
   203 cargo tests, fmt/clippy/check clean on Rust 1.101.0; full
   `npm run build` exit 0 (deb + AppImage). The Windows fixes do not
   touch Linux-compiled code.
-- **CI:** run #46 → round-1 issues; run #48 → 1.95 clippy
-  (`collapsible_match`); run #49 → dependency audit (zbus, now bumped).
-  Each gate has now actually executed at least once; 1.95 clippy still
-  can't run locally (the Windows toolchain lacks the components), but
-  cargo-audit now can (installed locally, exit 0 on the current lock).
-  Triage any red gate in run #50 before calling Windows green.
+- **CI:** run #50 fully green on both OSes — every gate, including the
+  first build + audit executions. 1.95 clippy still can't run locally
+  (the Windows toolchain lacks the components); cargo-audit now can
+  (installed locally, exit 0 on the current lock).
 
 ## Residual risks / not live-checked
 
@@ -81,15 +71,12 @@ is the source of truth. Read `AGENTS.md` first for workflow and rules.
 
 ## Next steps
 
-1. Check run #50 (the zbus lock bump) — triage any red gate before
-   calling Windows green; the build/audit/upload steps run for the first
-   time once the audit passes.
-2. User verifies the Windows build: `npm run build` on the branch, or
-   run the kept installer `FlexTerm_1.0.0_x64-setup.exe` (built from
-   the fixed tree).
-3. User runs the tester checklist in `docs/cr59-regression-test-plan.md`,
+1. User verifies the Windows build: run the kept installer
+   `FlexTerm_1.0.0_x64-setup.exe` (built from `e56ad2a`), or download
+   the run #50 artifacts.
+2. User runs the tester checklist in `docs/cr59-regression-test-plan.md`,
    highest-sensitivity sections first (editor dirty guards, CLI/tab IDs,
    PTY, config, CSP). Back up `%APPDATA%\com.flexterm.app\` first; quit
    any running `flexterm` (quake hotkey is fatal on double-launch).
-4. On acceptance: `fixes #59`, merge to `main`, close #59, move the
+3. On acceptance: `fixes #59`, merge to `main`, close #59, move the
    board item to Done.
