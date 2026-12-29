@@ -2,6 +2,7 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
 import { render, fireEvent, act, cleanup } from '@testing-library/react';
+import { openCurrentPathLabel } from '../platform/explorerPath';
 
 // --- xterm stand-ins -------------------------------------------------------
 // Terminal records open/write/dispose calls; FitAddon applies the dims the
@@ -362,14 +363,17 @@ describe('TerminalComponent context-menu keyboard navigation', () => {
   });
 
   it('does not steal arrow-key focus when the explorer gate resolves', async () => {
-    installApi({ getTerminalCwd: vi.fn(async () => ({ success: true, cwd: '/tmp' })) });
+    // The gate's cwd must pass this host platform's openability rule
+    // (win32 accepts drive/UNC only), and the label is platform-specific.
+    const cwd = process.platform === 'win32' ? 'C:\\dev\\AI' : '/tmp';
+    installApi({ getTerminalCwd: vi.fn(async () => ({ success: true, cwd })) });
     const { container } = renderTerminal('t-menu-async');
     openContextMenu(container);
     fireEvent.keyDown(document.activeElement, { key: 'ArrowDown' });
     expect(document.activeElement).toBe(menuItem(container, 'Search in terminal'));
     await flush();
     expect(document.activeElement).toBe(menuItem(container, 'Search in terminal'));
-    expect(menuItem(container, 'Open in File Manager')?.disabled ?? menuItem(container, 'Open in Explorer')?.disabled).toBe(false);
+    expect(menuItem(container, openCurrentPathLabel())?.disabled).toBe(false);
   });
 
   it('Escape closes and restores focus to the previously focused element', async () => {

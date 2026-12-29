@@ -6,23 +6,28 @@ is the source of truth. Read `AGENTS.md` first for workflow and rules.
 
 ## Current state
 
-- **Windows compile fix done — uncommitted, awaiting user Windows
-  verification.** The user reported the app does not compile on Windows
-  (Linux fine). All failures were in Windows-only code paths that had
-  never compiled: wrong `GlobalFree` import (it lives in
-  `Win32::Foundation`, not `System::Memory`), a moved-value borrow in
-  the `quake.rs` spawn-failure path, three clippy `-D warnings`
-  violations in Windows-only code, an `unused_mut` warning, and a config
-  test that hardcoded `bash` as the reserved shell id (Windows built-ins
-  are `cmd`/`powershell`/`wps`/`wsl`). Details and verification in
-  `PROGRESS.md` (2026-12-29 Windows compile fix entry). 6 files changed;
-  every fix is `cfg(windows)`-gated or platform-neutral, so the Linux
-  state is untouched.
-- **CR #59 remediation — safety checkpoint committed and pushed.**
-  Branch `fix/cr-59-remediation` off `main` (`fda1ec7`), checkpoint
-  commit `c859e4a`; do **not** switch branches. Issue #59 stays
-  **open**, board **In Review** — merging to `main` and closing #59 are
-  gated by the user's live test round. Durable context:
+- **Windows compile fix — committed and pushed (`c405784`).** The user
+  reported the app does not compile on Windows (Linux fine). All
+  failures were in Windows-only code paths that had never compiled:
+  wrong `GlobalFree` import (lives in `Win32::Foundation`, not
+  `System::Memory`), a moved-value borrow in the `quake.rs`
+  spawn-failure path, clippy `-D warnings` violations and an
+  `unused_mut` warning in Windows-only code, and a config test that
+  hardcoded `bash` as the reserved shell id (Windows built-ins are
+  `cmd`/`powershell`/`wps`/`wsl`). Every fix is `cfg(windows)`-gated
+  or platform-neutral. Details: `PROGRESS.md` (2026-12-29 entries).
+- **CI green-up — committed and pushed (follow-up commit).** The first
+  CI run on this branch (run #46) failed both jobs for reasons unrelated
+  to the compile fix: the toolchain step lacked the `rustfmt, clippy`
+  components (the new fmt/clippy gates errored "not installed"), and
+  the explorer-gate context-menu test hardcoded POSIX cwd `/tmp` +
+  Linux-only labels. Both fixed; 539 frontend tests now green on
+  Windows locally.
+- **CR #59 remediation — checkpoint `c859e4a` + the two commits above.**
+  Branch `fix/cr-59-remediation` off `main` (`fda1ec7`); do **not**
+  switch branches. Issue #59 stays **open**, board **In Review** —
+  merging to `main` and closing #59 are gated by the user's live test
+  round. Durable context:
   `docs/CodeReview/CodeReview_2026-12-28_post_fixes_summary.md`
   (scope: consolidated-review ED/LT/CF/ST/PT/WN/FS/UI/QA remediation,
   comment-trim pass, CSP regression fix — full list in `PROGRESS.md`,
@@ -33,29 +38,29 @@ is the source of truth. Read `AGENTS.md` first for workflow and rules.
 
 ## Verification
 
-- **Windows (2026-12-29, Rust 1.100.1):** `cargo fmt --check`,
-  `cargo check --all-targets --locked`,
-  `cargo clippy --all-targets --locked -- -D warnings`,
-  `cargo test --locked` — all green (159 passed / 5 ignored, incl. the
-  Win32 clipboard round-trip tests). Full `npm run build` exit 0:
-  frontend + release binary + NSIS bundle (6.07 MiB). Sandbox notes for
-  future sessions: cargo needs `CARGO_TARGET_DIR` pointed at a writable
-  dir (the existing `src-tauri/target` is access-denied under the DSH
-  sandbox), and vite/esbuild child-process spawn fails with EPERM under
-  the sandbox — run `npm run build` unsandboxed.
+- **Windows (2026-12-29, Rust 1.100.1, Node 26.15.1):** fmt/check/clippy
+  /test all green (159 passed / 5 ignored, incl. the Win32 clipboard
+  round-trips); full `npm run build` exit 0 (NSIS 6.07 MiB); `npm test`
+  539/539 green **after** the explorer-gate test fix. Sandbox notes:
+  cargo needs `CARGO_TARGET_DIR` pointed at a writable dir (the existing
+  `src-tauri/target` is access-denied under the DSH sandbox), and
+  vite/esbuild child-process spawn fails with EPERM under the sandbox —
+  run `npm run build` unsandboxed.
 - **Linux (confirmed 2026-12-29, after CSP fix):** 539 frontend tests,
   203 cargo tests, fmt/clippy/check clean on Rust 1.101.0; full
   `npm run build` exit 0 (deb + AppImage). The Windows fixes do not
-  touch Linux-compiled code. 1.95 fmt/clippy/audit could not be run
-  locally (toolchain lacks components) — CI on 1.95.0 is the first
-  execution.
+  touch Linux-compiled code.
+- **CI:** run #46 (checkpoint) failed on the two issues above. The
+  green-up push starts the first run with both fixes — and the first
+  real 1.95.0 fmt/clippy/audit execution (1.95 can't be run locally;
+  the Windows toolchain lacks the components). Triage any red gate
+  before calling Windows green.
 
 ## Residual risks / not live-checked
 
 - Windows **live** paths unverified: ConPTY/PEB cwd, quake slide +
   bounds, `cmd` `ft` hook, clipboard copy/paste, NSIS
-  install/uninstall. CI `windows-latest` has never run on this branch —
-  the push after merge is its first real gate.
+  install/uninstall.
 - Live-verified (release, Linux): editor rendering + context menu after
   the CSP fix. Still untested live: close-guard prompts (WM close, tray
   quit, palette quit, preset apply), quake hide/show + bounds, Linux
@@ -67,17 +72,14 @@ is the source of truth. Read `AGENTS.md` first for workflow and rules.
 
 ## Next steps
 
-1. User verifies the Windows build: `npm run build` on the branch, or
-   run the kept installer `FlexTerm_1.0.0_x64-setup.exe` (built from the
-   fixed working tree). The compile fixes are uncommitted per the commit
-   rule.
-2. User runs the tester checklist in
-   `docs/cr59-regression-test-plan.md`, highest-sensitivity sections
-   first (editor dirty guards, CLI/tab IDs, PTY, config, CSP). Back up
-   `%APPDATA%\com.flexterm.app\` first; quit any running `flexterm`
-   (quake hotkey is fatal on double-launch).
-3. On acceptance: commit the Windows compile fixes (amend into the
-   checkpoint or a follow-up commit — user's call) with `fixes #59`,
-   merge to `main`, close #59, move the board item to Done. CI runs on
-   push — triage any red gate before calling it done (first Windows run
-   + first 1.95 fmt/clippy/audit execution).
+1. Check the CI run on the green-up commit — triage any red gate before
+   calling Windows green.
+2. User verifies the Windows build: `npm run build` on the branch, or
+   run the kept installer `FlexTerm_1.0.0_x64-setup.exe` (built from
+   the fixed tree).
+3. User runs the tester checklist in `docs/cr59-regression-test-plan.md`,
+   highest-sensitivity sections first (editor dirty guards, CLI/tab IDs,
+   PTY, config, CSP). Back up `%APPDATA%\com.flexterm.app\` first; quit
+   any running `flexterm` (quake hotkey is fatal on double-launch).
+4. On acceptance: `fixes #59`, merge to `main`, close #59, move the
+   board item to Done.

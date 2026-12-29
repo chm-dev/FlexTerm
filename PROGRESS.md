@@ -5,7 +5,36 @@ done, key decisions, and outcomes. Consult on demand when you need the why or
 the proof — do **not** read this at session start; read `HANDOFF.md` first.
 
 ---
-## 2026-12-29 — Windows compile fix (branch `fix/cr-59-remediation`, uncommitted, awaiting user Windows verification)
+## 2026-12-29 — CI green-up: toolchain components + Windows-only context-menu test (branch `fix/cr-59-remediation`)
+
+Triaged the first CI run on this branch (run #46, checkpoint `c859e4a`,
+triggered by the checkpoint push): both matrix jobs failed for reasons
+unrelated to the Windows compile fix.
+
+- **ubuntu-24.04 — "Rust format check":** `error: 'cargo-fmt' is not
+  installed for the toolchain '1.95.0'`. The CR #59 session added the
+  fmt/clippy/audit gates, but `dtolnay/rust-toolchain` installs no
+  components by default — the gates errored before checking any code.
+  Fix: `components: rustfmt, clippy` on the toolchain step (clippy would
+  have hit the same error on the next step).
+- **windows-latest — "Frontend tests":** 1 failure of 539 —
+  `TerminalComponent.test.jsx` › "does not steal arrow-key focus when
+  the explorer gate resolves" (`expected undefined to be false`). The
+  test mocked `getTerminalCwd` → `/tmp` and looked up the label
+  'Open in File Manager' / 'Open in Explorer'. On a Windows host
+  `__APP_PLATFORM__` is `win32`: `/tmp` fails the drive/UNC
+  openability gate (item stays disabled), and the real Windows label is
+  'Open current path in Explorer' — neither lookup matched. Fix:
+  host-platform-aware cwd (`C:\dev\AI` on win32, else `/tmp`) and label
+  via `openCurrentPathLabel()`.
+
+Verified: full `npm test` on Windows — 37 files / 539 tests green.
+Committed + pushed together with the doc updates; the workflow's
+concurrency group cancels the in-progress run, so the next run is the
+first with both fixes.
+
+---
+## 2026-12-29 — Windows compile fix (branch `fix/cr-59-remediation`, committed as `c405784`)
 
 User reported the app does not compile on Windows (Linux fine).
 Reproduced with `cargo check --all-targets --locked` (via a separate
@@ -48,10 +77,9 @@ logic itself was correct.
 -- -D warnings`, `cargo test --locked` (159 passed / 0 failed / 5 ignored,
 incl. the Win32 clipboard round-trip tests) all green. Full `npm run build`
 exit 0 → `FlexTerm_1.0.0_x64-setup.exe` (6.07 MiB NSIS; kept at the repo
-root as an untracked test artifact). 6 files changed, uncommitted per the
-commit rule — they ride along with the #59 acceptance commit. CI's first
-Windows run (pinned Rust 1.95.0) remains the pending gate; all new idioms
-are stable well below 1.95.
+root as an untracked test artifact). 6 files changed; committed and
+pushed as `c405784` on the user's explicit instruction. All new idioms
+are stable well below the 1.95 CI floor.
 
 ---
 ## 2026-12-28 — CR #59 consolidated remediation (branch `fix/cr-59-remediation`, safety checkpoint committed/pushed, awaiting user test)
