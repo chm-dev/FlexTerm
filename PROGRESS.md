@@ -5,6 +5,18 @@ done, key decisions, and outcomes. Consult on demand when you need the why or
 the proof — do **not** read this at session start; read `HANDOFF.md` first.
 
 ---
+## 2026-12-29 — Project-root cleanup (branch `fix/cr-59-remediation`)
+
+Removed all agent leftovers from the repo root: 29 scratch `*.log`
+files (build/test/dev logs from this and earlier sessions), the local
+NSIS installer (superseded by the run #50 CI artifact), and the root
+`target-win/` cargo cache. Kept: `node_modules` (needed to build/test),
+harness dirs (`.dsh`, `.dsh-acl-recovery`, `.claude`), and
+`src-tauri/target-win/` (build cache under src-tauri, not the root).
+HANDOFF now points the live test at the run #50 artifact or a local
+rebuild.
+
+---
 ## 2026-12-29 — CI fully green: run #50 (branch `fix/cr-59-remediation`)
 
 Run #50 (`e56ad2a`) — first fully green run on this branch, on both

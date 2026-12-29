@@ -32,9 +32,8 @@ is the source of truth. Read `AGENTS.md` first for workflow and rules.
   (scope: consolidated-review ED/LT/CF/ST/PT/WN/FS/UI/QA remediation,
   comment-trim pass, CSP regression fix — full list in `PROGRESS.md`,
   2026-12-28 entry).
-- A built NSIS installer from the final tree (`e56ad2a`) sits at the
-  repo root: `FlexTerm_1.0.0_x64-setup.exe` (untracked test artifact —
-  do not commit; delete after testing).
+- Repo root is clean (no local build artifacts): for the live test,
+  download the run #50 NSIS artifact or rebuild with `npm run build`.
 
 ## Verification
 
@@ -71,9 +70,9 @@ is the source of truth. Read `AGENTS.md` first for workflow and rules.
 
 ## Next steps
 
-1. User verifies the Windows build: run the kept installer
-   `FlexTerm_1.0.0_x64-setup.exe` (built from `e56ad2a`), or download
-   the run #50 artifacts.
+1. User verifies the Windows build: download the run #50 NSIS artifact
+   (CI uploads it from the windows-latest job), or rebuild locally
+   with `npm run build`.
 2. User runs the tester checklist in `docs/cr59-regression-test-plan.md`,
    highest-sensitivity sections first (editor dirty guards, CLI/tab IDs,
    PTY, config, CSP). Back up `%APPDATA%\com.flexterm.app\` first; quit
