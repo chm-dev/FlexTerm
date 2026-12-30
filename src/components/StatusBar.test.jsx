@@ -42,15 +42,15 @@ describe('StatusBar terminal metadata', () => {
   beforeEach(() => { installApi(); });
   afterEach(() => { cleanup(); vi.restoreAllMocks(); delete window.electronAPI; });
 
-  it('orders history, PID, path, subprocess with dot dividers', async () => {
+  it('orders history, path, PID, subprocess with dot dividers', async () => {
     renderBar(fakeNode('terminal', 'terminal-1', { saveHistory: false }));
     await waitFor(() => expect(screen.getByTitle('PID 1234').textContent).toBe('1234'));
 
     const bar = document.querySelector('.status-bar');
     const texts = [...bar.children].map((el) => el.textContent);
-    // History module, then PID digits, then the path, then the state.
-    expect(texts.findIndex((t) => t.includes('1234'))).toBeLessThan(texts.findIndex((t) => t === '/home/chm/proj'));
-    expect(texts.findIndex((t) => t === '/home/chm/proj')).toBeLessThan(texts.findIndex((t) => t === 'cargo'));
+    // History module, then the path, then PID digits, then the state.
+    expect(texts.findIndex((t) => t === '/home/chm/proj')).toBeLessThan(texts.findIndex((t) => t.includes('1234')));
+    expect(texts.findIndex((t) => t.includes('1234'))).toBeLessThan(texts.findIndex((t) => t === 'cargo'));
     // Three dot dividers on the left: history→PID, PID→path, path→state.
     expect(document.querySelectorAll('.status-bar__meta-dot').length).toBe(4); // + right-side meta dot
     expect(screen.getByText('cargo').className).toContain('status-bar__subprocess--busy');

@@ -128,7 +128,7 @@
     opacity: 0.55;
   }
 
-  // Focused terminal's pid (copy icon + bare digits), before the path.
+  // Focused terminal's pid (copy icon + bare digits), after the path.
   &__pid {
     flex: 0 0 auto;
     display: inline-flex;
@@ -176,7 +176,9 @@
 
     &--busy {
       font-weight: 700;
-      color: var(--text-secondary);
+      color: var(--accent);
+      font-family: monospace;
+      font-size: 110%;
     }
   }
 }

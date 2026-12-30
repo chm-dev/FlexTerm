@@ -240,28 +240,7 @@ const StatusBar = ({ model, dirtyTick, isEditorDirty, layoutRevision, focusRevis
           {historyModuleLabel(saveHistory)}
         </button>
       )}
-      {showHistoryModule && (metadataView || hasPathModule || hasState) && (
-        <span className="status-bar__meta-dot" aria-hidden="true" />
-      )}
-      {metadataView && (
-        <span className="status-bar__pid">
-          <button
-            type="button"
-            className="status-bar__pid-copy"
-            title={`Copy PID ${metadataView.pid}`}
-            aria-label={`Copy PID ${metadataView.pid}`}
-            // Prevent mousedown default: keep focus in xterm, not the button.
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={handleCopyPid}
-          >
-            {pidCopied
-              ? <Check size={12} strokeWidth={1.8} aria-hidden="true" />
-              : <Copy size={12} strokeWidth={1.8} aria-hidden="true" />}
-          </button>
-          <span title={`PID ${metadataView.pid}`}>{metadataView.pid}</span>
-        </span>
-      )}
-      {metadataView && (hasPathModule || hasState) && (
+      {showHistoryModule && (hasPathModule || metadataView || hasState) && (
         <span className="status-bar__meta-dot" aria-hidden="true" />
       )}
       {showFolderIcon && (
@@ -287,9 +266,30 @@ const StatusBar = ({ model, dirtyTick, isEditorDirty, layoutRevision, focusRevis
       )}
       {/* Display form only; raw `path` still drives gate/click. */}
       <span className="status-bar__pwd">{formatDisplayPath(path)}</span>
+      {metadataView && hasPathModule && (
+        <span className="status-bar__meta-dot" aria-hidden="true" />
+      )}
+      {metadataView && (
+        <span className="status-bar__pid">
+          <button
+            type="button"
+            className="status-bar__pid-copy"
+            title={`Copy PID ${metadataView.pid}`}
+            aria-label={`Copy PID ${metadataView.pid}`}
+            // Prevent mousedown default: keep focus in xterm, not the button.
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={handleCopyPid}
+          >
+            {pidCopied
+              ? <Check size={12} strokeWidth={1.8} aria-hidden="true" />
+              : <Copy size={12} strokeWidth={1.8} aria-hidden="true" />}
+          </button>
+          <span title={`PID ${metadataView.pid}`}>{metadataView.pid}</span>
+        </span>
+      )}
       {metadataView?.state && (
         <React.Fragment>
-          {hasPathModule && <span className="status-bar__meta-dot" aria-hidden="true" />}
+          <span className="status-bar__meta-dot" aria-hidden="true" />
           <span className={`status-bar__subprocess${metadataView.busy ? ' status-bar__subprocess--busy' : ''}`}>
             {metadataView.state}
           </span>
