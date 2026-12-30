@@ -5,25 +5,31 @@ done, key decisions, and outcomes. Consult on demand when you need the why or
 the proof — do **not** read this at session start; read `HANDOFF.md` first.
 
 ---
-## 2026-12-30 — S06: terminal metadata, dynamic tab names, `flt` folder gap, top-bar glow rotation (branch `session/s06-terminal-metadata-topbar`, committed on the branch, awaiting acceptance — implemented + lead-verified, not merged)
+## 2026-12-30 — S06: terminal metadata, dynamic tab names, `flt` folder gap, top-bar glow rotation (branch `session/s06-terminal-metadata-topbar`, accepted and merged to `main` `--no-ff` with `fixes #2 #3 #80 #81 #84`; session branch deleted)
 
-Branch cut from `main` `c04d31e`. Code commits, oldest → newest:
+**Acceptance/merge:** user accepted 2026-12-30 ("all tests are green")
+and asked to update docs/board and merge to `main`; merged `--no-ff`
+with `fixes #2 #3 #80 #81 #84`, issues #2/#3/#80/#81/#84 closed →
+Done, session branch deleted. Branch cut from `main` `c04d31e`. Code commits, oldest → newest:
 `903b78c` (#80), `838d6cd` (#81), `5f1f089` (#3), `7225f86`
 (#3 homeDir), `5de0998` (#2 Rust), `bdaaa2f` (#2 renderer),
 `24d0c4d` (#2 Windows lint fix), `3d786aa` and `8e0b3dd` (#2
 review revision), `f2496c3` and `1e504b5` (#2 second review pass),
 `c3999a9` (#81 fresh fix), `c662e8f` (#3 fresh fix), `bb4119b`
 (#3 shell-sweep follow-up). Docs commits: `bb78283`, `ea7ec08`,
-`b7d7d1c`, `bb91e92`, `a9d89a1` and `5836c2d`. Then `b84c7c6`
-(user's #81 3 s `app.scss` tweak) and `e901901` (#84), then this
-docs commit.
-Issues #2/#3/#80/#81/#84 are In review, awaiting user acceptance;
-#2 went In progress for each review revision and back to In review
-at re-handover, while #3/#80/#81 stayed In review. Merge only
-after acceptance. #14 was closed as stale → Done before
-implementation (user decision), not part of the branch; #82
+`b7d7d1c`, `bb91e92`, `a9d89a1` and `5836c2d`, then `d7999c0`
+(#84 / 3 s glow handover docs). Then `b84c7c6`
+(user's #81 3 s `app.scss` tweak) and `e901901` (#84), then
+`518ef11` (user's final `app.scss` tweaks, committed by lead:
+halo removed, panel `box-shadow` tuned, 1.5 s entry animation),
+then this docs commit.
+Issues #2/#3/#80/#81/#84 were In review, awaiting user acceptance
+(#2 went In progress for each review revision and back to In
+review at re-handover, while #3/#80/#81 stayed In review), then
+accepted and merged as above. #14 was closed as stale → Done
+before implementation (user decision), not part of the branch; #82
 created Backlog/M; #83 captured for the pre-existing CI audit
-failure (see Residuals).
+failure (see Residuals); #85 created Backlog/S, linked from #2.
 
 - **#2 — status-bar terminal metadata.** Focused terminal shows,
   left to right, history • folder icon + path • PID (copy-icon
@@ -75,16 +81,20 @@ failure (see Residuals).
   was bare `name:line` arguments (`sub:42`, `Makefile:12` now
   open the stripped path). WSL `flt` path handling and bare
   `flt` (no args) unchanged/unverified.
-- **#81 — top-bar glow.** Review fix (below) supersedes the
-  original 30 s halo `rotate`: the original halo animation is
-  restored (no halo spin) and the `.top-bar__panel` border is a
-  cyclic conic gradient (green/blue/white) whose angle animates
-  via `@property --top-bar-angle` over 3 s linear infinite (the
-  user changed it from 10 s in `b84c7c6`, a 3 s `app.scss` tweak
-  plus a whitespace-only blank line, retained byte-identical); the
-  `launcher-bar-in` entry animation is kept, and the global
-  reduced-motion block neutralises the rotation, leaving the
-  static conic border.
+- **#81 — top-bar glow.** Final state (`518ef11`, user's final
+  `app.scss` tweaks): the halo is removed entirely —
+  `.top-bar::before` and `@keyframes top-bar-glow-in` gone, glow
+  leftovers cleaned — and the `.top-bar__panel` border is a cyclic
+  conic gradient (green/blue/white) whose angle animates via
+  `@property --top-bar-angle` over 3 s linear infinite (the user
+  changed it from 10 s in `b84c7c6`, a 3 s `app.scss` tweak plus a
+  whitespace-only blank line, retained byte-identical); panel
+  `box-shadow` is tuned (green 0.15, inset highlight 0.145) and the
+  `launcher-bar-in` entry animation is 1.5 s with a 15% stage and a
+  `box-shadow` end. The global reduced-motion block neutralises
+  the rotation, leaving the static conic border. (The review fix
+  below had restored the halo animation at that stage; `518ef11`
+  supersedes that.)
 - **#84 — top-bar close/settings.** The header close X is removed
   and the settings gear (`Settings (Ctrl+,)`, `Open settings`,
   `top-bar__icon-button`) moved to the top-right of
@@ -104,19 +114,19 @@ failure (see Residuals).
   sweep re-runs once the default shell resolves. Visual acceptance
   of #81 is the user's.
 
-Verification (lead, final tree, rerun after the #2 review
-revision, after the #3/#81 review fixes, and again after the
-#84/user 3 s tweak): `npm test` 612/612 (42 files);
-`cargo test --locked` 219 passed, `cargo fmt
+Verification (lead, final accepted tree, rerun after the #2 review
+revision, after the #3/#81 review fixes, after the #84/user 3 s
+tweak, and on the final `518ef11` `app.scss` tweaks): `npm test`
+612/612 (42 files); `cargo test --locked` 219 passed, `cargo fmt
 --check` clean, `cargo clippy --locked
 --all-targets -- -D warnings` clean, `npm run build` exit 0
 (deb 9.79 MiB, AppImage 91.99 MiB); built CSS verified for the
 #2 busy style, the #81 `@property --top-bar-angle`/conic border
-at 3 s with no `top-bar__close`, and the tab-content ellipsis
-rule; the user's `app.scss` 3 s + whitespace line are still
-present. Windows: standalone
+at 3 s with no halo and no `top-bar__close`, and the tab-content
+ellipsis rule; the user's `app.scss` 3 s + whitespace line are
+still present. Windows: standalone
 `foreground.rs` check under `x86_64-pc-windows-msvc` with
-`-D warnings` clean (still applies — no Rust changes since);
+`-D warnings` clean (still applies — Rust unchanged since);
 full Windows app/CI build not run locally (`tauri-winres` needs
 `llvm-rc`) — CI runs on the pushed branch and Windows live paths
 are user manual; the branch CI run is queued. No live app launched.
@@ -134,7 +144,10 @@ CI on `main` at `c04d31e` (run 52780861798) failed on both OSes at
 the Rust dependency audit step (npm/cargo tests, check, fmt and
 clippy passed) — an environmental audit gate, not a regression;
 captured as #83 (Backlog, S); the branch CI hits the same step
-after its compile/test gates (`Cargo.lock` unchanged).
+after its compile/test gates (`Cargo.lock` unchanged). Future:
+#85 (Backlog, S, linked from #2) — status bar: remove the PID
+copy icon and add right-click copy menus for PID / terminal pwd /
+editor path.
 
 Worker performance report:
 - **s06-w1-metadata** (tasks 1/4/5/7/11/12/14/15) — grade **B**:
@@ -161,6 +174,9 @@ Worker performance report:
   removed, settings gear to header top-right).
 - **s06-w8-docs** (task-22) — grade **A** if clean: docs-only
   handover update for #84 and the user 3 s glow tweak.
+- **s06-w9-docs** (task-23) — grade **A** if clean: docs-only
+  final handover update for the accepted/merged state and the
+  final `518ef11` `app.scss` tweaks.
 - Lesson: for `cfg`-gated Rust, run a Windows-target check
   (standalone module check when `llvm-rc` is unavailable) before
   calling it clean.

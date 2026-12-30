@@ -6,12 +6,12 @@ is the source of truth. Read `AGENTS.md` first for workflow and rules.
 
 ## Current state
 
-- **Session S06 ready for user test** on branch
-  `session/s06-terminal-metadata-topbar` (cut from `main` `c04d31e`).
-  Implemented and lead-verified; **awaiting user acceptance — do not
-  merge yet.** Issues #2, #3, #80, #81, #84 are In review, awaiting user
-  acceptance. #14 was closed as stale → Done (user decision), not on
-  this branch; #82 was created Backlog/M.
+- **Session S06 accepted and merged to `main` (`--no-ff`, `fixes #2 #3
+  #80 #81 #84`) on 2026-12-30** — user accepted ("all tests are green");
+  the session branch is deleted. Issues #2, #3, #80, #81, #84 are closed
+  → Done. #14 was closed as stale → Done (user decision), not on this
+  branch; #82 (Backlog/M), #83 (Backlog/S) and #85 (Backlog/S, linked
+  from #2) are future work.
 - Known outside S06: CI on `main` currently fails at the Rust dependency audit step (both OSes) — #83; the branch CI hits the same step after its compile/test gates.
 - **#2 — status-bar terminal metadata:** focused terminal shows, left
   to right, history • folder icon + path • PID (copy-icon button +
@@ -36,14 +36,15 @@ is the source of truth. Read `AGENTS.md` first for workflow and rules.
   (`display: block; min-width: 0`, max-width 188px).
 - **#80 — `flt <folder>`:** already worked; fixed bare `name:line`
   arguments (`sub:42`, `Makefile:12`).
-- **#81 — top-bar border glow:** original halo
-  animation restored (no halo spin). The `.top-bar__panel` border
-  is a cyclic conic gradient (green/blue/white) whose angle
-  animates via `@property --top-bar-angle` over 3 s linear
-  infinite (user-tuned from 10 s); the `launcher-bar-in` entry
-  animation is kept, and
-  reduced motion leaves the static conic border. Visual acceptance
-  is the user's.
+- **#81 — top-bar border glow:** halo
+  removed entirely in the final user `app.scss` tweaks (`518ef11`:
+  `.top-bar::before` and `@keyframes top-bar-glow-in` gone, glow
+  leftovers cleaned). The `.top-bar__panel` border is a cyclic conic
+  gradient (green/blue/white) whose angle animates via `@property
+  --top-bar-angle` over 3 s linear infinite; panel `box-shadow` is
+  tuned (green 0.15, inset highlight 0.145) and the `launcher-bar-in`
+  entry animation is 1.5 s with a 15% stage and a `box-shadow` end.
+  Reduced motion leaves the static conic border.
 - **#84 — top-bar close/settings:** no close X in the header; the
   settings gear (`Settings (Ctrl+,)`, `Open settings`) sits at the
   top-right of `.top-bar__head`, no longer in the lower rail, and
@@ -51,25 +52,18 @@ is the source of truth. Read `AGENTS.md` first for workflow and rules.
   Esc, Ctrl+T, outside click and action selection; the rail now
   contains only the shells row.
 
-## How to test
+## User-visible notes (for regression checks)
 
-- **#2:** focus a terminal — status bar shows path then PID (hover
-  PID for its tooltip, click the copy icon to copy the digits); run
-  a command → bold accent child name (e.g. `cargo`), prompt → normal
-  `idle`; focus an editor or workspace → metadata disappears.
-- **#3:** Settings → Terminal → enable *Name tabs by current folder*;
-  `cd` between folders (`bash:Documents`, home → `bash:~`);
-  pre-existing `Terminal: ~` tabs migrate on startup; rename a tab
-  by hand (including mid-edit) and `cd` again — the rename must
-  survive; long names ellipsize; toggle off — applied names stay.
-- **#80:** from any shell, `flt <folder>` opens a terminal there;
-  `flt sub:42` (bare folder with line suffix) opens it too.
-- **#81:** Ctrl+T — the top-bar border glow rotates (3 s);
-  the halo itself no longer spins.
-- **#84:** Ctrl+T — no close X in the header; the settings gear is
-  at the top-right and opens Settings (closing the bar); Esc or an
-  outside click still closes the bar.
-- Windows live paths (ConPTY, PID display, `flt` hooks) are
+- **#2:** status bar shows path then PID (hover PID for tooltip, click
+  copy icon); a running command shows a bold accent child name,
+  prompt shows normal `idle`; editor/workspace focus hides metadata.
+- **#3:** Settings → Terminal → *Name tabs by current folder* names
+  tabs `shell:folder` (`bash:~` at home); hand renames survive `cd`.
+- **#80:** `flt <folder>` and `flt sub:42` open a terminal there.
+- **#81/#84:** Ctrl+T — 3 s rotating border glow, no halo, no close
+  X; settings gear at top-right opens Settings; Esc/outside click
+  closes the bar.
+- Windows live paths (ConPTY, PID display, `flt` hooks) remain
   user-only manual tests; CI builds the Windows target on push.
 
 ## Verification (lead, final tree)
@@ -77,14 +71,14 @@ is the source of truth. Read `AGENTS.md` first for workflow and rules.
 `npm test` 612/612 (42 files); `cargo test --locked` 219 passed;
 `cargo fmt --check` and `cargo clippy --locked --all-targets -- -D
 warnings` clean; `npm run build` exit 0 (deb 9.79 MiB, AppImage
-91.99 MiB), rerun after the #3/#81 review fixes and again after
-the #84/user 3 s tweak; built CSS verified for the #2 busy style,
-the #81 `@property --top-bar-angle`/conic border at 3 s (no
+91.99 MiB) on the accepted tree, including the final `518ef11`
+`app.scss` tweaks; built CSS verified for the #2 busy style, the
+#81 `@property --top-bar-angle`/conic border at 3 s (no halo, no
 `top-bar__close`), and the tab-content ellipsis rule.
 Windows `foreground.rs` checked standalone under
 `x86_64-pc-windows-msvc` (`-D warnings` clean); full Windows build
-runs in CI (no `llvm-rc` locally; branch CI run queued). No live
-app launched.
+runs in CI (no `llvm-rc` locally; branch CI run queued). Rust is
+unchanged since that check. No live app launched.
 
 ## Known residuals
 
@@ -98,6 +92,8 @@ app launched.
   fails. Shell-less tabs use the current default/first available
   shell at naming time.
 - #80 WSL `flt` path handling and bare `flt` (no args) unverified.
+- #85 (future, Backlog/S): status bar — remove PID copy icon, add
+  right-click copy menus for PID / terminal pwd / editor path.
 
 ## Parked / deferred (unchanged)
 
@@ -109,9 +105,7 @@ app launched.
 
 ## Next steps
 
-1. User tests S06 on the branch (see above).
-2. On acceptance: merge `--no-ff` with `fixes #2 #3 #80 #81`, close
-   the issues / board Done, delete the branch. On rejection: return
-   issues to In progress with a comment.
-3. #82 remains Backlog; Parked #71/#74–#79 and deferred items
-   unchanged.
+1. No active session. Pick the next backlog item (e.g. #85, #82,
+   #83, or a parked item) from the board and cut a session branch.
+2. #82/#83/#85 remain Backlog; Parked #71/#74–#79 and deferred
+   items unchanged.
