@@ -20,11 +20,11 @@ FlexTerm is a desktop terminal built on [Tauri](https://github.com/tauri-apps/ta
 
 - **Drag-and-drop tiling** — arrange terminals, editors, and spreadsheets in any split layout; split a pane with `Ctrl+Shift+D` or drag a launcher button to place it.
 - **Tabs and focus** — cycle tabs with `Ctrl+Tab` / `Ctrl+Shift+Tab` and move between panes with `Alt+←` / `Alt+→`.
-- **Quake mode** — show or hide the window from anywhere with the global `Alt+\`` hotkey, and resize it with `Ctrl+Alt+↓` / `Ctrl+Alt+↑`.
+- **Quake mode** — show or hide the window from anywhere with the global ``Alt+` `` hotkey, and resize it with `Ctrl+Alt+↓` / `Ctrl+Alt+↑`.
 
 ### Terminals
 
-- Real terminal emulation with [xterm.js](https://github.com/xtermjs/xterm.js) — WebGL rendering, search (`Ctrl+F`), clickable web links, and colour themes.
+- Real terminal emulation with [xterm.js](https://github.com/xtermjs/xterm.js) — WebGL rendering in release builds, search (`Ctrl+F`), clickable web links, and colour themes.
 - Multiple shells, detected per platform: Command Prompt, PowerShell, Windows PowerShell, and WSL on Windows; bash, zsh, fish, and sh on Linux.
 - Optionally save a terminal's scrollback history and restore it later.
 
@@ -45,6 +45,7 @@ FlexTerm is a desktop terminal built on [Tauri](https://github.com/tauri-apps/ta
 
 - Themes, font size, and quake edge/height.
 - Enable or disable individual shells, pick a default shell.
+- Add custom shell profiles, save and apply named layout presets, and optionally name terminal tabs dynamically from their current folder.
 - Remap any shortcut in the table below — the defaults are not fixed.
 
 ## Screenshots
@@ -102,11 +103,11 @@ CI runs the same test and build commands on Windows and Linux and uploads the re
 
 ## Default shortcuts
 
-All shortcuts except the global quake toggle are rebindable in Settings. The quake toggle is a global hotkey and works while other apps are focused.
+All shortcuts — including the global quake toggle — are rebindable in Settings. The quake toggle is a global hotkey and works while other apps are focused.
 
 | Action | Default |
 |---|---|
-| Toggle quake window (global) | `Alt+\`` |
+| Toggle quake window (global) | ``Alt+` `` |
 | Toggle launch panel | `Ctrl+T` |
 | Open command palette | `Ctrl+Shift+P` |
 | Open settings | `Ctrl+,` |
