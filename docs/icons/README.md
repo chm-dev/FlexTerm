@@ -157,9 +157,10 @@ Local evidence: [app.scss](../../src/scss/app.scss#L24-L35),
 
 1. Generate the Tauri/OS icon set from
    [flexterm-icon.svg](flexterm-icon.svg) and replace the old cyan icon.
-2. Build the top-level README and the landing page using
+2. Build the top-level README (#18) and the static landing page (#22) using
    [design-language.md](design-language.md), the lockups and
-   [exports/](exports/).
+   [exports/](exports/) — tracked under #86; S14 is the next session on
+   branch `session/s14-readme-pages`.
 3. Resolve the FlexTerm name collision before public distribution.
 
 Issue #17 is closed and its project item is Done.
