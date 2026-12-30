@@ -62,6 +62,12 @@ FlexTerm is a desktop terminal built on [Tauri](https://github.com/tauri-apps/ta
 |---|
 | ![Settings dialog with appearance, shells, and shortcut options](docs/screenshots/07-settings.png) |
 
+### Drag-and-drop layout
+
+![Dragging the Terminal tab into the editor pane to retile the workspace](docs/media/drag-drop.gif)
+
+Dragging a tab onto another pane retiles the layout: here the Terminal tab is dropped into the editor pane, leaving a two-pane workspace — terminal and editor tabs above the spreadsheet. [Watch the full-quality clip](docs/media/drag-drop.mp4) (also available as [WebM](docs/media/drag-drop.webm)).
+
 ## Platforms
 
 | Platform | Support |
