@@ -11,14 +11,17 @@ Branch cut from `main` `c04d31e`. Code commits, oldest → newest:
 `903b78c` (#80), `838d6cd` (#81), `5f1f089` (#3), `7225f86`
 (#3 homeDir), `5de0998` (#2 Rust), `bdaaa2f` (#2 renderer),
 `24d0c4d` (#2 Windows lint fix), `3d786aa` and `8e0b3dd` (#2
-review revision), `f2496c3` and `1e504b5` (#2 second review pass).
-Docs commits: `bb78283`, `ea7ec08`, `b7d7d1c`, `bb91e92` and this
-one. Issues #2/#3/#80/#81 are In review, awaiting user acceptance;
+review revision), `f2496c3` and `1e504b5` (#2 second review pass),
+`c3999a9` (#81 fresh fix), `c662e8f` (#3 fresh fix), `bb4119b`
+(#3 shell-sweep follow-up). Docs commits: `bb78283`, `ea7ec08`,
+`b7d7d1c`, `bb91e92`, `a9d89a1` and this one. Issues
+#2/#3/#80/#81 are In review, awaiting user acceptance;
 #2 went In progress for each review revision and back to In review
 at re-handover, while #3/#80/#81 stayed In review. Merge only
 after acceptance. #14 was closed as stale → Done before
 implementation (user decision), not part of the branch; #82
-created Backlog/M.
+created Backlog/M; #83 captured for the pre-existing CI audit
+failure (see Residuals).
 
 - **#2 — status-bar terminal metadata.** Focused terminal shows,
   left to right, history • folder icon + path • PID (copy-icon
@@ -47,34 +50,69 @@ created Backlog/M.
   conditional dots follow the new adjacency; `1e504b5` fixes a
   stale test comment.
 - **#3 — dynamic terminal tab names.** `dynamicTabNames` setting
-  (default off): tabs become `<shell>: <folder>` from cwd pushes;
-  home renders `~` via Tauri `homeDir()` (shape fallback only when
-  unavailable); user renames are never clobbered; toggle-off
-  leaves applied names; ellipsis already existed.
+  (default off): tabs become `${shellBase}:${folder}` (no space,
+  e.g. `bash:Documents`, `bash:~`) from cwd pushes; home renders
+  `~` via Tauri `homeDir()` (shape fallback only when
+  unavailable). Shell-less tabs resolve the real default shell
+  (node `shellId`, then `settings.defaultShell`, then the first
+  available shell); the sweep re-runs when that fallback resolves
+  (`fallbackShellId` effect dep), so legacy `Terminal: ~` auto
+  names migrate to `bash:~` on startup. User renames are sticky:
+  `Actions.RENAME_TAB` ids are recorded in a ref Set and skipped,
+  and dynamic updates also skip while a rename textbox is open
+  (the old heuristic — in-memory last-applied name, lost on
+  restart/toggle — plus a cwd push re-rendering mid-edit was the
+  root cause). Legacy/current auto names (`Terminal`,
+  `Terminal N`, `Terminal: ~`, `bash: ~`, `bash:Documents`) are
+  recognised and migrated; a genuine custom name is left alone.
+  Ellipsis now works: `.flexlayout__tab_button_content` is
+  `display: block; min-width: 0` (FlexLayout base `display: flex`
+  prevented `text-overflow`), max-width 188px. Toggle-off leaves
+  applied names.
 - **#80 — `flt <folder>`.** Already worked; the real gap fixed
   was bare `name:line` arguments (`sub:42`, `Makefile:12` now
   open the stripped path). WSL `flt` path handling and bare
   `flt` (no args) unchanged/unverified.
-- **#81 — top-bar glow.** 30 s linear `rotate` of the halo,
-  independent of `top-bar-glow-in`'s scale/opacity; the existing
-  reduced-motion block neutralises it.
+- **#81 — top-bar glow.** Review fix (below) supersedes the
+  original 30 s halo `rotate`: the original halo animation is
+  restored (no halo spin) and the `.top-bar__panel` border is a
+  cyclic conic gradient (green/blue/white) whose angle animates
+  via `@property --top-bar-angle` over 10 s linear infinite; the
+  `launcher-bar-in` entry animation is kept, and the global
+  reduced-motion block neutralises the rotation, leaving the
+  static conic border.
+
+- **#3/#81 review fix (fresh agents).** After the user asked for
+  fresh context, `s06-w3-tabs`/`s06-w4-topbar` redid #3/#81 from
+  scratch (`c662e8f`, `c3999a9`); the earlier #3/#81 fix attempts
+  were stopped/discarded. `bb4119b` (`s06-w5-tabs-followup`) then
+  added the `fallbackShellId` effect dependency so the naming
+  sweep re-runs once the default shell resolves. Visual acceptance
+  of #81 is the user's.
 
 Verification (lead, final tree, rerun after the #2 review
-revision): `npm test` 607/607 (41 files), `cargo test --locked`
-219 passed, `cargo fmt --check` clean, `cargo clippy --locked
+revision and after the #3/#81 review fixes): `npm test` 609/609
+(41 files), `cargo test --locked` 219 passed, `cargo fmt
+--check` clean, `cargo clippy --locked
 --all-targets -- -D warnings` clean, `npm run build` exit 0
-(deb 9.79 MiB, AppImage 91.99 MiB). Windows: standalone
+(deb 9.79 MiB, AppImage 91.99 MiB); built CSS verified for the
+#2 busy style, the #81 `@property --top-bar-angle`/conic border,
+and the tab-content ellipsis rule. Windows: standalone
 `foreground.rs` check under `x86_64-pc-windows-msvc` with
 `-D warnings` clean (still applies — no Rust changes since);
 full Windows app/CI build not run locally (`tauri-winres` needs
 `llvm-rc`) — CI runs on the pushed branch and Windows live paths
-are user manual. No live app launched.
+are user manual; the branch CI run is queued. No live app launched.
 
 Residuals: the 500 ms poll may miss short-lived commands; shells
 without job control read as idle; Windows is PID-only (#82);
-#3's prefix falls back to `Terminal` when a tab has no explicit
-`shellId`; #3 toggle-off keeps applied names; #3 shape fallback
-if `homeDir()` fails; #80 WSL/bare-`flt` unverified. Out-of-scope:
+#3 toggle-off keeps applied names; #3 shape fallback if
+`homeDir()` fails; a persisted (pre-session) user rename that
+exactly matches an auto shape (e.g. `bash: other`) is
+indistinguishable from a machine name and may be migrated (live
+renames are protected); shell-less tabs use the current
+default/first available shell at naming time; #80 WSL/bare-`flt`
+unverified. Out-of-scope:
 CI on `main` at `c04d31e` (run 52780861798) failed on both OSes at
 the Rust dependency audit step (npm/cargo tests, check, fmt and
 clippy passed) — an environmental audit gate, not a regression;
@@ -90,6 +128,18 @@ Worker performance report:
   and fixed the real #80 bare-`:line` gap, clean #81 and homeDir
   follow-up, flagged the WSL/bare-`flt` questions; task lifecycle
   followed.
+  Their later #3/#81 review-fix attempts were stopped/discarded
+  when the user asked for fresh context; the grades above cover
+  the original work only.
+- **s06-w3-tabs** (task-17) — grade **B**: solid #3 fix
+  (sticky renames, real-shell names, ellipsis), missed the
+  shell-load effect race caught by the lead.
+- **s06-w4-topbar** (task-18) — grade **A**: clean #81 redo
+  (halo restored, rotating conic border).
+- **s06-w5-tabs-followup** (task-19) — grade **A**: clean
+  effect-dependency fix (`fallbackShellId`).
+- **s06-w6-docs** (task-20) — grade **A** if clean: docs-only
+  handover update for the #3/#81 review fixes.
 - Lesson: for `cfg`-gated Rust, run a Windows-target check
   (standalone module check when `llvm-rc` is unavailable) before
   calling it clean.

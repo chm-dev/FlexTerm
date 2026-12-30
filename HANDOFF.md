@@ -24,12 +24,25 @@ is the source of truth. Read `AGENTS.md` first for workflow and rules.
   reuse the existing 500 ms watcher; new `terminal-metadata-changed`
   event and `get_terminal_metadata` command.
 - **#3 — dynamic terminal tab names:** `dynamicTabNames` setting
-  (default off) names tabs `<shell>: <folder>` from cwd pushes; home
-  shows `~` via Tauri `homeDir()`; user renames are never clobbered.
+  (default off) names tabs `${shellBase}:${folder}` (no space, e.g.
+  `bash:Documents`, `bash:~`) from cwd pushes; home shows `~` via
+  Tauri `homeDir()`. Shell-less tabs resolve the real default shell
+  (node `shellId`, then `settings.defaultShell`, then the first
+  available shell) and the sweep re-runs when that fallback resolves,
+  so legacy `Terminal: ~` auto names migrate to `bash:~`. User
+  renames are sticky (tracked explicitly, and skipped while a
+  rename textbox is open); genuine custom names are left alone.
+  Tab titles ellipsize via `.flexlayout__tab_button_content`
+  (`display: block; min-width: 0`, max-width 188px).
 - **#80 — `flt <folder>`:** already worked; fixed bare `name:line`
   arguments (`sub:42`, `Makefile:12`).
-- **#81 — top-bar glow:** 30 s linear rotation, independent of the
-  existing scale/opacity fade-in.
+- **#81 — top-bar border glow:** original halo
+  animation restored (no halo spin). The `.top-bar__panel` border
+  is a cyclic conic gradient (green/blue/white) whose angle
+  animates via `@property --top-bar-angle` over 10 s linear
+  infinite; the `launcher-bar-in` entry animation is kept, and
+  reduced motion leaves the static conic border. Visual acceptance
+  is the user's.
 
 ## How to test
 
@@ -38,32 +51,41 @@ is the source of truth. Read `AGENTS.md` first for workflow and rules.
   a command → bold accent child name (e.g. `cargo`), prompt → normal
   `idle`; focus an editor or workspace → metadata disappears.
 - **#3:** Settings → Terminal → enable *Name tabs by current folder*;
-  `cd` between folders (home → `~`); rename a tab by hand and `cd`
-  again — the rename must survive; toggle off — applied names stay.
+  `cd` between folders (`bash:Documents`, home → `bash:~`);
+  pre-existing `Terminal: ~` tabs migrate on startup; rename a tab
+  by hand (including mid-edit) and `cd` again — the rename must
+  survive; long names ellipsize; toggle off — applied names stay.
 - **#80:** from any shell, `flt <folder>` opens a terminal there;
   `flt sub:42` (bare folder with line suffix) opens it too.
-- **#81:** Ctrl+T — the top-bar glow slowly rotates.
+- **#81:** Ctrl+T — the top-bar border glow slowly rotates (10 s);
+  the halo itself no longer spins.
 - Windows live paths (ConPTY, PID display, `flt` hooks) are
   user-only manual tests; CI builds the Windows target on push.
 
 ## Verification (lead, final tree)
 
-`npm test` 607/607 (41 files); `cargo test --locked` 219 passed;
+`npm test` 609/609 (41 files); `cargo test --locked` 219 passed;
 `cargo fmt --check` and `cargo clippy --locked --all-targets -- -D
 warnings` clean; `npm run build` exit 0 (deb 9.79 MiB, AppImage
-91.99 MiB), rerun after the #2 review revision. Windows
-`foreground.rs` checked standalone under
+91.99 MiB), rerun after the #3/#81 review fixes; built CSS
+verified for the #2 busy style, the #81 `@property
+--top-bar-angle`/conic border, and the tab-content ellipsis rule.
+Windows `foreground.rs` checked standalone under
 `x86_64-pc-windows-msvc` (`-D warnings` clean); full Windows build
-runs in CI (no `llvm-rc` locally). No live app launched.
+runs in CI (no `llvm-rc` locally; branch CI run queued). No live
+app launched.
 
 ## Known residuals
 
 - The 500 ms poll may miss short-lived commands; shells without job
   control read as idle.
 - Windows is PID-only — best-effort foreground heuristic is #82.
-- #3 prefix falls back to `Terminal` when a tab has no explicit
-  `shellId`; toggle-off keeps applied names; shape fallback if
-  `homeDir()` fails.
+- A persisted (pre-session) user rename that exactly matches an
+  auto shape (e.g. `bash: other`) is indistinguishable from a
+  machine name and may be migrated; live renames are protected.
+  Toggle-off keeps applied names; shape fallback if `homeDir()`
+  fails. Shell-less tabs use the current default/first available
+  shell at naming time.
 - #80 WSL `flt` path handling and bare `flt` (no args) unverified.
 
 ## Parked / deferred (unchanged)
