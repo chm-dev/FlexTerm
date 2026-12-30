@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-labelledby="title desc">
+  <title id="title">FlexTerm monochrome icon</title>
+  <desc id="desc">Single-colour outline of the FlexTerm folded-prompt icon. Set the SVG color to match the background.</desc>
+  <path d="M150 62 H338 L450 174 V360 A90 90 0 0 1 360 450 H152 A90 90 0 0 1 62 360 V152 A90 90 0 0 1 150 62 Z" fill="none" stroke="currentColor" stroke-width="28" stroke-linejoin="round"/>
+  <path d="M338 62 L450 174 H384 A38 38 0 0 1 346 136 Z" fill="none" stroke="currentColor" stroke-width="22" stroke-linejoin="round"/>
+  <path d="M120 172 L244 256 L120 340" fill="none" stroke="currentColor" stroke-width="62" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="274" y="308" width="106" height="64" rx="26" fill="currentColor"/>
+</svg>

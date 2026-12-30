@@ -6,6 +6,11 @@ is the source of truth. Read `AGENTS.md` first for workflow and rules.
 
 ## Current state
 
+- **#17 logo final — Done:** **Folded Prompt** + **Geist Sans SemiBold**
+  wordmark; lifted `#151517` page, lime→blue rim, optional ambient glow. The
+  kit in `docs/icons/` (research note, design language, brand board, tokens,
+  web exports) is committed to `main`; A/B/D, the Geist Mono lockups and the
+  old board are in `archive/`. No Tauri/OS icon or top-level README yet.
 - **Session S06 accepted and merged to `main` at `22b8a3a` (`--no-ff`,
   `fixes #2 #3 #80 #81 #84`) on 2026-12-30** — user accepted ("all tests are green");
   the session branch is deleted. Issues #2, #3, #80, #81, #84 are closed
@@ -105,7 +110,9 @@ unchanged since that check. No live app launched.
 
 ## Next steps
 
-1. No active session. Pick the next backlog item (e.g. #85, #82,
-   #83, or a parked item) from the board and cut a session branch.
-2. #82/#83/#85 remain Backlog; Parked #71/#74–#79 and deferred
-   items unchanged.
+1. **#17 follow-up:** generate the Tauri/OS icon set and build the top-level
+   README/landing from `docs/icons/` (separate from the closed research issue).
+2. No other active session; pick the next backlog item (e.g. #85, #82, #83,
+   or a parked item) and cut a session branch.
+3. #82/#83/#85 remain Backlog; Parked #71/#74–#79 and deferred items
+   unchanged.

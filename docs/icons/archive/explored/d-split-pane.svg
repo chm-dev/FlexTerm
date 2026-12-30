@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-labelledby="title desc">
+  <title id="title">FlexTerm split-pane prompt (explored)</title>
+  <desc id="desc">Three tiled panes: a lime pane holding a terminal prompt, a blue pane, and a paper pane holding a cursor.</desc>
+  <rect x="40" y="40" width="432" height="432" rx="104" fill="#0B0B0C"/>
+  <rect x="46" y="46" width="420" height="420" rx="98" fill="none" stroke="#252529" stroke-width="6"/>
+  <rect x="76" y="76" width="160" height="360" rx="44" fill="#C9F45A"/>
+  <rect x="256" y="76" width="180" height="160" rx="44" fill="#7AA2FF"/>
+  <rect x="256" y="256" width="180" height="180" rx="44" fill="#EDEDF0"/>
+  <path d="M116 190 L198 258 L116 326" fill="none" stroke="#0B0B0C" stroke-width="48" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="292" y="300" width="112" height="52" rx="20" fill="#0B0B0C"/>
+</svg>

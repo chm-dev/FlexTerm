@@ -5,6 +5,40 @@ done, key decisions, and outcomes. Consult on demand when you need the why or
 the proof — do **not** read this at session start; read `HANDOFF.md` first.
 
 ---
+## 2026-12-30 — #17 logo final: Folded Prompt + Geist Sans (committed to `main`; `docs/icons/`)
+
+Explored four vector marks for FlexTerm: Prompt Tile, Tiled F, Folded
+Prompt (C) and Split-Pane Prompt (D). User review chose **C / Folded
+Prompt** as the single mark; D is retained as the runner-up in
+`archive/explored/`.
+The wordmark study then compared the app's existing faces, Geist Mono and
+Geist Sans (both 5.2.8, SIL OFL). Geist Mono was the initial recommendation,
+but the final decision is **Geist Sans SemiBold 600** for the wordmark; the
+mono lockups are archived. Final kit: `docs/icons/flexterm-icon.svg` (+
+512/1024 PNGs), line-art `flexterm-icon-mono.svg`, Sans light+dark lockups
+(SVG + 1024 PNG), ambient icon, `brand-board.png`, `design-language.md`,
+`tokens.css/json`, `exports/` (favicon, Apple touch, PWA/maskable icons, OG
+image, manifest) and the research note `docs/icons/README.md` (project
+palette, local brand context, Microsoft app-icon guidance, Windows Terminal
+#910 and the existing FlexTerm name collision). Archive holds the research
+board, A/B/D and the Geist Mono lockups.
+
+**Dark-surface refinement:** the first final icon used the ink-1 page and had
+no edge, so the page silhouette disappeared on black/ink. The final mark
+lifts the page to ink-3 (`#151517`) and adds a clipped lime→paper→blue rim.
+An optional ambient icon adds a soft radial glow for dark heroes only. All
+icon, lockup, export, OG and brand-board renders were regenerated; tokens and
+the design language were updated. A slogan, “Single app. All the terms.”, was
+tried and then dropped from the core kit because this is a hobby project;
+it remains only as a retired-copy note in the archive. The brand board and
+OG image were re-rendered without it.
+
+Verified with XML parse, PNG dimensions/alpha, JSON parse and README/
+design-language local-link checks; docs-only, so no app build/test run.
+Committed to `main`; issue #17 closed and board set to Done. No Tauri/OS
+icon, top-level README or in-app mark integration yet.
+
+---
 ## 2026-12-30 — S06: terminal metadata, dynamic tab names, `flt` folder gap, top-bar glow rotation (branch `session/s06-terminal-metadata-topbar`, accepted and merged to `main` at `22b8a3a` `--no-ff` with `fixes #2 #3 #80 #81 #84`; session branch deleted)
 
 **Acceptance/merge:** user accepted 2026-12-30 ("all tests are green")
