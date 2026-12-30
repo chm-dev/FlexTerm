@@ -4,6 +4,12 @@
 
 **Type:** ad-hoc visual/interactive prototype, not a production feature.
 
+> **Historical prototype record.** This describes the
+> `pov/visual-redesign-deepseek2` prototype cut, not current `main`. The
+> launch panel has since changed: the close X is gone, the settings gear
+> is in the header, and the halo was removed in favour of a rotating
+> border glow — see [HANDOFF.md](../HANDOFF.md).
+
 This cut returns the top bar to its real job. After reviewing the original app
 and the other redesign branches, the command-pill/command-deck treatment was
 removed. The top bar is once again a **transient launch panel** for creating

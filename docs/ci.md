@@ -5,16 +5,22 @@ commands on Windows and Linux and uploads the resulting installers as
 workflow artifacts. Packaging details for the Linux bundles live in
 [docs/linux.md](linux.md).
 
-> **Status (2026-12-25): CI is green on both OSes.** Runs `51791206245`,
-> `51792581043` and `51820703726` on `feature/linux-port` all passed:
-> `ubuntu-24.04` (Node 24, Rust 1.95.0; `.deb` + AppImage artifacts) and
-> `windows-latest` (Windows tests + NSIS build). The first two runs
-> surfaced two Windows-only test defects, fixed in `f0b7d1c` and
-> `60d5786`. The CI-built Linux binaries' highest referenced glibc is
-> `GLIBC_2.39` (verified with `objdump -T` on the run `51791206245`
-> artifacts). A **local** Windows run/install has still not been done —
-> that remains a #43 item, and the Windows build must be performed from
-> this branch before merging to `main`.
+> **Status (2026-12-30): CI on `main` is currently red at the Rust
+> dependency audit step** on both OSes (run `52780861798` on `c04d31e`;
+> npm/cargo tests, check, fmt and clippy passed). Tracked as
+> [#83](https://github.com/chm-dev/FlexTerm/issues/83); the current
+> `main` run is queued as this is written.
+>
+> **Status (2026-12-25, historical):** runs `51791206245`,
+> `51792581043` and `51820703726` on `feature/linux-port` passed on both
+> OSes: `ubuntu-24.04` (Node 24, Rust 1.95.0; `.deb` + AppImage
+> artifacts) and `windows-latest` (Windows tests + NSIS build). The
+> first two runs surfaced two Windows-only test defects, fixed in
+> `f0b7d1c` and `60d5786`. The CI-built Linux binaries' highest
+> referenced glibc is `GLIBC_2.39` (verified with `objdump -T` on the
+> run `51791206245` artifacts). The Linux port has since merged to
+> `main`; local Windows run/install remains a manual-test item
+> (#74–#79, Parked).
 
 ## Triggers and permissions
 
@@ -226,9 +232,9 @@ machine with Node 24 and Rust 1.95.0; `npm run build` should produce
 the NSIS installer under
 `src-tauri/target/release/bundle/nsis/`. This sequence has not been
 run on Windows **locally**; CI has since executed it successfully on
-`windows-latest` (see Status above) and produced
+`windows-latest` (see the 2026-12-25 historical status above) and produced
 `FlexTerm_1.0.0_x64-setup.exe`. A local Windows run/install is still
-pending (#43 §G).
+pending as a manual-test item (#74–#79, Parked).
 
 ## Updater
 

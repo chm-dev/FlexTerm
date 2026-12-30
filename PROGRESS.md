@@ -5,11 +5,11 @@ done, key decisions, and outcomes. Consult on demand when you need the why or
 the proof — do **not** read this at session start; read `HANDOFF.md` first.
 
 ---
-## 2026-12-30 — S06: terminal metadata, dynamic tab names, `flt` folder gap, top-bar glow rotation (branch `session/s06-terminal-metadata-topbar`, accepted and merged to `main` `--no-ff` with `fixes #2 #3 #80 #81 #84`; session branch deleted)
+## 2026-12-30 — S06: terminal metadata, dynamic tab names, `flt` folder gap, top-bar glow rotation (branch `session/s06-terminal-metadata-topbar`, accepted and merged to `main` at `22b8a3a` `--no-ff` with `fixes #2 #3 #80 #81 #84`; session branch deleted)
 
 **Acceptance/merge:** user accepted 2026-12-30 ("all tests are green")
 and asked to update docs/board and merge to `main`; merged `--no-ff`
-with `fixes #2 #3 #80 #81 #84`, issues #2/#3/#80/#81/#84 closed →
+at `22b8a3a` with `fixes #2 #3 #80 #81 #84`, issues #2/#3/#80/#81/#84 closed →
 Done, session branch deleted. Branch cut from `main` `c04d31e`. Code commits, oldest → newest:
 `903b78c` (#80), `838d6cd` (#81), `5f1f089` (#3), `7225f86`
 (#3 homeDir), `5de0998` (#2 Rust), `bdaaa2f` (#2 renderer),
@@ -22,7 +22,8 @@ review revision), `f2496c3` and `1e504b5` (#2 second review pass),
 (user's #81 3 s `app.scss` tweak) and `e901901` (#84), then
 `518ef11` (user's final `app.scss` tweaks, committed by lead:
 halo removed, panel `box-shadow` tuned, 1.5 s entry animation),
-then this docs commit.
+then `cf80d5c` (acceptance docs) and the post-merge docs audit
+(this commit).
 Issues #2/#3/#80/#81/#84 were In review, awaiting user acceptance
 (#2 went In progress for each review revision and back to In
 review at re-handover, while #3/#80/#81 stayed In review), then
@@ -30,6 +31,16 @@ accepted and merged as above. #14 was closed as stale → Done
 before implementation (user decision), not part of the branch; #82
 created Backlog/M; #83 captured for the pre-existing CI audit
 failure (see Residuals); #85 created Backlog/S, linked from #2.
+
+**Post-merge docs audit (2026-12-30):** updated `docs/ci.md` status to
+the current red audit gate (#83) with the 2026-12-25 green block marked
+historical, and pointed the local Windows run/install note at #74–#79
+(Parked); added a historical-prototype note to `docs/pov-visual-redesign.md`
+(it still described the old close X/halo); added the terminal-metadata
+500 ms watcher and dynamic-tab-naming pitfalls to `AGENTS.md`; corrected
+the AGENTS port/CI references (port complete on `main`, both OS jobs
+run on push); corrected HANDOFF/PROGRESS branch-CI wording to the
+merged main run. Docs-only; no code.
 
 - **#2 — status-bar terminal metadata.** Focused terminal shows,
   left to right, history • folder icon + path • PID (copy-icon
@@ -128,8 +139,8 @@ still present. Windows: standalone
 `foreground.rs` check under `x86_64-pc-windows-msvc` with
 `-D warnings` clean (still applies — Rust unchanged since);
 full Windows app/CI build not run locally (`tauri-winres` needs
-`llvm-rc`) — CI runs on the pushed branch and Windows live paths
-are user manual; the branch CI run is queued. No live app launched.
+`llvm-rc`) — CI runs on `main` and Windows live paths are user manual;
+the current main run is queued. No live app launched.
 
 Residuals: the 500 ms poll may miss short-lived commands; shells
 without job control read as idle; Windows is PID-only (#82);
@@ -143,8 +154,8 @@ unverified. Out-of-scope:
 CI on `main` at `c04d31e` (run 52780861798) failed on both OSes at
 the Rust dependency audit step (npm/cargo tests, check, fmt and
 clippy passed) — an environmental audit gate, not a regression;
-captured as #83 (Backlog, S); the branch CI hits the same step
-after its compile/test gates (`Cargo.lock` unchanged). Future:
+captured as #83 (Backlog, S); main CI hits the same step after its
+compile/test gates (`Cargo.lock` unchanged). Future:
 #85 (Backlog, S, linked from #2) — status bar: remove the PID
 copy icon and add right-click copy menus for PID / terminal pwd /
 editor path.
@@ -172,9 +183,9 @@ Worker performance report:
   handover update for the #3/#81 review fixes.
 - **s06-w7-topbar** (task-21) — grade **A**: clean #84 (close X
   removed, settings gear to header top-right).
-- **s06-w8-docs** (task-22) — grade **A** if clean: docs-only
+- **s06-w8-docs** (task-22) — grade **A**: docs-only
   handover update for #84 and the user 3 s glow tweak.
-- **s06-w9-docs** (task-23) — grade **A** if clean: docs-only
+- **s06-w9-docs** (task-23) — grade **A**: docs-only
   final handover update for the accepted/merged state and the
   final `518ef11` `app.scss` tweaks.
 - Lesson: for `cfg`-gated Rust, run a Windows-target check

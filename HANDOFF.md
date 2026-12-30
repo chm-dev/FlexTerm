@@ -6,13 +6,13 @@ is the source of truth. Read `AGENTS.md` first for workflow and rules.
 
 ## Current state
 
-- **Session S06 accepted and merged to `main` (`--no-ff`, `fixes #2 #3
-  #80 #81 #84`) on 2026-12-30** — user accepted ("all tests are green");
+- **Session S06 accepted and merged to `main` at `22b8a3a` (`--no-ff`,
+  `fixes #2 #3 #80 #81 #84`) on 2026-12-30** — user accepted ("all tests are green");
   the session branch is deleted. Issues #2, #3, #80, #81, #84 are closed
   → Done. #14 was closed as stale → Done (user decision), not on this
   branch; #82 (Backlog/M), #83 (Backlog/S) and #85 (Backlog/S, linked
   from #2) are future work.
-- Known outside S06: CI on `main` currently fails at the Rust dependency audit step (both OSes) — #83; the branch CI hits the same step after its compile/test gates.
+- Known outside S06: CI on `main` currently fails at the Rust dependency audit step (both OSes) — #83; the current main run is queued as this is written.
 - **#2 — status-bar terminal metadata:** focused terminal shows, left
   to right, history • folder icon + path • PID (copy-icon button +
   bare digits, `PID 1234` tooltip; clicking copies the PID, Copy→Check
@@ -77,7 +77,7 @@ warnings` clean; `npm run build` exit 0 (deb 9.79 MiB, AppImage
 `top-bar__close`), and the tab-content ellipsis rule.
 Windows `foreground.rs` checked standalone under
 `x86_64-pc-windows-msvc` (`-D warnings` clean); full Windows build
-runs in CI (no `llvm-rc` locally; branch CI run queued). Rust is
+runs in CI (no `llvm-rc` locally; the current main run is queued). Rust is
 unchanged since that check. No live app launched.
 
 ## Known residuals
