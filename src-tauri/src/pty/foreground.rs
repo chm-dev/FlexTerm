@@ -23,6 +23,9 @@ pub struct Foreground {
 
 /// State character (field 3) of a `/proc/<pid>/stat` line, parsed after
 /// the last `)` so a `comm` containing spaces or `)` cannot shift it.
+/// `test` keeps it (and its test) alive on Windows, where the Unix
+/// `foreground_of` is cfg'd out.
+#[cfg(any(not(windows), test))]
 fn proc_state(stat: &str) -> Option<char> {
     let tail = &stat[stat.rfind(')')? + 1..];
     tail.split_whitespace().next()?.chars().next()
@@ -30,7 +33,9 @@ fn proc_state(stat: &str) -> Option<char> {
 
 /// Basename of an `/proc/<pid>/exe` target. A removed binary reports a
 /// trailing ` (deleted)`; strip it only when the literal path does not
-/// exist, so a real file named that way keeps its name.
+/// exist, so a real file named that way keeps its name. See `proc_state`
+/// for the `test` cfg.
+#[cfg(any(not(windows), test))]
 fn name_from_exe_target(target: &std::path::Path) -> Option<String> {
     let raw = target.to_str()?;
     let base = raw.rsplit('/').find(|s| !s.is_empty())?;

@@ -668,8 +668,7 @@ impl Terminal {
         }
         #[cfg(windows)]
         {
-            let _ = self;
-            None
+            super::foreground::foreground_of(self.pid, None)
         }
     }
 }
