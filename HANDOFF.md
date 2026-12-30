@@ -9,7 +9,7 @@ is the source of truth. Read `AGENTS.md` first for workflow and rules.
 - **Session S06 ready for user test** on branch
   `session/s06-terminal-metadata-topbar` (cut from `main` `c04d31e`).
   Implemented and lead-verified; **awaiting user acceptance — do not
-  merge yet.** Issues #2, #3, #80, #81 are In review, awaiting user
+  merge yet.** Issues #2, #3, #80, #81, #84 are In review, awaiting user
   acceptance. #14 was closed as stale → Done (user decision), not on
   this branch; #82 was created Backlog/M.
 - Known outside S06: CI on `main` currently fails at the Rust dependency audit step (both OSes) — #83; the branch CI hits the same step after its compile/test gates.
@@ -39,10 +39,17 @@ is the source of truth. Read `AGENTS.md` first for workflow and rules.
 - **#81 — top-bar border glow:** original halo
   animation restored (no halo spin). The `.top-bar__panel` border
   is a cyclic conic gradient (green/blue/white) whose angle
-  animates via `@property --top-bar-angle` over 10 s linear
-  infinite; the `launcher-bar-in` entry animation is kept, and
+  animates via `@property --top-bar-angle` over 3 s linear
+  infinite (user-tuned from 10 s); the `launcher-bar-in` entry
+  animation is kept, and
   reduced motion leaves the static conic border. Visual acceptance
   is the user's.
+- **#84 — top-bar close/settings:** no close X in the header; the
+  settings gear (`Settings (Ctrl+,)`, `Open settings`) sits at the
+  top-right of `.top-bar__head`, no longer in the lower rail, and
+  still closes the bar and opens Settings. The bar still closes via
+  Esc, Ctrl+T, outside click and action selection; the rail now
+  contains only the shells row.
 
 ## How to test
 
@@ -57,19 +64,23 @@ is the source of truth. Read `AGENTS.md` first for workflow and rules.
   survive; long names ellipsize; toggle off — applied names stay.
 - **#80:** from any shell, `flt <folder>` opens a terminal there;
   `flt sub:42` (bare folder with line suffix) opens it too.
-- **#81:** Ctrl+T — the top-bar border glow slowly rotates (10 s);
+- **#81:** Ctrl+T — the top-bar border glow rotates (3 s);
   the halo itself no longer spins.
+- **#84:** Ctrl+T — no close X in the header; the settings gear is
+  at the top-right and opens Settings (closing the bar); Esc or an
+  outside click still closes the bar.
 - Windows live paths (ConPTY, PID display, `flt` hooks) are
   user-only manual tests; CI builds the Windows target on push.
 
 ## Verification (lead, final tree)
 
-`npm test` 609/609 (41 files); `cargo test --locked` 219 passed;
+`npm test` 612/612 (42 files); `cargo test --locked` 219 passed;
 `cargo fmt --check` and `cargo clippy --locked --all-targets -- -D
 warnings` clean; `npm run build` exit 0 (deb 9.79 MiB, AppImage
-91.99 MiB), rerun after the #3/#81 review fixes; built CSS
-verified for the #2 busy style, the #81 `@property
---top-bar-angle`/conic border, and the tab-content ellipsis rule.
+91.99 MiB), rerun after the #3/#81 review fixes and again after
+the #84/user 3 s tweak; built CSS verified for the #2 busy style,
+the #81 `@property --top-bar-angle`/conic border at 3 s (no
+`top-bar__close`), and the tab-content ellipsis rule.
 Windows `foreground.rs` checked standalone under
 `x86_64-pc-windows-msvc` (`-D warnings` clean); full Windows build
 runs in CI (no `llvm-rc` locally; branch CI run queued). No live

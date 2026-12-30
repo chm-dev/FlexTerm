@@ -14,8 +14,10 @@ Branch cut from `main` `c04d31e`. Code commits, oldest → newest:
 review revision), `f2496c3` and `1e504b5` (#2 second review pass),
 `c3999a9` (#81 fresh fix), `c662e8f` (#3 fresh fix), `bb4119b`
 (#3 shell-sweep follow-up). Docs commits: `bb78283`, `ea7ec08`,
-`b7d7d1c`, `bb91e92`, `a9d89a1` and this one. Issues
-#2/#3/#80/#81 are In review, awaiting user acceptance;
+`b7d7d1c`, `bb91e92`, `a9d89a1` and `5836c2d`. Then `b84c7c6`
+(user's #81 3 s `app.scss` tweak) and `e901901` (#84), then this
+docs commit.
+Issues #2/#3/#80/#81/#84 are In review, awaiting user acceptance;
 #2 went In progress for each review revision and back to In review
 at re-handover, while #3/#80/#81 stayed In review. Merge only
 after acceptance. #14 was closed as stale → Done before
@@ -77,10 +79,22 @@ failure (see Residuals).
   original 30 s halo `rotate`: the original halo animation is
   restored (no halo spin) and the `.top-bar__panel` border is a
   cyclic conic gradient (green/blue/white) whose angle animates
-  via `@property --top-bar-angle` over 10 s linear infinite; the
+  via `@property --top-bar-angle` over 3 s linear infinite (the
+  user changed it from 10 s in `b84c7c6`, a 3 s `app.scss` tweak
+  plus a whitespace-only blank line, retained byte-identical); the
   `launcher-bar-in` entry animation is kept, and the global
   reduced-motion block neutralises the rotation, leaving the
   static conic border.
+- **#84 — top-bar close/settings.** The header close X is removed
+  and the settings gear (`Settings (Ctrl+,)`, `Open settings`,
+  `top-bar__icon-button`) moved to the top-right of
+  `.top-bar__head`, out of the lower rail; clicking it still
+  closes the bar and opens Settings, and Esc, Ctrl+T, outside
+  click and action selection still close the bar. Dead
+  `.top-bar__close` CSS, the `X` import, `onClose` and
+  `closeTopBar` are removed; a new TopBar test covers the
+  header placement and click. The rail now contains only the
+  shells row.
 
 - **#3/#81 review fix (fresh agents).** After the user asked for
   fresh context, `s06-w3-tabs`/`s06-w4-topbar` redid #3/#81 from
@@ -91,13 +105,16 @@ failure (see Residuals).
   of #81 is the user's.
 
 Verification (lead, final tree, rerun after the #2 review
-revision and after the #3/#81 review fixes): `npm test` 609/609
-(41 files), `cargo test --locked` 219 passed, `cargo fmt
+revision, after the #3/#81 review fixes, and again after the
+#84/user 3 s tweak): `npm test` 612/612 (42 files);
+`cargo test --locked` 219 passed, `cargo fmt
 --check` clean, `cargo clippy --locked
 --all-targets -- -D warnings` clean, `npm run build` exit 0
 (deb 9.79 MiB, AppImage 91.99 MiB); built CSS verified for the
-#2 busy style, the #81 `@property --top-bar-angle`/conic border,
-and the tab-content ellipsis rule. Windows: standalone
+#2 busy style, the #81 `@property --top-bar-angle`/conic border
+at 3 s with no `top-bar__close`, and the tab-content ellipsis
+rule; the user's `app.scss` 3 s + whitespace line are still
+present. Windows: standalone
 `foreground.rs` check under `x86_64-pc-windows-msvc` with
 `-D warnings` clean (still applies — no Rust changes since);
 full Windows app/CI build not run locally (`tauri-winres` needs
@@ -138,8 +155,12 @@ Worker performance report:
   (halo restored, rotating conic border).
 - **s06-w5-tabs-followup** (task-19) — grade **A**: clean
   effect-dependency fix (`fallbackShellId`).
-- **s06-w6-docs** (task-20) — grade **A** if clean: docs-only
+- **s06-w6-docs** (task-20) — grade **A** (verified): docs-only
   handover update for the #3/#81 review fixes.
+- **s06-w7-topbar** (task-21) — grade **A**: clean #84 (close X
+  removed, settings gear to header top-right).
+- **s06-w8-docs** (task-22) — grade **A** if clean: docs-only
+  handover update for #84 and the user 3 s glow tweak.
 - Lesson: for `cfg`-gated Rust, run a Windows-target check
   (standalone module check when `llvm-rc` is unavailable) before
   calling it clean.
