@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect, useCallback, lazy, Suspense } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
+import { homeDir } from '@tauri-apps/api/path';
 import { open as openNativeDialog, save as saveNativeDialog, confirm as confirmNativeDialog } from '@tauri-apps/plugin-dialog';
 import { Layout, Model, TabNode, Actions, DockLocation, DragDrop } from 'flexlayout-react';
 import {
@@ -525,6 +526,9 @@ const App = () => {
   // is left alone. Reads refs only, so the subscription below never
   // resubscribes on re-renders.
   const dynamicTabNamesRef = useRef(new Map());
+  // Real home dir for the dynamic-name `~`; null until fetched (or when
+  // unavailable, in which case the shape fallback in tabNaming applies).
+  const homeDirRef = useRef(null);
   const applyDynamicTabName = useCallback((terminalId, cwd) => {
     const currentModel = modelRef.current;
     const node = currentModel?.getNodeById?.(terminalId);
@@ -533,7 +537,7 @@ const App = () => {
       return;
     }
     const shellId = node.getConfig?.()?.shellId;
-    const name = dynamicTerminalTabName(shellId, shellsNamesRef.current, cwd);
+    const name = dynamicTerminalTabName(shellId, shellsNamesRef.current, cwd, homeDirRef.current);
     if (!name) return;
     const currentName = node.getName?.();
     if (currentName === name) {
@@ -553,23 +557,31 @@ const App = () => {
   useEffect(() => {
     if (!dynamicTabNamesEnabled) return;
     let cancelled = false;
-    const maybePromise = window.electronAPI?.onTerminalCwdChanged?.((payload) => {
-      const parsed = parseCwdChangedPayload(payload);
-      if (parsed) applyDynamicTabName(parsed.terminalId, parsed.cwd);
-    });
     let unlisten;
-    if (maybePromise && typeof maybePromise.then === 'function') {
-      maybePromise.then((fn) => {
-        if (cancelled) fn?.();
-        else unlisten = fn;
-      }).catch(() => {
-        // Stay silent; the one-shot sweep below still names open tabs.
+    const start = async () => {
+      // Real home first, so the sweep below (and every later push) sees
+      // `~` only for the actual home; failure keeps the shape fallback.
+      try {
+        homeDirRef.current = await homeDir();
+      } catch {
+        homeDirRef.current = null;
+      }
+      if (cancelled) return;
+      const maybePromise = window.electronAPI?.onTerminalCwdChanged?.((payload) => {
+        const parsed = parseCwdChangedPayload(payload);
+        if (parsed) applyDynamicTabName(parsed.terminalId, parsed.cwd);
       });
-    }
-    // One-shot sweep for already-open terminals: the push fires only on
-    // change, so enabling mid-session would otherwise leave stale names
-    // until the next `cd`.
-    const sweep = async () => {
+      if (maybePromise && typeof maybePromise.then === 'function') {
+        maybePromise.then((fn) => {
+          if (cancelled) fn?.();
+          else unlisten = fn;
+        }).catch(() => {
+          // Stay silent; the one-shot sweep below still names open tabs.
+        });
+      }
+      // One-shot sweep for already-open terminals: the push fires only on
+      // change, so enabling mid-session would otherwise leave stale names
+      // until the next `cd`.
       const nodes = [];
       modelRef.current?.visitNodes?.((node) => {
         if (node.getType?.() === 'tab' && node.getComponent?.() === 'terminal') {
@@ -582,7 +594,7 @@ const App = () => {
         if (!cancelled && cwd) applyDynamicTabName(id, cwd);
       }
     };
-    void sweep();
+    void start();
     return () => {
       cancelled = true;
       unlisten?.();

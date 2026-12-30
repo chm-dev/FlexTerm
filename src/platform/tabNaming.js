@@ -58,9 +58,9 @@ export const capitalizeGenericTabName = (name) => {
 
 // Dynamic terminal tab names (`<shell>: <folder>`) from the shell's cwd.
 // The folder is the last path segment; the home folder renders as `~`.
-// An explicit `homeDir` wins by exact match; without one (no home IPC
-// exists), the standard home shapes are recognised: `/home/<user>`,
-// `/root`, and `<drive>:/Users/<user>`.
+// An explicit `homeDir` (fetched by App.jsx) wins by exact match; without
+// one (fetch unavailable), the standard home shapes are recognised as a
+// fallback: `/home/<user>`, `/root`, and `<drive>:/Users/<user>`.
 const normalizeTabPath = (p) => {
   const forward = String(p).replace(/\\/g, '/').replace(/\/+$/, '');
   // `C:/` strips to a bare drive letter; restore the root slash.

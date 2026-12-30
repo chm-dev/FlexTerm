@@ -183,8 +183,12 @@ describe('terminalTabFolderLabel', () => {
   it('honours an explicit homeDir by exact match over the shape rule', () => {
     expect(terminalTabFolderLabel('/srv/home', '/srv/home')).toBe('~');
     expect(terminalTabFolderLabel('E:\\home', 'E:/home')).toBe('~');
+    expect(terminalTabFolderLabel('C:/Users/chm', 'C:/Users/chm')).toBe('~');
     // A different user's home-shaped path is not home when homeDir is known.
     expect(terminalTabFolderLabel('/home/other', '/home/chm')).toBe('other');
+    expect(terminalTabFolderLabel('C:/Users/Public', 'C:/Users/chm')).toBe('Public');
+    expect(terminalTabFolderLabel('C:/Users/other', 'C:/Users/chm')).toBe('other');
+    expect(terminalTabFolderLabel('/root', '/home/chm')).toBe('root');
   });
 
   it('returns the root for a bare root path', () => {
@@ -215,6 +219,11 @@ describe('dynamicTerminalTabName', () => {
     expect(dynamicTerminalTabName('bash', {}, '')).toBeNull();
     expect(dynamicTerminalTabName('bash', {}, null)).toBeNull();
     expect(dynamicTerminalTabName('bash', {}, 'relative')).toBeNull();
+  });
+
+  it('passes an explicit homeDir through to the folder label', () => {
+    expect(dynamicTerminalTabName('powershell', {}, 'C:/Users/Public', 'C:/Users/chm')).toBe('powershell: Public');
+    expect(dynamicTerminalTabName('powershell', {}, 'C:/Users/chm', 'C:/Users/chm')).toBe('powershell: ~');
   });
 });
 
