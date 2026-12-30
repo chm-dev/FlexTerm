@@ -9,6 +9,9 @@ import {
   nextGenericTabName,
   GENERIC_COMPONENT_BASE_NAMES,
   capitalizeGenericTabName,
+  terminalTabFolderLabel,
+  dynamicTerminalTabName,
+  dynamicTabNameDecision,
 } from './tabNaming';
 
 describe('terminalTabBaseName', () => {
@@ -149,5 +152,100 @@ describe('capitalizeGenericTabName', () => {
     for (const name of Object.values(SHELL_TAB_NAMES)) {
       expect(capitalizeGenericTabName(name)).toBe(name);
     }
+  });
+});
+
+describe('terminalTabFolderLabel', () => {
+  it('returns the last segment of a POSIX path', () => {
+    expect(terminalTabFolderLabel('/home/chm/projects/flexterm')).toBe('flexterm');
+    expect(terminalTabFolderLabel('/home/chm/projects/flexterm/')).toBe('flexterm');
+    expect(terminalTabFolderLabel('/tmp')).toBe('tmp');
+  });
+
+  it('returns the last segment of a Windows drive path (either separator)', () => {
+    expect(terminalTabFolderLabel('C:/dev/AI/FlexTerm')).toBe('FlexTerm');
+    expect(terminalTabFolderLabel('C:\\dev\\AI\\FlexTerm')).toBe('FlexTerm');
+    expect(terminalTabFolderLabel('C:/dev/AI/FlexTerm/')).toBe('FlexTerm');
+  });
+
+  it('renders the home folder as ~ on Linux and Windows', () => {
+    expect(terminalTabFolderLabel('/home/chm')).toBe('~');
+    expect(terminalTabFolderLabel('/home/chm/')).toBe('~');
+    expect(terminalTabFolderLabel('/root')).toBe('~');
+    expect(terminalTabFolderLabel('C:/Users/chm')).toBe('~');
+    expect(terminalTabFolderLabel('C:\\Users\\chm')).toBe('~');
+    expect(terminalTabFolderLabel('d:/users/chm')).toBe('~'); // drive/Users case-insensitive
+    // Subdirectories of home keep their own name.
+    expect(terminalTabFolderLabel('/home/chm/projects')).toBe('projects');
+    expect(terminalTabFolderLabel('C:/Users/chm/Documents')).toBe('Documents');
+  });
+
+  it('honours an explicit homeDir by exact match over the shape rule', () => {
+    expect(terminalTabFolderLabel('/srv/home', '/srv/home')).toBe('~');
+    expect(terminalTabFolderLabel('E:\\home', 'E:/home')).toBe('~');
+    // A different user's home-shaped path is not home when homeDir is known.
+    expect(terminalTabFolderLabel('/home/other', '/home/chm')).toBe('other');
+  });
+
+  it('returns the root for a bare root path', () => {
+    expect(terminalTabFolderLabel('/')).toBe('/');
+    expect(terminalTabFolderLabel('C:/')).toBe('C:/');
+  });
+
+  it('rejects non-absolute and empty cwds', () => {
+    expect(terminalTabFolderLabel('')).toBeNull();
+    expect(terminalTabFolderLabel('   ')).toBeNull();
+    expect(terminalTabFolderLabel('relative/dir')).toBeNull();
+    expect(terminalTabFolderLabel('C:')).toBeNull();
+    expect(terminalTabFolderLabel(null)).toBeNull();
+    expect(terminalTabFolderLabel(42)).toBeNull();
+  });
+});
+
+describe('dynamicTerminalTabName', () => {
+  it('names a tab `shell: folder` using the shell base name', () => {
+    expect(dynamicTerminalTabName('bash', {}, '/home/chm/projects')).toBe('bash: projects');
+    expect(dynamicTerminalTabName('powershell', {}, 'C:/dev/AI')).toBe('powershell: AI');
+    expect(dynamicTerminalTabName('wps', {}, 'C:/Users/chm')).toBe('windows powershell: ~');
+    expect(dynamicTerminalTabName('custom-1', { 'custom-1': 'Git Bash' }, '/work')).toBe('git bash: work');
+    expect(dynamicTerminalTabName(undefined, {}, '/work')).toBe('Terminal: work');
+  });
+
+  it('returns null without a usable cwd', () => {
+    expect(dynamicTerminalTabName('bash', {}, '')).toBeNull();
+    expect(dynamicTerminalTabName('bash', {}, null)).toBeNull();
+    expect(dynamicTerminalTabName('bash', {}, 'relative')).toBeNull();
+  });
+});
+
+describe('dynamicTabNameDecision', () => {
+  it('allows renaming a tab that still wears its initial shell-based name', () => {
+    expect(dynamicTabNameDecision('bash', undefined, 'bash')).toBe(true);
+    expect(dynamicTabNameDecision('bash 2', undefined, 'bash')).toBe(true);
+    expect(dynamicTabNameDecision('bash 12', undefined, 'bash')).toBe(true);
+  });
+
+  it('allows renaming a tab dynamic naming previously applied', () => {
+    expect(dynamicTabNameDecision('bash: projects', 'bash: projects', 'bash')).toBe(true);
+  });
+
+  it('never clobbers a user rename', () => {
+    expect(dynamicTabNameDecision('my work', 'bash: projects', 'bash')).toBe(false);
+    expect(dynamicTabNameDecision('my work', undefined, 'bash')).toBe(false);
+    // A user rename that happens to look dynamic still blocks: it is not
+    // the last applied name and not a shell-based name.
+    expect(dynamicTabNameDecision('bash: other', 'bash: projects', 'bash')).toBe(false);
+    expect(dynamicTabNameDecision('bash', 'bash: projects', 'zsh')).toBe(false);
+  });
+
+  it('rejects empty or non-string current names', () => {
+    expect(dynamicTabNameDecision('', undefined, 'bash')).toBe(false);
+    expect(dynamicTabNameDecision(null, undefined, 'bash')).toBe(false);
+    expect(dynamicTabNameDecision(42, undefined, 'bash')).toBe(false);
+  });
+
+  it('does not let a base prefix match a longer shell name', () => {
+    expect(dynamicTabNameDecision('bashful 2', undefined, 'bash')).toBe(false);
+    expect(dynamicTabNameDecision('bash 2x', undefined, 'bash')).toBe(false);
   });
 });

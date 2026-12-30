@@ -18,6 +18,8 @@ export const DEFAULT_SETTINGS = {
   editorMinimap: true,
   // Default for newly created terminals only.
   saveHistoryAuto: false,
+  // Name terminal tabs from the shell's current folder.
+  dynamicTabNames: false,
   shortcuts: { ...DEFAULT_SHORTCUTS },
 };
 

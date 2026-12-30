@@ -55,3 +55,54 @@ export const capitalizeGenericTabName = (name) => {
   if (typeof name !== 'string' || !GENERIC_TAB_NAME_RE.test(name)) return name;
   return name.charAt(0).toUpperCase() + name.slice(1);
 };
+
+// Dynamic terminal tab names (`<shell>: <folder>`) from the shell's cwd.
+// The folder is the last path segment; the home folder renders as `~`.
+// An explicit `homeDir` wins by exact match; without one (no home IPC
+// exists), the standard home shapes are recognised: `/home/<user>`,
+// `/root`, and `<drive>:/Users/<user>`.
+const normalizeTabPath = (p) => {
+  const forward = String(p).replace(/\\/g, '/').replace(/\/+$/, '');
+  // `C:/` strips to a bare drive letter; restore the root slash.
+  return forward === '' ? '/' : /^[A-Za-z]:$/.test(forward) ? `${forward}/` : forward;
+};
+
+const isHomeTabPath = (norm, homeDir) => {
+  // An explicit home is authoritative: the shape rule would mistake
+  // another user's home-shaped path for home.
+  if (homeDir) return normalizeTabPath(homeDir).toLowerCase() === norm.toLowerCase();
+  return norm === '/root'
+    || /^\/home\/[^/]+$/.test(norm)
+    || /^[A-Za-z]:\/Users\/[^/]+$/i.test(norm);
+};
+
+// Last segment of `cwd`, or `~` for home, or `/` for the root. Null when
+// `cwd` is not a usable absolute path.
+export const terminalTabFolderLabel = (cwd, homeDir) => {
+  if (typeof cwd !== 'string' || cwd.trim() === '') return null;
+  if (/^[A-Za-z]:$/.test(cwd.trim())) return null; // bare drive letter, not a path
+  const norm = normalizeTabPath(cwd.trim());
+  if (!norm.startsWith('/') && !/^[A-Za-z]:\//.test(norm)) return null;
+  if (isHomeTabPath(norm, homeDir)) return '~';
+  return norm.split('/').pop() || norm;
+};
+
+// `bash: projects`, `pwsh: ~` — or null when there is no cwd to name from.
+// The shell prefix reuses `terminalTabBaseName`, so `powershell` and `wps`
+// stay distinct here as everywhere else.
+export const dynamicTerminalTabName = (shellId, shellNames, cwd, homeDir) => {
+  const folder = terminalTabFolderLabel(cwd, homeDir);
+  if (!folder) return null;
+  return `${terminalTabBaseName(shellId, shellNames)}: ${folder}`;
+};
+
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// True when `name` is machine-generated: the initial shell-based name
+// (`base` or `base N`) or a name dynamic naming previously applied.
+// Anything else is a user rename, which dynamic naming must not clobber.
+export const dynamicTabNameDecision = (currentName, lastAppliedName, base) => {
+  if (typeof currentName !== 'string' || currentName === '') return false;
+  if (lastAppliedName && currentName === lastAppliedName) return true;
+  return currentName === base || new RegExp(`^${escapeRegExp(base)} \\d+$`).test(currentName);
+};

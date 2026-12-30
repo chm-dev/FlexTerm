@@ -20,7 +20,10 @@ import {
   nextFreeSuffixedName,
   nextGenericTabName,
   capitalizeGenericTabName,
+  dynamicTerminalTabName,
+  dynamicTabNameDecision,
 } from './platform/tabNaming';
+import { parseCwdChangedPayload } from './platform/cwdTracking';
 // Terminal-originated opens land in the next tabset, not the focused one.
 import { collectTabsetIds, nextTabsetId, sourceTabsetId } from './platform/nextTabset';
 import { resolveFocusTabsetSync } from './platform/focusTabset';
@@ -515,6 +518,77 @@ const App = () => {
     const base = terminalTabBaseName(shellId, shellsNamesRef.current);
     return nextFreeSuffixedName(base, getComponentTabNames('terminal'));
   };
+
+  // Dynamic tab names: rename terminal tabs from the shell's cwd on the
+  // backend's change-only cwd push (no polling). The last applied name
+  // per id decides whether a rename is machine-generated; a user rename
+  // is left alone. Reads refs only, so the subscription below never
+  // resubscribes on re-renders.
+  const dynamicTabNamesRef = useRef(new Map());
+  const applyDynamicTabName = useCallback((terminalId, cwd) => {
+    const currentModel = modelRef.current;
+    const node = currentModel?.getNodeById?.(terminalId);
+    if (!node || node.getComponent?.() !== 'terminal') {
+      dynamicTabNamesRef.current.delete(terminalId); // closed / stale id
+      return;
+    }
+    const shellId = node.getConfig?.()?.shellId;
+    const name = dynamicTerminalTabName(shellId, shellsNamesRef.current, cwd);
+    if (!name) return;
+    const currentName = node.getName?.();
+    if (currentName === name) {
+      dynamicTabNamesRef.current.set(terminalId, name);
+      return;
+    }
+    if (!dynamicTabNameDecision(
+      currentName,
+      dynamicTabNamesRef.current.get(terminalId),
+      terminalTabBaseName(shellId, shellsNamesRef.current),
+    )) return;
+    dynamicTabNamesRef.current.set(terminalId, name);
+    currentModel.doAction(Actions.updateNodeAttributes(terminalId, { name }));
+  }, []);
+
+  const dynamicTabNamesEnabled = settings?.dynamicTabNames === true;
+  useEffect(() => {
+    if (!dynamicTabNamesEnabled) return;
+    let cancelled = false;
+    const maybePromise = window.electronAPI?.onTerminalCwdChanged?.((payload) => {
+      const parsed = parseCwdChangedPayload(payload);
+      if (parsed) applyDynamicTabName(parsed.terminalId, parsed.cwd);
+    });
+    let unlisten;
+    if (maybePromise && typeof maybePromise.then === 'function') {
+      maybePromise.then((fn) => {
+        if (cancelled) fn?.();
+        else unlisten = fn;
+      }).catch(() => {
+        // Stay silent; the one-shot sweep below still names open tabs.
+      });
+    }
+    // One-shot sweep for already-open terminals: the push fires only on
+    // change, so enabling mid-session would otherwise leave stale names
+    // until the next `cd`.
+    const sweep = async () => {
+      const nodes = [];
+      modelRef.current?.visitNodes?.((node) => {
+        if (node.getType?.() === 'tab' && node.getComponent?.() === 'terminal') {
+          nodes.push(node.getId?.());
+        }
+      });
+      for (const id of nodes) {
+        if (cancelled || !id) continue;
+        const cwd = await getTerminalCwd(id);
+        if (!cancelled && cwd) applyDynamicTabName(id, cwd);
+      }
+    };
+    void sweep();
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dynamicTabNamesEnabled, applyDynamicTabName]);
 
   // `targetTerminalId` splits that terminal's tabset; omitted = active.
   // Shell: explicit shellId, then source tab config, then default.
