@@ -207,12 +207,19 @@ describe('terminalTabFolderLabel', () => {
 });
 
 describe('dynamicTerminalTabName', () => {
-  it('names a tab `shell: folder` using the shell base name', () => {
-    expect(dynamicTerminalTabName('bash', {}, '/home/chm/projects')).toBe('bash: projects');
-    expect(dynamicTerminalTabName('powershell', {}, 'C:/dev/AI')).toBe('powershell: AI');
-    expect(dynamicTerminalTabName('wps', {}, 'C:/Users/chm')).toBe('windows powershell: ~');
-    expect(dynamicTerminalTabName('custom-1', { 'custom-1': 'Git Bash' }, '/work')).toBe('git bash: work');
-    expect(dynamicTerminalTabName(undefined, {}, '/work')).toBe('Terminal: work');
+  it('names a tab `shell:folder` (no space) using the shell base name', () => {
+    expect(dynamicTerminalTabName('bash', {}, '/home/chm/projects')).toBe('bash:projects');
+    expect(dynamicTerminalTabName('powershell', {}, 'C:/dev/AI')).toBe('powershell:AI');
+    expect(dynamicTerminalTabName('wps', {}, 'C:/Users/chm')).toBe('windows powershell:~');
+    expect(dynamicTerminalTabName('custom-1', { 'custom-1': 'Git Bash' }, '/work')).toBe('git bash:work');
+    // No shell id at this pure-function level still falls back to
+    // `Terminal`; App resolves the real default shell before calling.
+    expect(dynamicTerminalTabName(undefined, {}, '/work')).toBe('Terminal:work');
+  });
+
+  it('renders the home folder as `~` with no space', () => {
+    expect(dynamicTerminalTabName('bash', {}, '/home/chm')).toBe('bash:~');
+    expect(dynamicTerminalTabName('powershell', {}, 'C:/Users/chm', 'C:/Users/chm')).toBe('powershell:~');
   });
 
   it('returns null without a usable cwd', () => {
@@ -222,8 +229,8 @@ describe('dynamicTerminalTabName', () => {
   });
 
   it('passes an explicit homeDir through to the folder label', () => {
-    expect(dynamicTerminalTabName('powershell', {}, 'C:/Users/Public', 'C:/Users/chm')).toBe('powershell: Public');
-    expect(dynamicTerminalTabName('powershell', {}, 'C:/Users/chm', 'C:/Users/chm')).toBe('powershell: ~');
+    expect(dynamicTerminalTabName('powershell', {}, 'C:/Users/Public', 'C:/Users/chm')).toBe('powershell:Public');
+    expect(dynamicTerminalTabName('powershell', {}, 'C:/Users/chm', 'C:/Users/chm')).toBe('powershell:~');
   });
 });
 
@@ -235,26 +242,52 @@ describe('dynamicTabNameDecision', () => {
   });
 
   it('allows renaming a tab dynamic naming previously applied', () => {
+    expect(dynamicTabNameDecision('bash:projects', 'bash:projects', 'bash')).toBe(true);
     expect(dynamicTabNameDecision('bash: projects', 'bash: projects', 'bash')).toBe(true);
+    expect(dynamicTabNameDecision('bash:~', undefined, 'bash')).toBe(true);
   });
 
-  it('never clobbers a user rename', () => {
-    expect(dynamicTabNameDecision('my work', 'bash: projects', 'bash')).toBe(false);
+  it('migrates persisted auto names without a last-applied record', () => {
+    // `lastAppliedName` is in-memory only; after a restart a tab still
+    // wearing a machine-generated name must be recognised by shape so
+    // it updates to the current format instead of sticking forever.
+    expect(dynamicTabNameDecision('bash:Documents', undefined, 'bash')).toBe(true);
+    expect(dynamicTabNameDecision('bash: ~', undefined, 'bash')).toBe(true);
+    expect(dynamicTabNameDecision('Terminal: ~', undefined, 'bash')).toBe(true);
+    expect(dynamicTerminalTabName('bash', {}, '/home/chm/Documents')).toBe('bash:Documents');
+    // An explicit-shell tab keeps its own base; the legacy `Terminal`
+    // shape still migrates when the resolved base is a real shell.
+    expect(dynamicTabNameDecision('Terminal', undefined, 'powershell')).toBe(true);
+    expect(dynamicTabNameDecision('Terminal 2', undefined, 'powershell')).toBe(true);
+    expect(dynamicTabNameDecision('Terminal:Documents', undefined, 'powershell')).toBe(true);
+  });
+
+  it('never clobbers a genuine custom name', () => {
+    expect(dynamicTabNameDecision('my work', 'bash:projects', 'bash')).toBe(false);
     expect(dynamicTabNameDecision('my work', undefined, 'bash')).toBe(false);
-    // A user rename that happens to look dynamic still blocks: it is not
-    // the last applied name and not a shell-based name.
-    expect(dynamicTabNameDecision('bash: other', 'bash: projects', 'bash')).toBe(false);
-    expect(dynamicTabNameDecision('bash', 'bash: projects', 'zsh')).toBe(false);
+    expect(dynamicTabNameDecision('a long gibberish tab name the user typed', undefined, 'bash')).toBe(false);
+    expect(dynamicTabNameDecision('other: folder', undefined, 'bash')).toBe(false);
+    // A bare shell name for a different shell is not auto for this base
+    // (and not the legacy Terminal shape either).
+    expect(dynamicTabNameDecision('bash', 'bash:projects', 'zsh')).toBe(false);
+    // Residual: a *live* user rename is protected by App's renamed-tab
+    // set, not by this shape check — a persisted rename that exactly
+    // matches an auto shape (e.g. `bash: other`) is indistinguishable
+    // from a machine name and will be migrated.
+    expect(dynamicTabNameDecision('bash: other', 'bash:projects', 'bash')).toBe(true);
   });
 
   it('rejects empty or non-string current names', () => {
     expect(dynamicTabNameDecision('', undefined, 'bash')).toBe(false);
     expect(dynamicTabNameDecision(null, undefined, 'bash')).toBe(false);
     expect(dynamicTabNameDecision(42, undefined, 'bash')).toBe(false);
+    expect(dynamicTabNameDecision('bash:', undefined, 'bash')).toBe(false);
+    expect(dynamicTabNameDecision('bash: ', undefined, 'bash')).toBe(false);
   });
 
   it('does not let a base prefix match a longer shell name', () => {
     expect(dynamicTabNameDecision('bashful 2', undefined, 'bash')).toBe(false);
     expect(dynamicTabNameDecision('bash 2x', undefined, 'bash')).toBe(false);
+    expect(dynamicTabNameDecision('bashful:projects', undefined, 'bash')).toBe(false);
   });
 });

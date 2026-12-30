@@ -194,6 +194,10 @@ $font-family: 'Geist Variable', 'Geist', -apple-system, BlinkMacSystemFont, 'Seg
   }
 
   &_content {
+    // Base sets `display: flex` here, which disables text-overflow;
+    // block + `min-width: 0` lets the flex item shrink and ellipsize.
+    display: block;
+    min-width: 0;
     max-width: 188px;
     overflow: hidden;
     text-overflow: ellipsis;

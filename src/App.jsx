@@ -175,6 +175,12 @@ const App = () => {
   // Shell id → profile name map (built-ins + custom), refreshed on `shells-changed`.
   const shellsNamesRef = useRef({});
   const [availableShells, setAvailableShells] = useState([]);
+  // Latest ordered shell list for ref-only handlers; the available
+  // list's first entry is the backend's default-shell fallback.
+  const availableShellsRef = useRef([]);
+  useEffect(() => {
+    availableShellsRef.current = availableShells;
+  }, [availableShells]);
   const editorStatesRef = useRef({}); // Mirror of `editorStates`, read at save flush.
   // Editor save handlers keyed by id; Ctrl+S calls the active one.
   const editorSaveHandlersRef = useRef({});
@@ -225,6 +231,12 @@ const App = () => {
   useEffect(() => {
     settingsReadyRef.current = settingsReady;
   }, [settingsReady]);
+  // Latest settings for ref-only handlers (dynamic tab naming); the
+  // callback below must not resubscribe on every settings change.
+  const settingsRef = useRef(settings);
+  useEffect(() => {
+    settingsRef.current = settings;
+  }, [settings]);
   // Bumps on every layout swap so editor/spreadsheet tabs remount.
   const [layoutGeneration, setLayoutGeneration] = useState(0);
   const [layoutLoadError, setLayoutLoadError] = useState(null);
@@ -521,22 +533,36 @@ const App = () => {
   };
 
   // Dynamic tab names: rename terminal tabs from the shell's cwd on the
-  // backend's change-only cwd push (no polling). The last applied name
-  // per id decides whether a rename is machine-generated; a user rename
-  // is left alone. Reads refs only, so the subscription below never
-  // resubscribes on re-renders.
+  // backend's change-only cwd push (no polling). Explicit user renames
+  // (recorded in `handleModelChange` on RENAME_TAB) are sticky and are
+  // never overwritten; for the rest, the last applied name plus the
+  // auto-shape check in tabNaming decide whether a rename is
+  // machine-generated. Reads refs only, so the subscription below
+  // never resubscribes on re-renders.
   const dynamicTabNamesRef = useRef(new Map());
+  const userRenamedTabsRef = useRef(new Set());
   // Real home dir for the dynamic-name `~`; null until fetched (or when
   // unavailable, in which case the shape fallback in tabNaming applies).
   const homeDirRef = useRef(null);
   const applyDynamicTabName = useCallback((terminalId, cwd) => {
+    // A rename textbox is open: a model rename now would re-render
+    // the tab and disturb the in-flight edit.
+    if (typeof document !== 'undefined'
+      && document.querySelector('.flexlayout__tab_button_textbox')) return;
+    if (userRenamedTabsRef.current.has(terminalId)) return;
     const currentModel = modelRef.current;
     const node = currentModel?.getNodeById?.(terminalId);
     if (!node || node.getComponent?.() !== 'terminal') {
       dynamicTabNamesRef.current.delete(terminalId); // closed / stale id
+      userRenamedTabsRef.current.delete(terminalId);
       return;
     }
-    const shellId = node.getConfig?.()?.shellId;
+    // Shell-less tabs name after the real default shell, not the
+    // generic `Terminal` fallback; the available list is ordered
+    // with the default first, mirroring the backend fallback.
+    const shellId = node.getConfig?.()?.shellId
+      ?? settingsRef.current?.defaultShell
+      ?? availableShellsRef.current[0]?.id;
     const name = dynamicTerminalTabName(shellId, shellsNamesRef.current, cwd, homeDirRef.current);
     if (!name) return;
     const currentName = node.getName?.();
@@ -1837,6 +1863,11 @@ const App = () => {
     if (isFocusOnlyModelChange(action, Actions.SET_ACTIVE_TABSET)) {
       setFocusRevision((prev) => prev + 1);
       return;
+    }
+    // User rename: mark the tab sticky so dynamic naming never
+    // overwrites it, even if the new name looks machine-generated.
+    if (action?.type === Actions.RENAME_TAB && action?.data?.node) {
+      userRenamedTabsRef.current.add(action.data.node);
     }
     // Delete: focus the tab flexlayout revealed, or fall back to a
     // remaining component when the tabset emptied. Both close paths

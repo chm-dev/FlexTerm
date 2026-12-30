@@ -56,7 +56,7 @@ export const capitalizeGenericTabName = (name) => {
   return name.charAt(0).toUpperCase() + name.slice(1);
 };
 
-// Dynamic terminal tab names (`<shell>: <folder>`) from the shell's cwd.
+// Dynamic terminal tab names (`<shell>:<folder>`) from the shell's cwd.
 // The folder is the last path segment; the home folder renders as `~`.
 // An explicit `homeDir` (fetched by App.jsx) wins by exact match; without
 // one (fetch unavailable), the standard home shapes are recognised as a
@@ -87,22 +87,39 @@ export const terminalTabFolderLabel = (cwd, homeDir) => {
   return norm.split('/').pop() || norm;
 };
 
-// `bash: projects`, `pwsh: ~` — or null when there is no cwd to name from.
+// `bash:projects`, `pwsh:~` — or null when there is no cwd to name from.
 // The shell prefix reuses `terminalTabBaseName`, so `powershell` and `wps`
 // stay distinct here as everywhere else.
 export const dynamicTerminalTabName = (shellId, shellNames, cwd, homeDir) => {
   const folder = terminalTabFolderLabel(cwd, homeDir);
   if (!folder) return null;
-  return `${terminalTabBaseName(shellId, shellNames)}: ${folder}`;
+  return `${terminalTabBaseName(shellId, shellNames)}:${folder}`;
 };
 
 const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+// True when `name` is machine-generated for one base: the initial
+// shell-based name (`base` or `base N`) or a dynamic name dynamic
+// naming previously applied, in either the current `base:folder` or
+// the legacy spaced `base: folder` form. Anything else is a user
+// rename, which dynamic naming must not clobber.
+const isAutoTabNameForBase = (name, base) => {
+  if (typeof base !== 'string' || base === '') return false;
+  if (name === base || new RegExp(`^${escapeRegExp(base)} \\d+$`).test(name)) return true;
+  return new RegExp(`^${escapeRegExp(base)}: ?(\\S.*)$`).test(name);
+};
+
 // True when `name` is machine-generated: the initial shell-based name
 // (`base` or `base N`) or a name dynamic naming previously applied.
-// Anything else is a user rename, which dynamic naming must not clobber.
+// `base` is the resolved shell's base; `Terminal` is also checked
+// because shell-less tabs were machine-named with it before the
+// resolved default shell was used, so their persisted names
+// (`Terminal`, `Terminal: ~`) must still migrate. Live user renames
+// are protected separately by App's rename tracking, not here: a
+// persisted name that happens to match an auto shape is migrated.
 export const dynamicTabNameDecision = (currentName, lastAppliedName, base) => {
   if (typeof currentName !== 'string' || currentName === '') return false;
   if (lastAppliedName && currentName === lastAppliedName) return true;
-  return currentName === base || new RegExp(`^${escapeRegExp(base)} \\d+$`).test(currentName);
+  return isAutoTabNameForBase(currentName, base)
+    || (base !== 'Terminal' && isAutoTabNameForBase(currentName, 'Terminal'));
 };
