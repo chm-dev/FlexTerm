@@ -215,40 +215,6 @@ select:focus-visible {
     outline: none;
   }
 
-  // Halo lives only while the panel is open.
-  &::before {
-    content: '';
-    position: absolute;
-    top: -10%;
-    left: 50%;
-    width: min(650px, 88vw);
-    height: 236px;
-    transform: translateX(-50%);
-    background:
-      radial-gradient(ellipse at 28% 38%, rgba(201, 244, 90, 0.27), transparent 58%),
-      radial-gradient(ellipse at 72% 38%, rgba(122, 162, 255, 0.31), transparent 58%);
-      
-    filter: blur(50px);
-    opacity: 0.75;
-    pointer-events: none;
-    z-index: 0;
-    // High start opacity: at small scale the halo hides behind the panel.
-    // will-change avoids a raster wait; remount restarts the animation.
-    will-change: transform, opacity;
-    animation: top-bar-glow-in 5s ease-out infinite alternate;
-    animation-delay: -2s;
-  }
-}
-
-@keyframes top-bar-glow-in {
-  from {
-    transform: translateX(-50%) scale(0.2);
-    opacity: 0.55;
-  }
-  to {
-    transform: translateX(-50%) scale(1);
-    opacity: 0.95;
-  }
 }
 
 // Registered so the border conic gradient can interpolate its angle.
@@ -274,10 +240,10 @@ select:focus-visible {
   box-shadow:
     0 26px 70px rgba(0, 0, 0, 0.58),
     0 0 42px rgba(122, 162, 255, 0.13),
-    0 0 72px rgba(201, 244, 90, 0.05),
-    inset 0 1px 0 rgba(255, 255, 255, 0.045);
+    0 0 72px rgba(201, 244, 90, 0.15),
+    inset 0 1px 0 rgba(255, 255, 255, 0.145);
   animation:
-    launcher-bar-in 250ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    launcher-bar-in 1.5s cubic-bezier(0.2, 0.8, 0.2, 1),
     top-bar-border-angle 3s linear infinite;
 }
 
@@ -293,12 +259,22 @@ select:focus-visible {
 @keyframes launcher-bar-in {
   from {
     opacity: 0.5;
-    transform: translateY(-20px) scale(1)
+    transform: translateY(-20px) scale(0.95);
+    box-shadow: none;
     
   }
-  to {
-    opacity: 1;
+  15% {
+        opacity: 1;
     transform: translateY(0) scale(1);
+  }
+  
+  to {
+
+     box-shadow:
+    0 26px 70px rgba(0, 0, 0, 0.58),
+    0 0 42px rgba(122, 162, 255, 0.13),
+    0 0 72px rgba(201, 244, 90, 0.15),
+    inset 0 1px 0 rgba(255, 255, 255, 0.145);
   }
 }
 
