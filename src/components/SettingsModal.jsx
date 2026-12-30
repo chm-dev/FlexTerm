@@ -780,6 +780,22 @@ export default function SettingsModal({ open, onClose, onSavePreset, onApplyPres
               the HST module in the status bar or the terminal
               right-click context menu.
             </div>
+            <div className="settings-row">
+              <label className="settings-label" htmlFor="settings-dynamic-tab-names">
+                Name tabs by current folder
+              </label>
+              <input
+                id="settings-dynamic-tab-names"
+                type="checkbox"
+                checked={settings.dynamicTabNames}
+                onChange={(e) => setField({ dynamicTabNames: e.target.checked })}
+              />
+            </div>
+            <div className="settings-note">
+              Terminal tabs show the shell and current folder, e.g.
+              {' '}bash: projects (home as ~). Tabs you rename yourself
+              are left alone.
+            </div>
           </section>
 
           <CustomShellsSection />

@@ -1,3 +1,4 @@
+pub mod foreground;
 pub mod manager;
 pub mod peb_cwd;
 pub mod session;

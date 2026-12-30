@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { FileCode2, Settings, SquareTerminal, Table2, X } from 'lucide-react';
+import { FileCode2, Settings, SquareTerminal, Table2 } from 'lucide-react';
 import BrandGlyph from './BrandGlyph.jsx';
 
 // Transient Ctrl+T launch panel; focusing it makes the single-key chords
@@ -17,7 +17,6 @@ const TopBar = ({
   onShellMouseDown,
   onAddShell,
   onOpenSettings,
-  onClose,
   onDismiss,
   containerRef,
 }) => {
@@ -71,12 +70,12 @@ const TopBar = ({
 
           <button
             type="button"
-            className="top-bar__close"
-            onClick={onClose}
-            title="Close (Esc)"
-            aria-label="Close launch panel"
+            className="top-bar__icon-button"
+            onClick={onOpenSettings}
+            title="Settings (Ctrl+,)"
+            aria-label="Open settings"
           >
-            <X size={15} strokeWidth={1.9} aria-hidden="true" />
+            <Settings size={15} strokeWidth={1.8} aria-hidden="true" />
           </button>
         </div>
 
@@ -127,16 +126,6 @@ const TopBar = ({
               </button>
             ))}
           </div>
-
-          <button
-            type="button"
-            className="top-bar__icon-button"
-            onClick={onOpenSettings}
-            title="Settings (Ctrl+,)"
-            aria-label="Open settings"
-          >
-            <Settings size={15} strokeWidth={1.8} aria-hidden="true" />
-          </button>
         </div>
       </div>
     </div>

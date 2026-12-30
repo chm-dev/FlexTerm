@@ -3,7 +3,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { Model, Actions } from 'flexlayout-react';
-import { statusBarDirtyFor, isFocusOnlyModelChange } from './statusBar';
+import { statusBarDirtyFor, isFocusOnlyModelChange, statusBarMetadataView } from './statusBar';
 
 describe('isFocusOnlyModelChange (focusRevision signal)', () => {
   it('is true only for SET_ACTIVE_TABSET', () => {
@@ -138,5 +138,35 @@ describe('status-bar focus semantics against the real flexlayout Model', () => {
     model.doAction(Actions.selectTab('spreadsheet-1'));
     expect(focusedComponent(model)).toBe('spreadsheet');
     expect(statusBarDirtyFor(focusedComponent(model), true)).toBe(false);
+  });
+});
+describe('statusBarMetadataView', () => {
+  it('shows the pid and foreground name when busy', () => {
+    expect(statusBarMetadataView({ pid: 1234, busy: true, foregroundPid: 5678, foregroundName: 'cargo' }))
+      .toEqual({ pid: 1234, state: 'cargo', busy: true });
+  });
+
+  it('shows idle when the foreground group is the shell', () => {
+    expect(statusBarMetadataView({ pid: 1234, busy: false, foregroundPid: 1234, foregroundName: null }))
+      .toEqual({ pid: 1234, state: 'idle', busy: false });
+  });
+
+  it('shows bare `busy` when the foreground name is unreadable', () => {
+    expect(statusBarMetadataView({ pid: 1234, busy: true, foregroundPid: 5678, foregroundName: null }))
+      .toEqual({ pid: 1234, state: 'busy', busy: true });
+    expect(statusBarMetadataView({ pid: 1234, busy: true, foregroundPid: 5678, foregroundName: '' }))
+      .toEqual({ pid: 1234, state: 'busy', busy: true });
+  });
+
+  it('is PID-only when busy is unknown (Windows)', () => {
+    expect(statusBarMetadataView({ pid: 1234, busy: null, foregroundPid: null, foregroundName: null }))
+      .toEqual({ pid: 1234, state: null, busy: null });
+  });
+
+  it('returns null without a usable pid', () => {
+    expect(statusBarMetadataView(null)).toBeNull();
+    expect(statusBarMetadataView({ pid: 0 })).toBeNull();
+    expect(statusBarMetadataView({ pid: '1234' })).toBeNull();
+    expect(statusBarMetadataView({})).toBeNull();
   });
 });

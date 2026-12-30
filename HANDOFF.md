@@ -6,44 +6,106 @@ is the source of truth. Read `AGENTS.md` first for workflow and rules.
 
 ## Current state
 
-- **CR #59 merged to `main`.** Branch `fix/cr-59-remediation`
-  fast-forwarded into `main` at `0732a22` (pushed). All 69
-  consolidated remediation items plus the 10 regression-round FAIL
-  fixes landed, including the internal shell alias rename `ft` → `flt`
-  (PowerShell/cmd/WSL/fish/bash/sh/zsh hooks). Issues #59, umbrella
-  #60 and subtasks #61–#70 are **closed**, board **Done**; #71/#72/#73
-  were already Done. CI run #50 green on both OSes (NSIS + deb/AppImage).
-- **Verification (2026-12-30, lead):** `npm test` **564/564**,
-  `cargo test --locked` **208/208**, fmt/clippy clean. Earlier this
-  round: full `npm run build` exit 0 (deb 9.80 MiB + AppImage
-  92.00 MiB), release cold-start smoke with two file args OK.
-- **Parked, user-only (board Parked, `manual-test`, assigned to
-  chm-dev)** — minor, cannot be tested right now; deal with later,
-  after merge. Do not mark verified from CI/agent evidence:
-  - #74 §7.3 screen-reader announces palette active item
-  - #75 §6.3 multi-monitor DPI bounds restore
-  - #76 Windows ConPTY / PEB cwd, quake slide + bounds
-  - #77 Windows `cmd` `flt` hook + clipboard copy/paste (title/body
-    updated from `ft` at merge)
-  - #78 Windows NSIS install / uninstall
-  - #79 Windows quake registration fatal path, pilot absence, §6.6 trim
-- **Known residuals:** edit <50 ms before a spreadsheet close may
-  close unprompted; §6.6 GTK `GtkFileChooserWidget` trims spaced
-  Save As filenames (accepted platform limitation, Windows half in
-  #79); `pilot` capability inert in release by design (debug-only
-  registration).
+- **Session S06 accepted and merged to `main` (`--no-ff`, `fixes #2 #3
+  #80 #81 #84`) on 2026-12-30** — user accepted ("all tests are green");
+  the session branch is deleted. Issues #2, #3, #80, #81, #84 are closed
+  → Done. #14 was closed as stale → Done (user decision), not on this
+  branch; #82 (Backlog/M), #83 (Backlog/S) and #85 (Backlog/S, linked
+  from #2) are future work.
+- Known outside S06: CI on `main` currently fails at the Rust dependency audit step (both OSes) — #83; the branch CI hits the same step after its compile/test gates.
+- **#2 — status-bar terminal metadata:** focused terminal shows, left
+  to right, history • folder icon + path • PID (copy-icon button +
+  bare digits, `PID 1234` tooltip; clicking copies the PID, Copy→Check
+  for ~1 s) • active subprocess (busy child name/`busy`: bold 700,
+  accent colour, monospace, 110% size; `idle` normal, not uppercased).
+  Dot dividers appear only between two present modules (history
+  divider only when a following module exists); Windows is PID-only;
+  hidden for editor/workspace and unknown PID. Linux busy + child name
+  reuse the existing 500 ms watcher; new `terminal-metadata-changed`
+  event and `get_terminal_metadata` command.
+- **#3 — dynamic terminal tab names:** `dynamicTabNames` setting
+  (default off) names tabs `${shellBase}:${folder}` (no space, e.g.
+  `bash:Documents`, `bash:~`) from cwd pushes; home shows `~` via
+  Tauri `homeDir()`. Shell-less tabs resolve the real default shell
+  (node `shellId`, then `settings.defaultShell`, then the first
+  available shell) and the sweep re-runs when that fallback resolves,
+  so legacy `Terminal: ~` auto names migrate to `bash:~`. User
+  renames are sticky (tracked explicitly, and skipped while a
+  rename textbox is open); genuine custom names are left alone.
+  Tab titles ellipsize via `.flexlayout__tab_button_content`
+  (`display: block; min-width: 0`, max-width 188px).
+- **#80 — `flt <folder>`:** already worked; fixed bare `name:line`
+  arguments (`sub:42`, `Makefile:12`).
+- **#81 — top-bar border glow:** halo
+  removed entirely in the final user `app.scss` tweaks (`518ef11`:
+  `.top-bar::before` and `@keyframes top-bar-glow-in` gone, glow
+  leftovers cleaned). The `.top-bar__panel` border is a cyclic conic
+  gradient (green/blue/white) whose angle animates via `@property
+  --top-bar-angle` over 3 s linear infinite; panel `box-shadow` is
+  tuned (green 0.15, inset highlight 0.145) and the `launcher-bar-in`
+  entry animation is 1.5 s with a 15% stage and a `box-shadow` end.
+  Reduced motion leaves the static conic border.
+- **#84 — top-bar close/settings:** no close X in the header; the
+  settings gear (`Settings (Ctrl+,)`, `Open settings`) sits at the
+  top-right of `.top-bar__head`, no longer in the lower rail, and
+  still closes the bar and opens Settings. The bar still closes via
+  Esc, Ctrl+T, outside click and action selection; the rail now
+  contains only the shells row.
+
+## User-visible notes (for regression checks)
+
+- **#2:** status bar shows path then PID (hover PID for tooltip, click
+  copy icon); a running command shows a bold accent child name,
+  prompt shows normal `idle`; editor/workspace focus hides metadata.
+- **#3:** Settings → Terminal → *Name tabs by current folder* names
+  tabs `shell:folder` (`bash:~` at home); hand renames survive `cd`.
+- **#80:** `flt <folder>` and `flt sub:42` open a terminal there.
+- **#81/#84:** Ctrl+T — 3 s rotating border glow, no halo, no close
+  X; settings gear at top-right opens Settings; Esc/outside click
+  closes the bar.
+- Windows live paths (ConPTY, PID display, `flt` hooks) remain
+  user-only manual tests; CI builds the Windows target on push.
+
+## Verification (lead, final tree)
+
+`npm test` 612/612 (42 files); `cargo test --locked` 219 passed;
+`cargo fmt --check` and `cargo clippy --locked --all-targets -- -D
+warnings` clean; `npm run build` exit 0 (deb 9.79 MiB, AppImage
+91.99 MiB) on the accepted tree, including the final `518ef11`
+`app.scss` tweaks; built CSS verified for the #2 busy style, the
+#81 `@property --top-bar-angle`/conic border at 3 s (no halo, no
+`top-bar__close`), and the tab-content ellipsis rule.
+Windows `foreground.rs` checked standalone under
+`x86_64-pc-windows-msvc` (`-D warnings` clean); full Windows build
+runs in CI (no `llvm-rc` locally; branch CI run queued). Rust is
+unchanged since that check. No live app launched.
+
+## Known residuals
+
+- The 500 ms poll may miss short-lived commands; shells without job
+  control read as idle.
+- Windows is PID-only — best-effort foreground heuristic is #82.
+- A persisted (pre-session) user rename that exactly matches an
+  auto shape (e.g. `bash: other`) is indistinguishable from a
+  machine name and may be migrated; live renames are protected.
+  Toggle-off keeps applied names; shape fallback if `homeDir()`
+  fails. Shell-less tabs use the current default/first available
+  shell at naming time.
+- #80 WSL `flt` path handling and bare `flt` (no args) unverified.
+- #85 (future, Backlog/S): status bar — remove PID copy icon, add
+  right-click copy menus for PID / terminal pwd / editor path.
 
 ## Parked / deferred (unchanged)
 
+- Parked, user-only (`manual-test`, assigned to chm-dev): #71,
+  #74–#79 (screen reader, multi-monitor DPI, Windows ConPTY/quake,
+  `cmd` `flt`/clipboard, NSIS, quake fatal path).
 - Pre-release gates: M3 B1/B2/B6, M4 perf battery, M5 packaging/updater.
-- Deferred: flexlayout-react 0.7.15 → 0.11.2, @xterm/xterm 5.5 → 6.0
-  (reasons in `PROGRESS.md`).
+- Deferred: flexlayout-react 0.7.15 → 0.11.2, @xterm/xterm 5.5 → 6.0.
 
 ## Next steps
 
-1. User works through Parked #74–#79 when convenient (screen reader,
-   second monitor, Windows live set). A failure means a new fix
-   branch from `main` + `npm run build` + re-test; no commit until
-   acceptance.
-2. Pick up Backlog items from the board (37 open); keep `Parked`
-   temporary — return items to `Backlog`/`In progress` when resumed.
+1. No active session. Pick the next backlog item (e.g. #85, #82,
+   #83, or a parked item) from the board and cut a session branch.
+2. #82/#83/#85 remain Backlog; Parked #71/#74–#79 and deferred
+   items unchanged.

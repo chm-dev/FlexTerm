@@ -163,6 +163,27 @@ describe('push subscriptions', () => {
     expect(cb).toHaveBeenCalledTimes(1);
   });
 
+  it('getTerminalMetadata invokes the backend metadata command', async () => {
+    const api = await loadApi();
+    await api.getTerminalMetadata('terminal-1');
+    expect(invoke).toHaveBeenCalledWith('get_terminal_metadata', { terminalId: 'terminal-1' });
+  });
+
+  it('onTerminalMetadataChanged delivers the unwrapped payload and unsubscribes', async () => {
+    const api = await loadApi();
+    const cb = vi.fn();
+    const unlisten = await api.onTerminalMetadataChanged(cb);
+    expect(listen).toHaveBeenCalledWith('terminal-metadata-changed', expect.any(Function));
+
+    const payload = { terminalId: 'terminal-1', pid: 1234, busy: true, foregroundPid: 5678, foregroundName: 'cargo' };
+    emitEvent('terminal-metadata-changed', payload);
+    expect(cb).toHaveBeenCalledWith(payload);
+
+    unlisten();
+    emitEvent('terminal-metadata-changed', { ...payload, busy: false });
+    expect(cb).toHaveBeenCalledTimes(1);
+  });
+
   it('onFileMtimeChanged delivers the unwrapped payload and unsubscribes', async () => {
     const api = await loadApi();
     const cb = vi.fn();

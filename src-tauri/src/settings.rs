@@ -118,6 +118,11 @@ pub struct Settings {
     /// per-tab flag; this only seeds new terminals at creation.
     #[serde(default)]
     pub save_history_auto: bool,
+    /// Name terminal tabs dynamically from the shell's current folder
+    /// (`<shell>: <folder>`), updated on cwd pushes. Off keeps the
+    /// initial shell-based names.
+    #[serde(default)]
+    pub dynamic_tab_names: bool,
     pub shortcuts: Shortcuts,
 }
 
@@ -136,6 +141,7 @@ impl Default for Settings {
             quake_height_percent: DEFAULT_QUAKE_HEIGHT_PERCENT,
             editor_minimap: true,
             save_history_auto: false,
+            dynamic_tab_names: false,
             shortcuts: Shortcuts::default(),
         }
     }
@@ -263,6 +269,10 @@ impl Settings {
                     self.save_history_auto =
                         value.as_bool().ok_or("saveHistoryAuto must be a boolean")?;
                 }
+                "dynamicTabNames" => {
+                    self.dynamic_tab_names =
+                        value.as_bool().ok_or("dynamicTabNames must be a boolean")?;
+                }
                 "defaultShell" => match value {
                     Value::Null => self.default_shell = None,
                     Value::String(id) => self.default_shell = Some(id.clone()),
@@ -364,6 +374,7 @@ mod tests {
         assert_eq!(s.quake_edge, "top");
         assert_eq!(s.quake_height_percent, 50);
         assert!(!s.save_history_auto);
+        assert!(!s.dynamic_tab_names);
         assert_eq!(s.shortcuts.toggle_top_bar, "ctrl+t");
         assert_eq!(s.shortcuts.focus_next, "alt+arrowright");
         assert_eq!(s.shortcuts.focus_previous, "alt+arrowleft");
@@ -772,6 +783,49 @@ mod tests {
         assert!(s
             .apply_patch(
                 &json!({ "saveHistoryAuto": "yes" })
+                    .as_object()
+                    .unwrap()
+                    .clone()
+            )
+            .is_err());
+    }
+
+    #[test]
+    fn dynamic_tab_names_defaults_off_and_missing_field_migrates() {
+        let s: Settings = serde_json::from_value::<Settings>(json!({ "fontSize": 18 }))
+            .unwrap()
+            .normalize();
+        assert!(!s.dynamic_tab_names);
+        assert!(!Settings::default().dynamic_tab_names);
+    }
+
+    #[test]
+    fn dynamic_tab_names_patch_round_trips_and_rejects_non_bool() {
+        let mut s = Settings::default();
+        s.apply_patch(
+            &json!({ "dynamicTabNames": true })
+                .as_object()
+                .unwrap()
+                .clone(),
+        )
+        .unwrap();
+        s = s.normalize();
+        assert!(s.dynamic_tab_names);
+        let value = serde_json::to_value(&s).unwrap();
+        assert_eq!(value["dynamicTabNames"], json!(true));
+
+        s.apply_patch(
+            &json!({ "dynamicTabNames": false })
+                .as_object()
+                .unwrap()
+                .clone(),
+        )
+        .unwrap();
+        assert!(!s.dynamic_tab_names);
+
+        assert!(s
+            .apply_patch(
+                &json!({ "dynamicTabNames": "yes" })
                     .as_object()
                     .unwrap()
                     .clone()

@@ -1,5 +1,5 @@
 //! `create_terminal` / `write_terminal` / `resize_terminal` / `close_terminal`,
-//! plus `pty_data_ack` and `get_terminal_cwd`.
+//! plus `pty_data_ack`, `get_terminal_cwd` and `get_terminal_metadata`.
 //! The commands are **synchronous**: the renderer attaches its input handler
 //! and fires the first resize from `create_terminal`'s `.then()`. Resolving
 //! before the PTY existed would hit "Terminal not found" and leave the
@@ -152,10 +152,11 @@ pub fn create_terminal(
             {
                 orphan.close();
             } else {
-                // Push cwd changes from a dedicated watcher thread (change-only
-                // `terminal-cwd-changed`). Only a live install gets one; reattach
-                // (`existed:true`) reuses the original terminal's watcher.
-                session::start_cwd_watcher(&app, &state.terminals, &terminal);
+                // Push cwd + metadata changes from a dedicated watcher
+                // thread (change-only `terminal-cwd-changed` /
+                // `terminal-metadata-changed`). Only a live install gets
+                // one; reattach (`existed:true`) reuses the original.
+                session::start_terminal_watcher(&app, &state.terminals, &terminal);
             }
             ok(&[("existed", json!(false))])
         }
@@ -235,6 +236,41 @@ pub fn get_terminal_cwd(state: State<'_, AppState>, terminal_id: String) -> Valu
                 None => Value::Null,
             },
         )]),
+        None => err("Terminal not found"),
+    }
+}
+
+/// One-shot status-bar metadata for a terminal: the shell's pid on
+/// both OSes, plus the foreground state on Unix (busy + foreground
+/// process name). `busy`/`foregroundPid`/`foregroundName` are `null`
+/// on Windows and when the probe fails. `{success:false}` for unknown
+/// or still-spawning ids, mirroring `get_terminal_cwd`.
+#[tauri::command]
+pub fn get_terminal_metadata(state: State<'_, AppState>, terminal_id: String) -> Value {
+    match state.terminals.ready(&terminal_id) {
+        Some(terminal) => {
+            let (busy, foreground_pid, foreground_name) = match terminal.foreground() {
+                Some(f) => (
+                    json!(f.busy),
+                    json!(f.pid),
+                    f.name.map_or(Value::Null, |name| json!(name)),
+                ),
+                None => (Value::Null, Value::Null, Value::Null),
+            };
+            ok(&[
+                (
+                    "pid",
+                    if terminal.pid != 0 {
+                        json!(terminal.pid)
+                    } else {
+                        Value::Null
+                    },
+                ),
+                ("busy", busy),
+                ("foregroundPid", foreground_pid),
+                ("foregroundName", foreground_name),
+            ])
+        }
         None => err("Terminal not found"),
     }
 }

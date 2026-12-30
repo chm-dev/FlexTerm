@@ -153,15 +153,27 @@ fn file_request(raw: &str, cwd: &str, from_inside: bool) -> OpenRequest {
     let (path_part, line) = split_line_suffix(raw);
     let resolved = resolve_path(&path_part, cwd);
     if Path::new(&resolved).is_file() {
-        OpenRequest::File {
+        return OpenRequest::File {
             path: resolved,
             line,
             from_inside,
+        };
+    }
+    // Bare names (`Makefile:12`) carry no separator/dot for
+    // `split_line_suffix`; retry with the numeric tail stripped. A
+    // literal `Makefile:12` file already won the primary pass.
+    if let Some((head, line)) = split_numeric_suffix(raw) {
+        let resolved = resolve_path(&head, cwd);
+        if Path::new(&resolved).is_file() {
+            return OpenRequest::File {
+                path: resolved,
+                line,
+                from_inside,
+            };
         }
-    } else {
-        OpenRequest::Error {
-            message: format!("{raw} is not a file"),
-        }
+    }
+    OpenRequest::Error {
+        message: format!("{raw} is not a file"),
     }
 }
 
@@ -171,15 +183,24 @@ fn terminal_request(raw: &str, cwd: &str, shell: Option<&str>, from_inside: bool
     let (path_part, _) = split_line_suffix(raw);
     let resolved = resolve_path(&path_part, cwd);
     if Path::new(&resolved).is_dir() {
-        OpenRequest::Terminal {
+        return OpenRequest::Terminal {
             cwd: resolved,
             shell: shell.map(str::to_owned),
             from_inside,
+        };
+    }
+    if let Some((head, _)) = split_numeric_suffix(raw) {
+        let resolved = resolve_path(&head, cwd);
+        if Path::new(&resolved).is_dir() {
+            return OpenRequest::Terminal {
+                cwd: resolved,
+                shell: shell.map(str::to_owned),
+                from_inside,
+            };
         }
-    } else {
-        OpenRequest::Error {
-            message: format!("{raw} is not a directory"),
-        }
+    }
+    OpenRequest::Error {
+        message: format!("{raw} is not a directory"),
     }
 }
 
@@ -192,10 +213,36 @@ fn positional_request(raw: &str, cwd: &str, shell: Option<&str>, from_inside: bo
     } else if Path::new(&resolved).is_dir() {
         terminal_request(raw, cwd, shell, from_inside)
     } else {
+        // Bare `sub:42` / `Makefile:12`: neither primary pass matched;
+        // delegate so the numeric-suffix retry in each builder applies.
+        if let Some((head, _)) = split_numeric_suffix(raw) {
+            let resolved = resolve_path(&head, cwd);
+            if Path::new(&resolved).is_file() {
+                return file_request(raw, cwd, from_inside);
+            }
+            if Path::new(&resolved).is_dir() {
+                return terminal_request(raw, cwd, shell, from_inside);
+            }
+        }
         OpenRequest::Error {
             message: format!("{raw} is not a file or directory"),
         }
     }
+}
+
+/// Strip a trailing `:digits` / `:digits:digits` with no
+/// separator/dot requirement (`sub:42`, `Makefile:12`). A
+/// single-letter head is a drive (`C:42`), never a line suffix.
+fn split_numeric_suffix(raw: &str) -> Option<(String, Option<u32>)> {
+    let (head, line) = numeric_tail(raw)?;
+    if let Some((base, first_line)) = numeric_tail(&head) {
+        return (!is_drive_letter(&base)).then_some((base, Some(first_line)));
+    }
+    (!is_drive_letter(&head)).then_some((head, Some(line)))
+}
+
+fn is_drive_letter(s: &str) -> bool {
+    s.len() == 1 && s.bytes().next().is_some_and(|b| b.is_ascii_alphabetic())
 }
 
 /// Split `--flag=value` into `(flag, Some(value))`; plain `--flag` yields
@@ -548,6 +595,94 @@ mod tests {
         assert!(parse_cli_args(&args(&["flexterm", "--toggle"]), "/tmp").is_empty());
         assert!(parse_cli_args(&args(&["--hidden", "--future-flag"]), "/tmp").is_empty());
         assert!(parse_cli_args(&[], "/tmp").is_empty());
+    }
+
+    #[test]
+    fn bare_names_with_line_suffix_open_the_stripped_path() {
+        let dir = temp_dir("bareline");
+        let sub = dir.join("sub");
+        std::fs::create_dir(&sub).unwrap();
+        let makefile = dir.join("Makefile");
+        std::fs::write(&makefile, "x").unwrap();
+        // A literal colon-named file must still win over line stripping.
+        let colon_file = dir.join("foo:42");
+        std::fs::write(&colon_file, "x").unwrap();
+        let cwd = dir.to_string_lossy().into_owned();
+
+        assert_eq!(
+            parse_cli_args(&args(&["sub:42"]), &cwd),
+            vec![OpenRequest::Terminal {
+                cwd: sub.to_string_lossy().into_owned(),
+                shell: None,
+                from_inside: false,
+            }]
+        );
+        assert_eq!(
+            parse_cli_args(&args(&["--cwd", "sub:42"]), &cwd),
+            vec![OpenRequest::Terminal {
+                cwd: sub.to_string_lossy().into_owned(),
+                shell: None,
+                from_inside: false,
+            }]
+        );
+        assert_eq!(
+            parse_cli_args(&args(&["Makefile:12"]), &cwd),
+            vec![OpenRequest::File {
+                path: makefile.to_string_lossy().into_owned(),
+                line: Some(12),
+                from_inside: false,
+            }]
+        );
+        assert_eq!(
+            parse_cli_args(&args(&["Makefile:12:3"]), &cwd),
+            vec![OpenRequest::File {
+                path: makefile.to_string_lossy().into_owned(),
+                line: Some(12),
+                from_inside: false,
+            }]
+        );
+        assert_eq!(
+            parse_cli_args(&args(&["--editor", "Makefile:12"]), &cwd),
+            vec![OpenRequest::File {
+                path: makefile.to_string_lossy().into_owned(),
+                line: Some(12),
+                from_inside: false,
+            }]
+        );
+        assert_eq!(
+            parse_cli_args(&args(&["foo:42"]), &cwd),
+            vec![OpenRequest::File {
+                path: colon_file.to_string_lossy().into_owned(),
+                line: None,
+                from_inside: false,
+            }]
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn relative_and_spaced_directories_open_terminals() {
+        let dir = temp_dir("relspaced");
+        let sub = dir.join("my dir");
+        std::fs::create_dir(&sub).unwrap();
+        let cwd = dir.to_string_lossy().into_owned();
+        assert_eq!(
+            parse_cli_args(&args(&["my dir"]), &cwd),
+            vec![OpenRequest::Terminal {
+                cwd: sub.to_string_lossy().into_owned(),
+                shell: None,
+                from_inside: false,
+            }]
+        );
+        assert_eq!(
+            parse_cli_args(&args(&["--from-inside", "my dir"]), &cwd),
+            vec![OpenRequest::Terminal {
+                cwd: sub.to_string_lossy().into_owned(),
+                shell: None,
+                from_inside: true,
+            }]
+        );
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

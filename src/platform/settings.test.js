@@ -41,6 +41,13 @@ describe('mergeSettings', () => {
     expect(DEFAULT_SETTINGS.saveHistoryAuto).toBe(false); // defaults untouched
   });
 
+  it('defaults dynamicTabNames to false and merges a patch', () => {
+    expect(DEFAULT_SETTINGS.dynamicTabNames).toBe(false);
+    expect(mergeSettings(undefined, { fontSize: 18 }).dynamicTabNames).toBe(false);
+    expect(mergeSettings(DEFAULT_SETTINGS, { dynamicTabNames: true }).dynamicTabNames).toBe(true);
+    expect(DEFAULT_SETTINGS.dynamicTabNames).toBe(false); // defaults untouched
+  });
+
   it('merges quake keys and the editorMinimap key', () => {
     const next = mergeSettings(DEFAULT_SETTINGS, {
       editorMinimap: false,

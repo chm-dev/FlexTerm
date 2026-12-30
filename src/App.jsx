@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect, useCallback, lazy, Suspense } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
+import { homeDir } from '@tauri-apps/api/path';
 import { open as openNativeDialog, save as saveNativeDialog, confirm as confirmNativeDialog } from '@tauri-apps/plugin-dialog';
 import { Layout, Model, TabNode, Actions, DockLocation, DragDrop } from 'flexlayout-react';
 import {
@@ -20,7 +21,10 @@ import {
   nextFreeSuffixedName,
   nextGenericTabName,
   capitalizeGenericTabName,
+  dynamicTerminalTabName,
+  dynamicTabNameDecision,
 } from './platform/tabNaming';
+import { parseCwdChangedPayload } from './platform/cwdTracking';
 // Terminal-originated opens land in the next tabset, not the focused one.
 import { collectTabsetIds, nextTabsetId, sourceTabsetId } from './platform/nextTabset';
 import { resolveFocusTabsetSync } from './platform/focusTabset';
@@ -171,6 +175,12 @@ const App = () => {
   // Shell id → profile name map (built-ins + custom), refreshed on `shells-changed`.
   const shellsNamesRef = useRef({});
   const [availableShells, setAvailableShells] = useState([]);
+  // Latest ordered shell list for ref-only handlers; the available
+  // list's first entry is the backend's default-shell fallback.
+  const availableShellsRef = useRef([]);
+  useEffect(() => {
+    availableShellsRef.current = availableShells;
+  }, [availableShells]);
   const editorStatesRef = useRef({}); // Mirror of `editorStates`, read at save flush.
   // Editor save handlers keyed by id; Ctrl+S calls the active one.
   const editorSaveHandlersRef = useRef({});
@@ -221,6 +231,12 @@ const App = () => {
   useEffect(() => {
     settingsReadyRef.current = settingsReady;
   }, [settingsReady]);
+  // Latest settings for ref-only handlers (dynamic tab naming); the
+  // callback below must not resubscribe on every settings change.
+  const settingsRef = useRef(settings);
+  useEffect(() => {
+    settingsRef.current = settings;
+  }, [settings]);
   // Bumps on every layout swap so editor/spreadsheet tabs remount.
   const [layoutGeneration, setLayoutGeneration] = useState(0);
   const [layoutLoadError, setLayoutLoadError] = useState(null);
@@ -275,12 +291,6 @@ const App = () => {
   const dismissTopBar = useCallback(() => {
     setIsTopBarVisible(false);
   }, []);
-
-  // Explicit X close restores pre-launcher focus, like Esc/Ctrl+T.
-  const closeTopBar = useCallback(() => {
-    setIsTopBarVisible(false);
-    restoreLastFocus();
-  }, [restoreLastFocus]);
 
   // Launch focus once, when the model first appears; never on later swaps.
   useEffect(() => {
@@ -515,6 +525,109 @@ const App = () => {
     const base = terminalTabBaseName(shellId, shellsNamesRef.current);
     return nextFreeSuffixedName(base, getComponentTabNames('terminal'));
   };
+
+  // Dynamic tab names: rename terminal tabs from the shell's cwd on the
+  // backend's change-only cwd push (no polling). Explicit user renames
+  // (recorded in `handleModelChange` on RENAME_TAB) are sticky and are
+  // never overwritten; for the rest, the last applied name plus the
+  // auto-shape check in tabNaming decide whether a rename is
+  // machine-generated. Reads refs only, so the subscription below
+  // never resubscribes on re-renders.
+  const dynamicTabNamesRef = useRef(new Map());
+  const userRenamedTabsRef = useRef(new Set());
+  // Real home dir for the dynamic-name `~`; null until fetched (or when
+  // unavailable, in which case the shape fallback in tabNaming applies).
+  const homeDirRef = useRef(null);
+  const applyDynamicTabName = useCallback((terminalId, cwd) => {
+    // A rename textbox is open: a model rename now would re-render
+    // the tab and disturb the in-flight edit.
+    if (typeof document !== 'undefined'
+      && document.querySelector('.flexlayout__tab_button_textbox')) return;
+    if (userRenamedTabsRef.current.has(terminalId)) return;
+    const currentModel = modelRef.current;
+    const node = currentModel?.getNodeById?.(terminalId);
+    if (!node || node.getComponent?.() !== 'terminal') {
+      dynamicTabNamesRef.current.delete(terminalId); // closed / stale id
+      userRenamedTabsRef.current.delete(terminalId);
+      return;
+    }
+    // Shell-less tabs name after the real default shell, not the
+    // generic `Terminal` fallback; the available list is ordered
+    // with the default first, mirroring the backend fallback.
+    const shellId = node.getConfig?.()?.shellId
+      ?? settingsRef.current?.defaultShell
+      ?? availableShellsRef.current[0]?.id;
+    const name = dynamicTerminalTabName(shellId, shellsNamesRef.current, cwd, homeDirRef.current);
+    if (!name) return;
+    const currentName = node.getName?.();
+    if (currentName === name) {
+      dynamicTabNamesRef.current.set(terminalId, name);
+      return;
+    }
+    if (!dynamicTabNameDecision(
+      currentName,
+      dynamicTabNamesRef.current.get(terminalId),
+      terminalTabBaseName(shellId, shellsNamesRef.current),
+    )) return;
+    dynamicTabNamesRef.current.set(terminalId, name);
+    currentModel.doAction(Actions.updateNodeAttributes(terminalId, { name }));
+  }, []);
+
+  const dynamicTabNamesEnabled = settings?.dynamicTabNames === true;
+  // Fallback for shell-less tabs, mirroring `applyDynamicTabName`. A scalar
+  // dep (not the list/settings objects) re-runs the sweep only when the
+  // resolved fallback actually changes — e.g. `null` → `bash` once the
+  // shells list loads — so a first sweep that ran before that load does
+  // not leave `Terminal:` names stale. The body reads refs, so the dep
+  // is purely this trigger.
+  const fallbackShellId = settings?.defaultShell ?? availableShells[0]?.id ?? null;
+  useEffect(() => {
+    if (!dynamicTabNamesEnabled) return;
+    let cancelled = false;
+    let unlisten;
+    const start = async () => {
+      // Real home first, so the sweep below (and every later push) sees
+      // `~` only for the actual home; failure keeps the shape fallback.
+      try {
+        homeDirRef.current = await homeDir();
+      } catch {
+        homeDirRef.current = null;
+      }
+      if (cancelled) return;
+      const maybePromise = window.electronAPI?.onTerminalCwdChanged?.((payload) => {
+        const parsed = parseCwdChangedPayload(payload);
+        if (parsed) applyDynamicTabName(parsed.terminalId, parsed.cwd);
+      });
+      if (maybePromise && typeof maybePromise.then === 'function') {
+        maybePromise.then((fn) => {
+          if (cancelled) fn?.();
+          else unlisten = fn;
+        }).catch(() => {
+          // Stay silent; the one-shot sweep below still names open tabs.
+        });
+      }
+      // One-shot sweep for already-open terminals: the push fires only on
+      // change, so enabling mid-session would otherwise leave stale names
+      // until the next `cd`.
+      const nodes = [];
+      modelRef.current?.visitNodes?.((node) => {
+        if (node.getType?.() === 'tab' && node.getComponent?.() === 'terminal') {
+          nodes.push(node.getId?.());
+        }
+      });
+      for (const id of nodes) {
+        if (cancelled || !id) continue;
+        const cwd = await getTerminalCwd(id);
+        if (!cancelled && cwd) applyDynamicTabName(id, cwd);
+      }
+    };
+    void start();
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dynamicTabNamesEnabled, applyDynamicTabName, fallbackShellId]);
 
   // `targetTerminalId` splits that terminal's tabset; omitted = active.
   // Shell: explicit shellId, then source tab config, then default.
@@ -1752,6 +1865,11 @@ const App = () => {
       setFocusRevision((prev) => prev + 1);
       return;
     }
+    // User rename: mark the tab sticky so dynamic naming never
+    // overwrites it, even if the new name looks machine-generated.
+    if (action?.type === Actions.RENAME_TAB && action?.data?.node) {
+      userRenamedTabsRef.current.add(action.data.node);
+    }
     // Delete: focus the tab flexlayout revealed, or fall back to a
     // remaining component when the tabset emptied. Both close paths
     // funnel here.
@@ -1866,7 +1984,6 @@ const App = () => {
             onShellMouseDown={handleShellMouseDown}
             onAddShell={handleTopBarAddShell}
             onOpenSettings={handleTopBarOpenSettings}
-            onClose={closeTopBar}
             onDismiss={dismissTopBar}
             containerRef={topBarRef}
           />

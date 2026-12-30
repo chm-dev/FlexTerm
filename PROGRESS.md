@@ -5,6 +5,182 @@ done, key decisions, and outcomes. Consult on demand when you need the why or
 the proof — do **not** read this at session start; read `HANDOFF.md` first.
 
 ---
+## 2026-12-30 — S06: terminal metadata, dynamic tab names, `flt` folder gap, top-bar glow rotation (branch `session/s06-terminal-metadata-topbar`, accepted and merged to `main` `--no-ff` with `fixes #2 #3 #80 #81 #84`; session branch deleted)
+
+**Acceptance/merge:** user accepted 2026-12-30 ("all tests are green")
+and asked to update docs/board and merge to `main`; merged `--no-ff`
+with `fixes #2 #3 #80 #81 #84`, issues #2/#3/#80/#81/#84 closed →
+Done, session branch deleted. Branch cut from `main` `c04d31e`. Code commits, oldest → newest:
+`903b78c` (#80), `838d6cd` (#81), `5f1f089` (#3), `7225f86`
+(#3 homeDir), `5de0998` (#2 Rust), `bdaaa2f` (#2 renderer),
+`24d0c4d` (#2 Windows lint fix), `3d786aa` and `8e0b3dd` (#2
+review revision), `f2496c3` and `1e504b5` (#2 second review pass),
+`c3999a9` (#81 fresh fix), `c662e8f` (#3 fresh fix), `bb4119b`
+(#3 shell-sweep follow-up). Docs commits: `bb78283`, `ea7ec08`,
+`b7d7d1c`, `bb91e92`, `a9d89a1` and `5836c2d`, then `d7999c0`
+(#84 / 3 s glow handover docs). Then `b84c7c6`
+(user's #81 3 s `app.scss` tweak) and `e901901` (#84), then
+`518ef11` (user's final `app.scss` tweaks, committed by lead:
+halo removed, panel `box-shadow` tuned, 1.5 s entry animation),
+then this docs commit.
+Issues #2/#3/#80/#81/#84 were In review, awaiting user acceptance
+(#2 went In progress for each review revision and back to In
+review at re-handover, while #3/#80/#81 stayed In review), then
+accepted and merged as above. #14 was closed as stale → Done
+before implementation (user decision), not part of the branch; #82
+created Backlog/M; #83 captured for the pre-existing CI audit
+failure (see Residuals); #85 created Backlog/S, linked from #2.
+
+- **#2 — status-bar terminal metadata.** Focused terminal shows,
+  left to right, history • folder icon + path • PID (copy-icon
+  button + bare digits, `PID 1234` tooltip, `Copy PID 1234`
+  button; clicking copies the PID, Copy→Check for ~1 s, feedback
+  resets on focus change) • active subprocess: busy child
+  name/`busy` is bold 700, accent colour, monospace, 110% size;
+  `idle` is normal 9 px tertiary; not uppercased. Dot dividers:
+  history divider only when a following module exists, path→PID
+  only when both exist, PID→state whenever state exists. Windows
+  is PID-only; hidden for editor/workspace and unknown PID. PID on
+  both OSes; Linux busy + foreground-child name ride the existing
+  500 ms watcher (no new loop) via a new `terminal-metadata-changed`
+  event and `get_terminal_metadata` command; the cwd event payload
+  is unchanged. Research correction: #55's cwd source is a 500 ms
+  poll, not a push — the design reuses that loop instead of adding
+  one. Windows best-effort foreground heuristic split to #82
+  (Backlog, M).
+- **#2 review revision** (`3d786aa`, `8e0b3dd`; renderer-only, no
+  Rust/IPC/polling changes): PID copy block, dot dividers, bold
+  busy state, then conditional dividers + copy-feedback reset per
+  user review feedback.
+- **#2 second review pass** (`f2496c3`, `1e504b5`; renderer-only):
+  order swapped back to history • path • PID per user preference,
+  busy style changed to bold 700 / accent / monospace / 110%,
+  conditional dots follow the new adjacency; `1e504b5` fixes a
+  stale test comment.
+- **#3 — dynamic terminal tab names.** `dynamicTabNames` setting
+  (default off): tabs become `${shellBase}:${folder}` (no space,
+  e.g. `bash:Documents`, `bash:~`) from cwd pushes; home renders
+  `~` via Tauri `homeDir()` (shape fallback only when
+  unavailable). Shell-less tabs resolve the real default shell
+  (node `shellId`, then `settings.defaultShell`, then the first
+  available shell); the sweep re-runs when that fallback resolves
+  (`fallbackShellId` effect dep), so legacy `Terminal: ~` auto
+  names migrate to `bash:~` on startup. User renames are sticky:
+  `Actions.RENAME_TAB` ids are recorded in a ref Set and skipped,
+  and dynamic updates also skip while a rename textbox is open
+  (the old heuristic — in-memory last-applied name, lost on
+  restart/toggle — plus a cwd push re-rendering mid-edit was the
+  root cause). Legacy/current auto names (`Terminal`,
+  `Terminal N`, `Terminal: ~`, `bash: ~`, `bash:Documents`) are
+  recognised and migrated; a genuine custom name is left alone.
+  Ellipsis now works: `.flexlayout__tab_button_content` is
+  `display: block; min-width: 0` (FlexLayout base `display: flex`
+  prevented `text-overflow`), max-width 188px. Toggle-off leaves
+  applied names.
+- **#80 — `flt <folder>`.** Already worked; the real gap fixed
+  was bare `name:line` arguments (`sub:42`, `Makefile:12` now
+  open the stripped path). WSL `flt` path handling and bare
+  `flt` (no args) unchanged/unverified.
+- **#81 — top-bar glow.** Final state (`518ef11`, user's final
+  `app.scss` tweaks): the halo is removed entirely —
+  `.top-bar::before` and `@keyframes top-bar-glow-in` gone, glow
+  leftovers cleaned — and the `.top-bar__panel` border is a cyclic
+  conic gradient (green/blue/white) whose angle animates via
+  `@property --top-bar-angle` over 3 s linear infinite (the user
+  changed it from 10 s in `b84c7c6`, a 3 s `app.scss` tweak plus a
+  whitespace-only blank line, retained byte-identical); panel
+  `box-shadow` is tuned (green 0.15, inset highlight 0.145) and the
+  `launcher-bar-in` entry animation is 1.5 s with a 15% stage and a
+  `box-shadow` end. The global reduced-motion block neutralises
+  the rotation, leaving the static conic border. (The review fix
+  below had restored the halo animation at that stage; `518ef11`
+  supersedes that.)
+- **#84 — top-bar close/settings.** The header close X is removed
+  and the settings gear (`Settings (Ctrl+,)`, `Open settings`,
+  `top-bar__icon-button`) moved to the top-right of
+  `.top-bar__head`, out of the lower rail; clicking it still
+  closes the bar and opens Settings, and Esc, Ctrl+T, outside
+  click and action selection still close the bar. Dead
+  `.top-bar__close` CSS, the `X` import, `onClose` and
+  `closeTopBar` are removed; a new TopBar test covers the
+  header placement and click. The rail now contains only the
+  shells row.
+
+- **#3/#81 review fix (fresh agents).** After the user asked for
+  fresh context, `s06-w3-tabs`/`s06-w4-topbar` redid #3/#81 from
+  scratch (`c662e8f`, `c3999a9`); the earlier #3/#81 fix attempts
+  were stopped/discarded. `bb4119b` (`s06-w5-tabs-followup`) then
+  added the `fallbackShellId` effect dependency so the naming
+  sweep re-runs once the default shell resolves. Visual acceptance
+  of #81 is the user's.
+
+Verification (lead, final accepted tree, rerun after the #2 review
+revision, after the #3/#81 review fixes, after the #84/user 3 s
+tweak, and on the final `518ef11` `app.scss` tweaks): `npm test`
+612/612 (42 files); `cargo test --locked` 219 passed, `cargo fmt
+--check` clean, `cargo clippy --locked
+--all-targets -- -D warnings` clean, `npm run build` exit 0
+(deb 9.79 MiB, AppImage 91.99 MiB); built CSS verified for the
+#2 busy style, the #81 `@property --top-bar-angle`/conic border
+at 3 s with no halo and no `top-bar__close`, and the tab-content
+ellipsis rule; the user's `app.scss` 3 s + whitespace line are
+still present. Windows: standalone
+`foreground.rs` check under `x86_64-pc-windows-msvc` with
+`-D warnings` clean (still applies — Rust unchanged since);
+full Windows app/CI build not run locally (`tauri-winres` needs
+`llvm-rc`) — CI runs on the pushed branch and Windows live paths
+are user manual; the branch CI run is queued. No live app launched.
+
+Residuals: the 500 ms poll may miss short-lived commands; shells
+without job control read as idle; Windows is PID-only (#82);
+#3 toggle-off keeps applied names; #3 shape fallback if
+`homeDir()` fails; a persisted (pre-session) user rename that
+exactly matches an auto shape (e.g. `bash: other`) is
+indistinguishable from a machine name and may be migrated (live
+renames are protected); shell-less tabs use the current
+default/first available shell at naming time; #80 WSL/bare-`flt`
+unverified. Out-of-scope:
+CI on `main` at `c04d31e` (run 52780861798) failed on both OSes at
+the Rust dependency audit step (npm/cargo tests, check, fmt and
+clippy passed) — an environmental audit gate, not a regression;
+captured as #83 (Backlog, S); the branch CI hits the same step
+after its compile/test gates (`Cargo.lock` unchanged). Future:
+#85 (Backlog, S, linked from #2) — status bar: remove the PID
+copy icon and add right-click copy menus for PID / terminal pwd /
+editor path.
+
+Worker performance report:
+- **s06-w1-metadata** (tasks 1/4/5/7/11/12/14/15) — grade **B**:
+  strong #2 research (corrected the polling premise), clean #3;
+  #2 needed one Windows dead-code rework caught by the lead's
+  standalone Windows-target check; task lifecycle followed.
+- **s06-w2-cli-ui** (tasks 2/3/6/8/9/10/13/16) — grade **A**: found
+  and fixed the real #80 bare-`:line` gap, clean #81 and homeDir
+  follow-up, flagged the WSL/bare-`flt` questions; task lifecycle
+  followed.
+  Their later #3/#81 review-fix attempts were stopped/discarded
+  when the user asked for fresh context; the grades above cover
+  the original work only.
+- **s06-w3-tabs** (task-17) — grade **B**: solid #3 fix
+  (sticky renames, real-shell names, ellipsis), missed the
+  shell-load effect race caught by the lead.
+- **s06-w4-topbar** (task-18) — grade **A**: clean #81 redo
+  (halo restored, rotating conic border).
+- **s06-w5-tabs-followup** (task-19) — grade **A**: clean
+  effect-dependency fix (`fallbackShellId`).
+- **s06-w6-docs** (task-20) — grade **A** (verified): docs-only
+  handover update for the #3/#81 review fixes.
+- **s06-w7-topbar** (task-21) — grade **A**: clean #84 (close X
+  removed, settings gear to header top-right).
+- **s06-w8-docs** (task-22) — grade **A** if clean: docs-only
+  handover update for #84 and the user 3 s glow tweak.
+- **s06-w9-docs** (task-23) — grade **A** if clean: docs-only
+  final handover update for the accepted/merged state and the
+  final `518ef11` `app.scss` tweaks.
+- Lesson: for `cfg`-gated Rust, run a Windows-target check
+  (standalone module check when `llvm-rc` is unavailable) before
+  calling it clean.
+
 ## 2026-12-30 — CR #59 merged to `main`; #59–#70 closed, manual tests Parked
 
 User accepted the Linux-tested set ("rest of the tests are green");
