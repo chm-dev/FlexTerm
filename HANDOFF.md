@@ -3,71 +3,47 @@
 Last updated: 2026-12-30. Current state + next steps only — history is in
 `PROGRESS.md`; the board (https://github.com/users/chm-dev/projects/3)
 is the source of truth. Read `AGENTS.md` first for workflow and rules.
-Internal shell alias renamed `ft` → `flt` (all hooks, uncommitted) —
-rebuilt release binary ready; re-test `flt` (not `ft`) in the live
-round, including Windows cmd/pwsh/WSL.
 
 ## Current state
 
-- **CR #59 FAIL fixes — done, uncommitted, awaiting user test.**
-  Branch `fix/cr-59-remediation` (do **not** switch branches). Issue
-  #59 stays **open**, board **In Review** — merging to `main` and
-  closing #59 are gated by the user's live test round. All
-  regression-round FAILs addressed (detail: `PROGRESS.md`, 2026-12-29
-  "FAIL fixes" entry):
-  - §7.1 Shift+Tab trap (WebKitGTK `Unidentified`), §7.4 dirty-dot
-    accessible name, §3.1 corrupt layout → `{success:false}`,
-    §5.4 Electron migration gated on genuine first run.
-  - §4.4 scrollback watermark seeded from loaded history; §1.10
-    Ctrl+S external-change confirm; §1.8 Save As re-attempts a failed
-    read; §1.11 spreadsheet close prompts when data present.
-  - §2.1/§2.8 cold-start CLI: FlexLayout had no active tabset on a
-    fresh model, so drained tabs were silently dropped — fixed with
-    a first-tabset fallback. §4.6 splitter drag restores terminal
-    focus; §4.7 signal deaths report `128 + signal` (vendor P3).
-  - §1.1 reclassified: `xdotool windowclose` is `XDestroyWindow`
-    (uninterceptable); genuine WM close (`wmctrl`) fires
-    `CloseRequested` and the guard works. Dirty-close prompt now
-    offers Save/Discard/Cancel (`DirtyCloseModal`).
-  - §6.6 accepted as a platform limitation: GTK `GtkFileChooserWidget`
-    hard-codes `g_strstrip` on the filename portion (via
-    tauri-plugin-dialog 2.9.0 → rfd 0.18.0 GTK3). Backend stays
-    verbatim; Windows expected to trim too, live-unverified.
-- **Windows compile fix — committed and pushed (`c405784`).** CI run
-  #50 fully green on both OSes (NSIS + deb/AppImage artifacts).
-  Windows **live** paths remain unverified.
+- **CR #59 merged to `main`.** Branch `fix/cr-59-remediation`
+  fast-forwarded into `main` at `0732a22` (pushed). All 69
+  consolidated remediation items plus the 10 regression-round FAIL
+  fixes landed, including the internal shell alias rename `ft` → `flt`
+  (PowerShell/cmd/WSL/fish/bash/sh/zsh hooks). Issues #59, umbrella
+  #60 and subtasks #61–#70 are **closed**, board **Done**; #71/#72/#73
+  were already Done. CI run #50 green on both OSes (NSIS + deb/AppImage).
+- **Verification (2026-12-30, lead):** `npm test` **564/564**,
+  `cargo test --locked` **208/208**, fmt/clippy clean. Earlier this
+  round: full `npm run build` exit 0 (deb 9.80 MiB + AppImage
+  92.00 MiB), release cold-start smoke with two file args OK.
+- **Parked, user-only (board Parked, `manual-test`, assigned to
+  chm-dev)** — minor, cannot be tested right now; deal with later,
+  after merge. Do not mark verified from CI/agent evidence:
+  - #74 §7.3 screen-reader announces palette active item
+  - #75 §6.3 multi-monitor DPI bounds restore
+  - #76 Windows ConPTY / PEB cwd, quake slide + bounds
+  - #77 Windows `cmd` `flt` hook + clipboard copy/paste (title/body
+    updated from `ft` at merge)
+  - #78 Windows NSIS install / uninstall
+  - #79 Windows quake registration fatal path, pilot absence, §6.6 trim
+- **Known residuals:** edit <50 ms before a spreadsheet close may
+  close unprompted; §6.6 GTK `GtkFileChooserWidget` trims spaced
+  Save As filenames (accepted platform limitation, Windows half in
+  #79); `pilot` capability inert in release by design (debug-only
+  registration).
 
-## Verification
+## Parked / deferred (unchanged)
 
-- **Linux, after all fixes (lead):** `npm test` **564/564**,
-  `cargo test --locked` **208/208**, fmt/clippy clean, full
-  `npm run build` exit 0 (deb 9.80 MiB + AppImage 92.00 MiB).
-- **Live-verified this round (debug, isolated config):** CLI cold
-  start (single + two files, plus forwarding), WM close via
-  `wmctrl` (prompt + Esc keeps edits), Save choice on IPC close
-  (Save writes, Discard discards, cancel aborts multi-dirty),
-  splitter-drag focus restore, spreadsheet close guard.
-- **Release smoke (lead):** cold launch of the fresh release binary
-  with two file args opened both (persisted layout shows both
-  `filePath`s; `startup:` line in `app.log`).
-
-## Residual risks / not live-checked
-
-- User-only: tray Quit (§1.2) and tray-click activation (§6.2 tray
-  half), screen-reader announcement (§7.3), multi-monitor (§6.3).
-- Windows live set: ConPTY/PEB cwd, quake slide + bounds, `cmd` `flt`
-  hook, clipboard copy/paste, NSIS install/uninstall, Save As spaced
-  names, Windows pilot-absence proof.
-- Known residuals: an edit <50 ms before a spreadsheet close may
-  close unprompted (debounce window); §6.6 spaced-name trim (above);
-  `pilot` capability inert in release by design (debug-only
-  registration). Prior parked items unchanged: M3/M4/M5.
+- Pre-release gates: M3 B1/B2/B6, M4 perf battery, M5 packaging/updater.
+- Deferred: flexlayout-react 0.7.15 → 0.11.2, @xterm/xterm 5.5 → 6.0
+  (reasons in `PROGRESS.md`).
 
 ## Next steps
 
-1. User live-test round on the rebuilt release binary
-   (`src-tauri/target/release/flexterm` / bundles, or `npm run
-   build`): re-run the affected §1/§2/§3/§4/§5/§7 checks from
-   `docs/cr59-regression-test-plan.md`, plus the user-only items.
-2. Only then: commit `fixes #59`, merge to `main`, close #59,
-   board → Done.
+1. User works through Parked #74–#79 when convenient (screen reader,
+   second monitor, Windows live set). A failure means a new fix
+   branch from `main` + `npm run build` + re-test; no commit until
+   acceptance.
+2. Pick up Backlog items from the board (37 open); keep `Parked`
+   temporary — return items to `Backlog`/`In progress` when resumed.

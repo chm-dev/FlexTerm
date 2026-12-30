@@ -1,12 +1,14 @@
-# CR #59 — post-fixes summary (context for live-test / follow-up sessions)
+# CR #59 — post-fixes summary (context for follow-up sessions)
 
 **Date:** 2026-12-29. **Branch:** `fix/cr-59-remediation`.
-**State:** committed and pushed as a **safety checkpoint** on the
-branch only. Issue [#59](https://github.com/chm-dev/FlexTerm/issues/59)
-remains **open**, board status **In Review**. Do **not** merge to
-`main` or close #59 until the user's live test round passes and
-acceptance is given. This document is self-contained: a new session
-should be able to run the live tests or fix follow-ups from it alone.
+**State:** merged 2026-12-30 — `fix/cr-59-remediation`
+fast-forwarded into `main` at `0732a22`. Issue
+[#59](https://github.com/chm-dev/FlexTerm/issues/59) is **closed**
+(board **Done**), as are umbrella #60 and defect subtasks #61–#70.
+The user accepted the Linux-tested fixes; the remaining user-only
+manual tests are **Parked** on the board (#74–#79) for a later
+round. This document is self-contained: a new session should be able
+to run the remaining manual tests or follow-ups from it alone.
 
 Start every session by reading `HANDOFF.md` (current state/next
 steps), then this file, then `docs/cr59-regression-test-plan.md`.
@@ -56,7 +58,8 @@ itself modified no source; the fixes below are the remediation.
   on the readiness transition.
 - LT-3: `fromInside` field rename fixed; inside/outside marker
   carried as an explicit `--from-inside` launch argument (not the
-  first instance's environment); `ft` hooks kept for built-ins.
+  first instance's environment); `flt` hooks kept for built-ins
+  (renamed from `ft` before merge).
 - LT-4: layout-load error returns early — default used only when
   the backend confirms nothing stored; failure surfaced, stored
   layout not overwritten by the default.
@@ -238,8 +241,8 @@ shortcuts/context-menu keyboard nav; §8 CI gates after push.
 ## Known residuals / risks / caveats
 
 - Windows-only `cfg(windows)` paths unverified (ConPTY/PEB cwd,
-  quake bounds, `cmd` `ft` hook); first `windows-latest` CI run is
-  on this branch.
+  quake bounds, `cmd` `flt` hook); CI green on both OSes (run #50).
+  Live Windows checks are Parked (#76–#79).
 - `pilot` capability is embedded in the binary but inert in release
   (no Tauri debug gate — it relies on debug-only plugin
   registration in `lib.rs`).
@@ -254,23 +257,23 @@ shortcuts/context-menu keyboard nav; §8 CI gates after push.
   updater, M4 perf battery, M3 B1/B2/B6; flexlayout-react and
   `@xterm/xterm` major bumps deferred).
 
-## How to run the next session
+## Remaining manual tests (Parked #74–#79)
 
-1. Read `HANDOFF.md`, this file, then `docs/cr59-regression-test-plan.md`.
-2. Quit **all** `flexterm` processes (the `Alt+`` quake hotkey is
-   held by whichever instance runs; a second launch exits code 1).
-   Identify windows by PID, never by title.
-3. Back up the live config first:
-   `cp -a ~/.config/com.flexterm.app ~/.config/com.flexterm.app.bak-cr59`
-   (Windows: `%APPDATA%\com.flexterm.app`).
-4. Work the test plan top-down (highest sensitivity first). If a
-   test fails: fix on `fix/cr-59-remediation`, rebuild with
-   `npm run build`, re-run the relevant tests, and update
-   `HANDOFF.md`/`PROGRESS.md`/this file plus issue #59. Do not
-   commit until the user accepts the fix.
-5. On full acceptance: commit (including `docs/CodeReview/`), merge
-   to `main`, close #59, move the board item to Done, and triage
-   the first CI run (1.95 fmt/clippy/audit + Windows).
+The agent-verifiable half of the regression round is done and merged.
+The user-only half — #74 (§7.3 screen reader), #75 (§6.3 multi-monitor
+DPI), #76 (ConPTY / PEB cwd / quake slide + bounds), #77 (`cmd` `flt`
+hook + clipboard), #78 (NSIS install/uninstall), #79 (quake fatal
+registration, pilot absence, §6.6 trim) — is Parked on the board; the
+user will work through it later. When picking one up: read
+`HANDOFF.md`, this file, then `docs/cr59-regression-test-plan.md`;
+quit **all** `flexterm` processes first (the `Alt+`` quake hotkey is
+held by whichever instance runs; a second launch exits code 1) and
+identify windows by PID, never by title; back up the live config
+first (`cp -a ~/.config/com.flexterm.app ~/.config/com.flexterm.app.bak-cr59`,
+Windows: `%APPDATA%\com.flexterm.app`). A failure means a new fix
+branch from `main`, `npm run build`, re-test, and no commit until the
+user accepts. §6.6 on Linux was accepted as a platform limitation
+(GTK `GtkFileChooserWidget` `g_strstrip`); the Windows half is #79.
 
 ## Key file map and commands
 

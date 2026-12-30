@@ -1,6 +1,9 @@
 # CR #59 remediation — manual regression test plan
 
-Branch `fix/cr-59-remediation`, uncommitted, awaiting user test.
+Merged to `main` 2026-12-30 (`0732a22`, fast-forward from
+`fix/cr-59-remediation`); #59/#60–#70 closed/Done. User-only checks
+remain Parked on the board (#74–#79) — see the final acceptance note
+at the end of this file.
 Automated baseline (verified 2026-12-29, after CSP fix): `npm test
 -- --run` 539 passed / 37 files (incl. CSP guard
 `src/platform/csp.test.js`); `cargo test --locked` 203 passed; `cargo fmt
@@ -289,3 +292,23 @@ Acceptance per the plan's own bar (§1–§7 PASS on Linux + CI green) is
 was changed by this run.
 | 1.2 tray Quit | You | Appindicator tray menu not reliably drivable by pilot/xdotool. | — |
 | 6.3 mixed-DPI | You / N/A | This machine has a single monitor. | — |
+
+## Final acceptance (2026-12-30)
+
+All 10 FAILs from the 2026-12-29 round were fixed on
+`fix/cr-59-remediation` (including the `ft` → `flt` hook rename) and
+re-verified: `npm test` 564/564, `cargo test --locked` 208/208,
+fmt/clippy clean, full `npm run build` exit 0. The user accepted the
+Linux-tested set ("rest of the tests are green") and the branch was
+fast-forwarded into `main` at `0732a22`; #59, umbrella #60 and
+subtasks #61–#70 are closed (board Done). §6.6 (GTK dialog trim) was
+accepted as a platform limitation — backend stays verbatim.
+
+Parked for a later user round (board Parked, `manual-test` label,
+assigned to chm-dev): #74 §7.3 screen-reader announcement, #75 §6.3
+multi-monitor DPI, #76 ConPTY / PEB cwd / quake slide + bounds, #77
+`cmd` `flt` hook + clipboard, #78 NSIS install/uninstall, #79 quake
+fatal registration / pilot absence / §6.6 trim on Windows. Known
+residual: an edit <50 ms before a spreadsheet close may close
+unprompted. Pre-merge Parked pre-release gates unchanged: M3 B1/B2/B6,
+M4 perf battery, M5 packaging/updater.

@@ -5,6 +5,28 @@ done, key decisions, and outcomes. Consult on demand when you need the why or
 the proof — do **not** read this at session start; read `HANDOFF.md` first.
 
 ---
+## 2026-12-30 — CR #59 merged to `main`; #59–#70 closed, manual tests Parked
+
+User accepted the Linux-tested set ("rest of the tests are green");
+the six user-only manual checks that cannot be tested right now
+(#74 §7.3, #75 §6.3, #76 ConPTY/quake, #77 `cmd` `flt` hook +
+clipboard, #78 NSIS, #79 quake fatal / pilot absence / §6.6) were
+already Parked on the board and stay Parked — minor, to be dealt with
+later. Pre-merge re-verification by lead: `npm test` 564/564,
+`cargo test --locked` 208/208, fmt/clippy clean. Merged
+`fix/cr-59-remediation` into `main` fast-forward at `0732a22`
+(13 commits incl. the `ft` → `flt` rename) and pushed `main`.
+No commit carried a `fixes #` trailer, so issues were closed
+explicitly: #59, umbrella #60, subtasks #61–#70 → closed, board
+Done (with acceptance comments); #71/#72/#73 already Done. #77
+title/body corrected `ft` → `flt`; #74–#79 untouched (still
+Parked). Docs: HANDOFF rewritten post-merge; post-fixes summary and
+`docs/cr59-regression-test-plan.md` gained final-acceptance notes.
+Branch kept locally/remotely (not deleted). Residuals unchanged:
+<50 ms spreadsheet-close debounce window, §6.6 GTK trim accepted as
+platform limitation (Windows half #79), M3/M4/M5 gates parked,
+flexlayout-react/@xterm major bumps deferred.
+
 ## 2026-12-30 — Internal shortcut alias renamed `ft` → `flt`
 
 Pre-merge blocker on `fix/cr-59-remediation` (uncommitted, awaiting
