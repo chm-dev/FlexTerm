@@ -10,23 +10,35 @@ the proof — do **not** read this at session start; read `HANDOFF.md` first.
 Branch cut from `main` `c04d31e`. Code commits, oldest → newest:
 `903b78c` (#80), `838d6cd` (#81), `5f1f089` (#3), `7225f86`
 (#3 homeDir), `5de0998` (#2 Rust), `bdaaa2f` (#2 renderer),
-`24d0c4d` (#2 Windows lint fix). Handover docs follow in this
-commit. Issues #2/#3/#80/#81 moved to In review at handover,
-awaiting user acceptance; merge only after acceptance. #14 was
-closed as stale → Done before implementation (user decision), not
-part of the branch; #82 created Backlog/M.
+`24d0c4d` (#2 Windows lint fix), `3d786aa` and `8e0b3dd` (#2
+review revision). Docs commits: `bb78283`, `ea7ec08`, `b7d7d1c`
+and this one. Issues #2/#3/#80/#81 are In review, awaiting user
+acceptance; #2 went In progress for the review revision and back
+to In review at re-handover, while #3/#80/#81 stayed In review.
+Merge only after acceptance. #14 was closed as stale → Done
+before implementation (user decision), not part of the branch;
+#82 created Backlog/M.
 
-- **#2 — status-bar terminal metadata.** Focused terminal shows
-  `<path> • PID 1234 • cargo` when busy, `• idle`, `• busy` when
-  the child name is unreadable, `• PID 1234` on Windows; hidden
-  for editor/workspace and unknown PID. PID on both OSes; Linux
-  busy + foreground-child name ride the existing 500 ms watcher
-  (no new loop) via a new `terminal-metadata-changed` event and
-  `get_terminal_metadata` command; the cwd event payload is
-  unchanged. Research correction: #55's cwd source is a 500 ms
-  poll, not a push — the design reuses that loop instead of
-  adding one. Windows best-effort foreground heuristic split to
-  #82 (Backlog, M).
+- **#2 — status-bar terminal metadata.** Focused terminal shows,
+  left to right, history • PID (copy-icon button + bare digits,
+  tooltip; clicking copies the PID, Copy→Check for ~1 s) •
+  folder icon + path • active subprocess: bold (700, secondary
+  colour) when busy, `idle` normal, not uppercased, `busy` when
+  the child name is unreadable. Dot dividers appear only between
+  two present modules (no trailing dot during startup/PID-only);
+  copy feedback resets when the focused PID changes. Windows is
+  PID-only; hidden for editor/workspace and unknown PID. PID on
+  both OSes; Linux busy + foreground-child name ride the existing
+  500 ms watcher (no new loop) via a new `terminal-metadata-changed`
+  event and `get_terminal_metadata` command; the cwd event payload
+  is unchanged. Research correction: #55's cwd source is a 500 ms
+  poll, not a push — the design reuses that loop instead of adding
+  one. Windows best-effort foreground heuristic split to #82
+  (Backlog, M).
+- **#2 review revision** (`3d786aa`, `8e0b3dd`; renderer-only, no
+  Rust/IPC/polling changes): PID copy block, dot dividers, bold
+  busy state, then conditional dividers + copy-feedback reset per
+  user review feedback.
 - **#3 — dynamic terminal tab names.** `dynamicTabNames` setting
   (default off): tabs become `<shell>: <folder>` from cwd pushes;
   home renders `~` via Tauri `homeDir()` (shape fallback only when
@@ -40,15 +52,16 @@ part of the branch; #82 created Backlog/M.
   independent of `top-bar-glow-in`'s scale/opacity; the existing
   reduced-motion block neutralises it.
 
-Verification (lead, final tree): `npm test` 599/599 (40 files),
-`cargo test --locked` 219 passed, `cargo fmt --check` clean,
-`cargo clippy --locked --all-targets -- -D warnings` clean,
-`npm run build` exit 0 (deb 9.79 MiB, AppImage 92.00 MiB).
-Windows: standalone `foreground.rs` check under
-`x86_64-pc-windows-msvc` with `-D warnings` clean; full Windows
-app/CI build not run locally (`tauri-winres` needs `llvm-rc`) —
-CI runs on the pushed branch and Windows live paths are user
-manual. No live app launched.
+Verification (lead, final tree, rerun after the #2 review
+revision): `npm test` 607/607 (41 files), `cargo test --locked`
+219 passed, `cargo fmt --check` clean, `cargo clippy --locked
+--all-targets -- -D warnings` clean, `npm run build` exit 0
+(deb 9.79 MiB, AppImage 91.99 MiB). Windows: standalone
+`foreground.rs` check under `x86_64-pc-windows-msvc` with
+`-D warnings` clean (still applies — no Rust changes since);
+full Windows app/CI build not run locally (`tauri-winres` needs
+`llvm-rc`) — CI runs on the pushed branch and Windows live paths
+are user manual. No live app launched.
 
 Residuals: the 500 ms poll may miss short-lived commands; shells
 without job control read as idle; Windows is PID-only (#82);
@@ -62,13 +75,14 @@ captured as #83 (Backlog, S); the branch CI hits the same step
 after its compile/test gates (`Cargo.lock` unchanged).
 
 Worker performance report:
-- **s06-w1-metadata** (tasks 1/4/5/7) — grade **B**: strong #2
-  research (corrected the polling premise), clean #3; #2 needed
-  one Windows dead-code rework caught by the lead's standalone
-  Windows-target check; task lifecycle followed.
-- **s06-w2-cli-ui** (tasks 2/3/6) — grade **A**: found and fixed
-  the real #80 bare-`:line` gap, clean #81 and homeDir follow-up,
-  flagged the WSL/bare-`flt` questions; task lifecycle followed.
+- **s06-w1-metadata** (tasks 1/4/5/7/11/12) — grade **B**: strong
+  #2 research (corrected the polling premise), clean #3; #2
+  needed one Windows dead-code rework caught by the lead's
+  standalone Windows-target check; task lifecycle followed.
+- **s06-w2-cli-ui** (tasks 2/3/6/8/9/10/13) — grade **A**: found
+  and fixed the real #80 bare-`:line` gap, clean #81 and homeDir
+  follow-up, flagged the WSL/bare-`flt` questions; task lifecycle
+  followed.
 - Lesson: for `cfg`-gated Rust, run a Windows-target check
   (standalone module check when `llvm-rc` is unavailable) before
   calling it clean.

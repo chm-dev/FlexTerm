@@ -13,9 +13,12 @@ is the source of truth. Read `AGENTS.md` first for workflow and rules.
   acceptance. #14 was closed as stale → Done (user decision), not on
   this branch; #82 was created Backlog/M.
 - Known outside S06: CI on `main` currently fails at the Rust dependency audit step (both OSes) — #83; the branch CI hits the same step after its compile/test gates.
-- **#2 — status-bar terminal metadata:** focused terminal shows
-  `<path> • PID 1234 • cargo` (busy), `• idle`, `• busy` (child name
-  unreadable), `• PID 1234` on Windows; hidden for editor/workspace
+- **#2 — status-bar terminal metadata:** focused terminal shows, left
+  to right, history • PID (copy-icon button + bare digits, tooltip;
+  clicking copies the PID) • folder icon + path • active subprocess
+  (bold when busy, `idle` normal, not uppercased; `busy` when the
+  child name is unreadable). Dot dividers appear only between two
+  present modules; Windows is PID-only; hidden for editor/workspace
   and unknown PID. Linux busy + child name reuse the existing 500 ms
   watcher; new `terminal-metadata-changed` event and
   `get_terminal_metadata` command.
@@ -29,8 +32,9 @@ is the source of truth. Read `AGENTS.md` first for workflow and rules.
 
 ## How to test
 
-- **#2:** focus a terminal — status bar shows path + PID; run a
-  command → `• <child name>` (e.g. `cargo`), prompt → `• idle`;
+- **#2:** focus a terminal — status bar shows PID (hover for its
+  tooltip, click the copy icon to copy the digits) then path; run a
+  command → bold child name (e.g. `cargo`), prompt → normal `idle`;
   focus an editor or workspace → metadata disappears.
 - **#3:** Settings → Terminal → enable *Name tabs by current folder*;
   `cd` between folders (home → `~`); rename a tab by hand and `cd`
@@ -43,10 +47,11 @@ is the source of truth. Read `AGENTS.md` first for workflow and rules.
 
 ## Verification (lead, final tree)
 
-`npm test` 599/599 (40 files); `cargo test --locked` 219 passed;
+`npm test` 607/607 (41 files); `cargo test --locked` 219 passed;
 `cargo fmt --check` and `cargo clippy --locked --all-targets -- -D
 warnings` clean; `npm run build` exit 0 (deb 9.79 MiB, AppImage
-92.00 MiB). Windows `foreground.rs` checked standalone under
+91.99 MiB), rerun after the #2 review revision. Windows
+`foreground.rs` checked standalone under
 `x86_64-pc-windows-msvc` (`-D warnings` clean); full Windows build
 runs in CI (no `llvm-rc` locally). No live app launched.
 
