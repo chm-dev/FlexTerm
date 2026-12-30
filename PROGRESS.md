@@ -5,14 +5,14 @@ done, key decisions, and outcomes. Consult on demand when you need the why or
 the proof — do **not** read this at session start; read `HANDOFF.md` first.
 
 ---
-## 2026-12-30 — S06: terminal metadata, dynamic tab names, `flt` folder gap, top-bar glow rotation (branch `session/s06-terminal-metadata-topbar`, uncommitted-awaiting-acceptance state: implemented + lead-verified, not merged)
+## 2026-12-30 — S06: terminal metadata, dynamic tab names, `flt` folder gap, top-bar glow rotation (branch `session/s06-terminal-metadata-topbar`, committed on the branch, awaiting acceptance — implemented + lead-verified, not merged)
 
 Branch cut from `main` `c04d31e`. Code commits, oldest → newest:
 `903b78c` (#80), `838d6cd` (#81), `5f1f089` (#3), `7225f86`
 (#3 homeDir), `5de0998` (#2 Rust), `bdaaa2f` (#2 renderer),
 `24d0c4d` (#2 Windows lint fix). Handover docs follow in this
-commit. Issues #2/#3/#80/#81 stay In progress until the lead hands
-over (then In review); merge only after user acceptance. #14 was
+commit. Issues #2/#3/#80/#81 moved to In review at handover,
+awaiting user acceptance; merge only after acceptance. #14 was
 closed as stale → Done before implementation (user decision), not
 part of the branch; #82 created Backlog/M.
 

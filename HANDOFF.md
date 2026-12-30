@@ -9,8 +9,8 @@ is the source of truth. Read `AGENTS.md` first for workflow and rules.
 - **Session S06 ready for user test** on branch
   `session/s06-terminal-metadata-topbar` (cut from `main` `c04d31e`).
   Implemented and lead-verified; **awaiting user acceptance — do not
-  merge yet.** Issues #2, #3, #80, #81 are In progress (→ In review on
-  handover). #14 was closed as stale → Done (user decision), not on
+  merge yet.** Issues #2, #3, #80, #81 are In review, awaiting user
+  acceptance. #14 was closed as stale → Done (user decision), not on
   this branch; #82 was created Backlog/M.
 - **#2 — status-bar terminal metadata:** focused terminal shows
   `<path> • PID 1234 • cargo` (busy), `• idle`, `• busy` (child name
@@ -38,7 +38,7 @@ is the source of truth. Read `AGENTS.md` first for workflow and rules.
   `flt sub:42` (bare folder with line suffix) opens it too.
 - **#81:** Ctrl+T — the top-bar glow slowly rotates.
 - Windows live paths (ConPTY, PID display, `flt` hooks) are
-  user-only manual tests; Linux CI covers the Windows build on push.
+  user-only manual tests; CI builds the Windows target on push.
 
 ## Verification (lead, final tree)
 
