@@ -6,44 +6,72 @@ is the source of truth. Read `AGENTS.md` first for workflow and rules.
 
 ## Current state
 
-- **CR #59 merged to `main`.** Branch `fix/cr-59-remediation`
-  fast-forwarded into `main` at `0732a22` (pushed). All 69
-  consolidated remediation items plus the 10 regression-round FAIL
-  fixes landed, including the internal shell alias rename `ft` → `flt`
-  (PowerShell/cmd/WSL/fish/bash/sh/zsh hooks). Issues #59, umbrella
-  #60 and subtasks #61–#70 are **closed**, board **Done**; #71/#72/#73
-  were already Done. CI run #50 green on both OSes (NSIS + deb/AppImage).
-- **Verification (2026-12-30, lead):** `npm test` **564/564**,
-  `cargo test --locked` **208/208**, fmt/clippy clean. Earlier this
-  round: full `npm run build` exit 0 (deb 9.80 MiB + AppImage
-  92.00 MiB), release cold-start smoke with two file args OK.
-- **Parked, user-only (board Parked, `manual-test`, assigned to
-  chm-dev)** — minor, cannot be tested right now; deal with later,
-  after merge. Do not mark verified from CI/agent evidence:
-  - #74 §7.3 screen-reader announces palette active item
-  - #75 §6.3 multi-monitor DPI bounds restore
-  - #76 Windows ConPTY / PEB cwd, quake slide + bounds
-  - #77 Windows `cmd` `flt` hook + clipboard copy/paste (title/body
-    updated from `ft` at merge)
-  - #78 Windows NSIS install / uninstall
-  - #79 Windows quake registration fatal path, pilot absence, §6.6 trim
-- **Known residuals:** edit <50 ms before a spreadsheet close may
-  close unprompted; §6.6 GTK `GtkFileChooserWidget` trims spaced
-  Save As filenames (accepted platform limitation, Windows half in
-  #79); `pilot` capability inert in release by design (debug-only
-  registration).
+- **Session S06 ready for user test** on branch
+  `session/s06-terminal-metadata-topbar` (cut from `main` `c04d31e`).
+  Implemented and lead-verified; **awaiting user acceptance — do not
+  merge yet.** Issues #2, #3, #80, #81 are In progress (→ In review on
+  handover). #14 was closed as stale → Done (user decision), not on
+  this branch; #82 was created Backlog/M.
+- **#2 — status-bar terminal metadata:** focused terminal shows
+  `<path> • PID 1234 • cargo` (busy), `• idle`, `• busy` (child name
+  unreadable), `• PID 1234` on Windows; hidden for editor/workspace
+  and unknown PID. Linux busy + child name reuse the existing 500 ms
+  watcher; new `terminal-metadata-changed` event and
+  `get_terminal_metadata` command.
+- **#3 — dynamic terminal tab names:** `dynamicTabNames` setting
+  (default off) names tabs `<shell>: <folder>` from cwd pushes; home
+  shows `~` via Tauri `homeDir()`; user renames are never clobbered.
+- **#80 — `flt <folder>`:** already worked; fixed bare `name:line`
+  arguments (`sub:42`, `Makefile:12`).
+- **#81 — top-bar glow:** 30 s linear rotation, independent of the
+  existing scale/opacity fade-in.
+
+## How to test
+
+- **#2:** focus a terminal — status bar shows path + PID; run a
+  command → `• <child name>` (e.g. `cargo`), prompt → `• idle`;
+  focus an editor or workspace → metadata disappears.
+- **#3:** Settings → Terminal → enable *Name tabs by current folder*;
+  `cd` between folders (home → `~`); rename a tab by hand and `cd`
+  again — the rename must survive; toggle off — applied names stay.
+- **#80:** from any shell, `flt <folder>` opens a terminal there;
+  `flt sub:42` (bare folder with line suffix) opens it too.
+- **#81:** Ctrl+T — the top-bar glow slowly rotates.
+- Windows live paths (ConPTY, PID display, `flt` hooks) are
+  user-only manual tests; Linux CI covers the Windows build on push.
+
+## Verification (lead, final tree)
+
+`npm test` 599/599 (40 files); `cargo test --locked` 219 passed;
+`cargo fmt --check` and `cargo clippy --locked --all-targets -- -D
+warnings` clean; `npm run build` exit 0 (deb 9.79 MiB, AppImage
+92.00 MiB). Windows `foreground.rs` checked standalone under
+`x86_64-pc-windows-msvc` (`-D warnings` clean); full Windows build
+runs in CI (no `llvm-rc` locally). No live app launched.
+
+## Known residuals
+
+- The 500 ms poll may miss short-lived commands; shells without job
+  control read as idle.
+- Windows is PID-only — best-effort foreground heuristic is #82.
+- #3 prefix falls back to `Terminal` when a tab has no explicit
+  `shellId`; toggle-off keeps applied names; shape fallback if
+  `homeDir()` fails.
+- #80 WSL `flt` path handling and bare `flt` (no args) unverified.
 
 ## Parked / deferred (unchanged)
 
+- Parked, user-only (`manual-test`, assigned to chm-dev): #71,
+  #74–#79 (screen reader, multi-monitor DPI, Windows ConPTY/quake,
+  `cmd` `flt`/clipboard, NSIS, quake fatal path).
 - Pre-release gates: M3 B1/B2/B6, M4 perf battery, M5 packaging/updater.
-- Deferred: flexlayout-react 0.7.15 → 0.11.2, @xterm/xterm 5.5 → 6.0
-  (reasons in `PROGRESS.md`).
+- Deferred: flexlayout-react 0.7.15 → 0.11.2, @xterm/xterm 5.5 → 6.0.
 
 ## Next steps
 
-1. User works through Parked #74–#79 when convenient (screen reader,
-   second monitor, Windows live set). A failure means a new fix
-   branch from `main` + `npm run build` + re-test; no commit until
-   acceptance.
-2. Pick up Backlog items from the board (37 open); keep `Parked`
-   temporary — return items to `Backlog`/`In progress` when resumed.
+1. User tests S06 on the branch (see above).
+2. On acceptance: merge `--no-ff` with `fixes #2 #3 #80 #81`, close
+   the issues / board Done, delete the branch. On rejection: return
+   issues to In progress with a comment.
+3. #82 remains Backlog; Parked #71/#74–#79 and deferred items
+   unchanged.
