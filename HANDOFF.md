@@ -14,14 +14,15 @@ is the source of truth. Read `AGENTS.md` first for workflow and rules.
   this branch; #82 was created Backlog/M.
 - Known outside S06: CI on `main` currently fails at the Rust dependency audit step (both OSes) — #83; the branch CI hits the same step after its compile/test gates.
 - **#2 — status-bar terminal metadata:** focused terminal shows, left
-  to right, history • PID (copy-icon button + bare digits, tooltip;
-  clicking copies the PID) • folder icon + path • active subprocess
-  (bold when busy, `idle` normal, not uppercased; `busy` when the
-  child name is unreadable). Dot dividers appear only between two
-  present modules; Windows is PID-only; hidden for editor/workspace
-  and unknown PID. Linux busy + child name reuse the existing 500 ms
-  watcher; new `terminal-metadata-changed` event and
-  `get_terminal_metadata` command.
+  to right, history • folder icon + path • PID (copy-icon button +
+  bare digits, `PID 1234` tooltip; clicking copies the PID, Copy→Check
+  for ~1 s) • active subprocess (busy child name/`busy`: bold 700,
+  accent colour, monospace, 110% size; `idle` normal, not uppercased).
+  Dot dividers appear only between two present modules (history
+  divider only when a following module exists); Windows is PID-only;
+  hidden for editor/workspace and unknown PID. Linux busy + child name
+  reuse the existing 500 ms watcher; new `terminal-metadata-changed`
+  event and `get_terminal_metadata` command.
 - **#3 — dynamic terminal tab names:** `dynamicTabNames` setting
   (default off) names tabs `<shell>: <folder>` from cwd pushes; home
   shows `~` via Tauri `homeDir()`; user renames are never clobbered.
@@ -32,10 +33,10 @@ is the source of truth. Read `AGENTS.md` first for workflow and rules.
 
 ## How to test
 
-- **#2:** focus a terminal — status bar shows PID (hover for its
-  tooltip, click the copy icon to copy the digits) then path; run a
-  command → bold child name (e.g. `cargo`), prompt → normal `idle`;
-  focus an editor or workspace → metadata disappears.
+- **#2:** focus a terminal — status bar shows path then PID (hover
+  PID for its tooltip, click the copy icon to copy the digits); run
+  a command → bold accent child name (e.g. `cargo`), prompt → normal
+  `idle`; focus an editor or workspace → metadata disappears.
 - **#3:** Settings → Terminal → enable *Name tabs by current folder*;
   `cd` between folders (home → `~`); rename a tab by hand and `cd`
   again — the rename must survive; toggle off — applied names stay.

@@ -11,23 +11,25 @@ Branch cut from `main` `c04d31e`. Code commits, oldest → newest:
 `903b78c` (#80), `838d6cd` (#81), `5f1f089` (#3), `7225f86`
 (#3 homeDir), `5de0998` (#2 Rust), `bdaaa2f` (#2 renderer),
 `24d0c4d` (#2 Windows lint fix), `3d786aa` and `8e0b3dd` (#2
-review revision). Docs commits: `bb78283`, `ea7ec08`, `b7d7d1c`
-and this one. Issues #2/#3/#80/#81 are In review, awaiting user
-acceptance; #2 went In progress for the review revision and back
-to In review at re-handover, while #3/#80/#81 stayed In review.
-Merge only after acceptance. #14 was closed as stale → Done
-before implementation (user decision), not part of the branch;
-#82 created Backlog/M.
+review revision), `f2496c3` and `1e504b5` (#2 second review pass).
+Docs commits: `bb78283`, `ea7ec08`, `b7d7d1c`, `bb91e92` and this
+one. Issues #2/#3/#80/#81 are In review, awaiting user acceptance;
+#2 went In progress for each review revision and back to In review
+at re-handover, while #3/#80/#81 stayed In review. Merge only
+after acceptance. #14 was closed as stale → Done before
+implementation (user decision), not part of the branch; #82
+created Backlog/M.
 
 - **#2 — status-bar terminal metadata.** Focused terminal shows,
-  left to right, history • PID (copy-icon button + bare digits,
-  tooltip; clicking copies the PID, Copy→Check for ~1 s) •
-  folder icon + path • active subprocess: bold (700, secondary
-  colour) when busy, `idle` normal, not uppercased, `busy` when
-  the child name is unreadable. Dot dividers appear only between
-  two present modules (no trailing dot during startup/PID-only);
-  copy feedback resets when the focused PID changes. Windows is
-  PID-only; hidden for editor/workspace and unknown PID. PID on
+  left to right, history • folder icon + path • PID (copy-icon
+  button + bare digits, `PID 1234` tooltip, `Copy PID 1234`
+  button; clicking copies the PID, Copy→Check for ~1 s, feedback
+  resets on focus change) • active subprocess: busy child
+  name/`busy` is bold 700, accent colour, monospace, 110% size;
+  `idle` is normal 9 px tertiary; not uppercased. Dot dividers:
+  history divider only when a following module exists, path→PID
+  only when both exist, PID→state whenever state exists. Windows
+  is PID-only; hidden for editor/workspace and unknown PID. PID on
   both OSes; Linux busy + foreground-child name ride the existing
   500 ms watcher (no new loop) via a new `terminal-metadata-changed`
   event and `get_terminal_metadata` command; the cwd event payload
@@ -39,6 +41,11 @@ before implementation (user decision), not part of the branch;
   Rust/IPC/polling changes): PID copy block, dot dividers, bold
   busy state, then conditional dividers + copy-feedback reset per
   user review feedback.
+- **#2 second review pass** (`f2496c3`, `1e504b5`; renderer-only):
+  order swapped back to history • path • PID per user preference,
+  busy style changed to bold 700 / accent / monospace / 110%,
+  conditional dots follow the new adjacency; `1e504b5` fixes a
+  stale test comment.
 - **#3 — dynamic terminal tab names.** `dynamicTabNames` setting
   (default off): tabs become `<shell>: <folder>` from cwd pushes;
   home renders `~` via Tauri `homeDir()` (shape fallback only when
@@ -75,11 +82,11 @@ captured as #83 (Backlog, S); the branch CI hits the same step
 after its compile/test gates (`Cargo.lock` unchanged).
 
 Worker performance report:
-- **s06-w1-metadata** (tasks 1/4/5/7/11/12) — grade **B**: strong
-  #2 research (corrected the polling premise), clean #3; #2
-  needed one Windows dead-code rework caught by the lead's
+- **s06-w1-metadata** (tasks 1/4/5/7/11/12/14/15) — grade **B**:
+  strong #2 research (corrected the polling premise), clean #3;
+  #2 needed one Windows dead-code rework caught by the lead's
   standalone Windows-target check; task lifecycle followed.
-- **s06-w2-cli-ui** (tasks 2/3/6/8/9/10/13) — grade **A**: found
+- **s06-w2-cli-ui** (tasks 2/3/6/8/9/10/13/16) — grade **A**: found
   and fixed the real #80 bare-`:line` gap, clean #81 and homeDir
   follow-up, flagged the WSL/bare-`flt` questions; task lifecycle
   followed.
