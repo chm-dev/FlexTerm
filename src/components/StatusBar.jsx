@@ -1,9 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { FolderOpen } from 'lucide-react';
+import { Check, Copy, FolderOpen } from 'lucide-react';
 import '../scss/status-bar.scss';
 import { isExplorerOpenablePath, openCurrentPathLabel, parentDirectoryPath } from '../platform/explorerPath';
 import { formatDisplayPath } from '../platform/displayPath';
-import { statusBarDirtyFor, statusBarMetadataSegments } from '../platform/statusBar';
+import { statusBarDirtyFor, statusBarMetadataView } from '../platform/statusBar';
 import { cwdFromOneShot, isCwdEventForActiveTerminal } from '../platform/cwdTracking';
 import { isMetadataEventForActiveTerminal, metadataFromOneShot } from '../platform/metadataTracking';
 import {
@@ -26,6 +26,9 @@ const StatusBar = ({ model, dirtyTick, isEditorDirty, layoutRevision, focusRevis
   const [isDirty, setIsDirty] = useState(false);
   // Focused terminal's metadata (pid + foreground state), or null.
   const [metadata, setMetadata] = useState(null);
+  // Brief Copy → Check feedback on the PID copy button.
+  const [pidCopied, setPidCopied] = useState(false);
+  const pidCopiedTimerRef = useRef(null);
   // Focused terminal's history flag, read synchronously from tab config.
   const [saveHistory, setSaveHistory] = useState(false);
   // Latest focus, read by click handler and cwd subscription.
@@ -187,7 +190,21 @@ const StatusBar = ({ model, dirtyTick, isEditorDirty, layoutRevision, focusRevis
 
   // Focused terminal only: `metadata` is reset on every non-terminal
   // focus branch in `refresh`, so this is null for editors/workspace.
-  const metadataSegments = kind === 'terminal' ? statusBarMetadataSegments(metadata) : null;
+  const metadataView = kind === 'terminal' ? statusBarMetadataView(metadata) : null;
+
+  const handleCopyPid = async () => {
+    if (!metadataView) return;
+    try {
+      await window.electronAPI?.writeClipboardText(String(metadataView.pid));
+    } catch {
+      return; // No feedback on failure; the button stays as-is.
+    }
+    setPidCopied(true);
+    clearTimeout(pidCopiedTimerRef.current);
+    pidCopiedTimerRef.current = setTimeout(() => setPidCopied(false), 1000);
+  };
+
+  useEffect(() => () => clearTimeout(pidCopiedTimerRef.current), []);
 
   // HST first, terminal focus only.
   const showHistoryModule = historyModuleVisible(kind);
@@ -216,6 +233,26 @@ const StatusBar = ({ model, dirtyTick, isEditorDirty, layoutRevision, focusRevis
           {historyModuleLabel(saveHistory)}
         </button>
       )}
+      {showHistoryModule && <span className="status-bar__meta-dot" aria-hidden="true" />}
+      {metadataView && (
+        <span className="status-bar__pid">
+          <button
+            type="button"
+            className="status-bar__pid-copy"
+            title={`Copy PID ${metadataView.pid}`}
+            aria-label={`Copy PID ${metadataView.pid}`}
+            // Prevent mousedown default: keep focus in xterm, not the button.
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={handleCopyPid}
+          >
+            {pidCopied
+              ? <Check size={12} strokeWidth={1.8} aria-hidden="true" />
+              : <Copy size={12} strokeWidth={1.8} aria-hidden="true" />}
+          </button>
+          <span title={`PID ${metadataView.pid}`}>{metadataView.pid}</span>
+        </span>
+      )}
+      {metadataView && <span className="status-bar__meta-dot" aria-hidden="true" />}
       {showFolderIcon && (
         <button
           type="button"
@@ -239,16 +276,11 @@ const StatusBar = ({ model, dirtyTick, isEditorDirty, layoutRevision, focusRevis
       )}
       {/* Display form only; raw `path` still drives gate/click. */}
       <span className="status-bar__pwd">{formatDisplayPath(path)}</span>
-      {metadataSegments && (
+      {metadataView?.state && (
         <React.Fragment>
           <span className="status-bar__meta-dot" aria-hidden="true" />
-          <span className="status-bar__metadata">
-            {metadataSegments.map((segment, index) => (
-              <React.Fragment key={segment}>
-                {index > 0 && <span className="status-bar__meta-dot" aria-hidden="true" />}
-                <span>{segment}</span>
-              </React.Fragment>
-            ))}
+          <span className={`status-bar__subprocess${metadataView.busy ? ' status-bar__subprocess--busy' : ''}`}>
+            {metadataView.state}
           </span>
         </React.Fragment>
       )}

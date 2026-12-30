@@ -3,7 +3,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { Model, Actions } from 'flexlayout-react';
-import { statusBarDirtyFor, isFocusOnlyModelChange, statusBarMetadataSegments } from './statusBar';
+import { statusBarDirtyFor, isFocusOnlyModelChange, statusBarMetadataView } from './statusBar';
 
 describe('isFocusOnlyModelChange (focusRevision signal)', () => {
   it('is true only for SET_ACTIVE_TABSET', () => {
@@ -140,33 +140,33 @@ describe('status-bar focus semantics against the real flexlayout Model', () => {
     expect(statusBarDirtyFor(focusedComponent(model), true)).toBe(false);
   });
 });
-describe('statusBarMetadataSegments', () => {
+describe('statusBarMetadataView', () => {
   it('shows the pid and foreground name when busy', () => {
-    expect(statusBarMetadataSegments({ pid: 1234, busy: true, foregroundPid: 5678, foregroundName: 'cargo' }))
-      .toEqual(['PID 1234', 'cargo']);
+    expect(statusBarMetadataView({ pid: 1234, busy: true, foregroundPid: 5678, foregroundName: 'cargo' }))
+      .toEqual({ pid: 1234, state: 'cargo', busy: true });
   });
 
   it('shows idle when the foreground group is the shell', () => {
-    expect(statusBarMetadataSegments({ pid: 1234, busy: false, foregroundPid: 1234, foregroundName: null }))
-      .toEqual(['PID 1234', 'idle']);
+    expect(statusBarMetadataView({ pid: 1234, busy: false, foregroundPid: 1234, foregroundName: null }))
+      .toEqual({ pid: 1234, state: 'idle', busy: false });
   });
 
   it('shows bare `busy` when the foreground name is unreadable', () => {
-    expect(statusBarMetadataSegments({ pid: 1234, busy: true, foregroundPid: 5678, foregroundName: null }))
-      .toEqual(['PID 1234', 'busy']);
-    expect(statusBarMetadataSegments({ pid: 1234, busy: true, foregroundPid: 5678, foregroundName: '' }))
-      .toEqual(['PID 1234', 'busy']);
+    expect(statusBarMetadataView({ pid: 1234, busy: true, foregroundPid: 5678, foregroundName: null }))
+      .toEqual({ pid: 1234, state: 'busy', busy: true });
+    expect(statusBarMetadataView({ pid: 1234, busy: true, foregroundPid: 5678, foregroundName: '' }))
+      .toEqual({ pid: 1234, state: 'busy', busy: true });
   });
 
-  it('shows the pid alone when busy is unknown (Windows)', () => {
-    expect(statusBarMetadataSegments({ pid: 1234, busy: null, foregroundPid: null, foregroundName: null }))
-      .toEqual(['PID 1234']);
+  it('is PID-only when busy is unknown (Windows)', () => {
+    expect(statusBarMetadataView({ pid: 1234, busy: null, foregroundPid: null, foregroundName: null }))
+      .toEqual({ pid: 1234, state: null, busy: null });
   });
 
   it('returns null without a usable pid', () => {
-    expect(statusBarMetadataSegments(null)).toBeNull();
-    expect(statusBarMetadataSegments({ pid: 0 })).toBeNull();
-    expect(statusBarMetadataSegments({ pid: '1234' })).toBeNull();
-    expect(statusBarMetadataSegments({})).toBeNull();
+    expect(statusBarMetadataView(null)).toBeNull();
+    expect(statusBarMetadataView({ pid: 0 })).toBeNull();
+    expect(statusBarMetadataView({ pid: '1234' })).toBeNull();
+    expect(statusBarMetadataView({})).toBeNull();
   });
 });
