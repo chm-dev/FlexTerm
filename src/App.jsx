@@ -292,12 +292,6 @@ const App = () => {
     setIsTopBarVisible(false);
   }, []);
 
-  // Explicit X close restores pre-launcher focus, like Esc/Ctrl+T.
-  const closeTopBar = useCallback(() => {
-    setIsTopBarVisible(false);
-    restoreLastFocus();
-  }, [restoreLastFocus]);
-
   // Launch focus once, when the model first appears; never on later swaps.
   useEffect(() => {
     if (!model || initialFocusDoneRef.current) return;
@@ -1990,7 +1984,6 @@ const App = () => {
             onShellMouseDown={handleShellMouseDown}
             onAddShell={handleTopBarAddShell}
             onOpenSettings={handleTopBarOpenSettings}
-            onClose={closeTopBar}
             onDismiss={dismissTopBar}
             containerRef={topBarRef}
           />
