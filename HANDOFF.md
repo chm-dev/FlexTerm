@@ -12,6 +12,7 @@ is the source of truth. Read `AGENTS.md` first for workflow and rules.
   merge yet.** Issues #2, #3, #80, #81 are In review, awaiting user
   acceptance. #14 was closed as stale → Done (user decision), not on
   this branch; #82 was created Backlog/M.
+- Known outside S06: CI on `main` currently fails at the Rust dependency audit step (both OSes) — #83; the branch CI hits the same step after its compile/test gates.
 - **#2 — status-bar terminal metadata:** focused terminal shows
   `<path> • PID 1234 • cargo` (busy), `• idle`, `• busy` (child name
   unreadable), `• PID 1234` on Windows; hidden for editor/workspace

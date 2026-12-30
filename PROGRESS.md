@@ -54,7 +54,12 @@ Residuals: the 500 ms poll may miss short-lived commands; shells
 without job control read as idle; Windows is PID-only (#82);
 #3's prefix falls back to `Terminal` when a tab has no explicit
 `shellId`; #3 toggle-off keeps applied names; #3 shape fallback
-if `homeDir()` fails; #80 WSL/bare-`flt` unverified.
+if `homeDir()` fails; #80 WSL/bare-`flt` unverified. Out-of-scope:
+CI on `main` at `c04d31e` (run 52780861798) failed on both OSes at
+the Rust dependency audit step (npm/cargo tests, check, fmt and
+clippy passed) — an environmental audit gate, not a regression;
+captured as #83 (Backlog, S); the branch CI hits the same step
+after its compile/test gates (`Cargo.lock` unchanged).
 
 Worker performance report:
 - **s06-w1-metadata** (tasks 1/4/5/7) — grade **B**: strong #2
