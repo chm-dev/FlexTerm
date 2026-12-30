@@ -580,6 +580,13 @@ const App = () => {
   }, []);
 
   const dynamicTabNamesEnabled = settings?.dynamicTabNames === true;
+  // Fallback for shell-less tabs, mirroring `applyDynamicTabName`. A scalar
+  // dep (not the list/settings objects) re-runs the sweep only when the
+  // resolved fallback actually changes — e.g. `null` → `bash` once the
+  // shells list loads — so a first sweep that ran before that load does
+  // not leave `Terminal:` names stale. The body reads refs, so the dep
+  // is purely this trigger.
+  const fallbackShellId = settings?.defaultShell ?? availableShells[0]?.id ?? null;
   useEffect(() => {
     if (!dynamicTabNamesEnabled) return;
     let cancelled = false;
@@ -626,7 +633,7 @@ const App = () => {
       unlisten?.();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dynamicTabNamesEnabled, applyDynamicTabName]);
+  }, [dynamicTabNamesEnabled, applyDynamicTabName, fallbackShellId]);
 
   // `targetTerminalId` splits that terminal's tabset; omitted = active.
   // Shell: explicit shellId, then source tab config, then default.
