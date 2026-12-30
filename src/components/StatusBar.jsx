@@ -96,8 +96,11 @@ const StatusBar = ({ model, dirtyTick, isEditorDirty, layoutRevision, focusRevis
       const dirty = statusBarDirtyFor(component, isEditorDirty?.(node?.getId?.()));
       setIsDirty((prev) => (prev === dirty ? prev : dirty));
       // Metadata belongs to the focused terminal only; reset on every
-      // branch so a stale value cannot outlive its focus.
+      // branch so a stale value cannot outlive its focus. The copy
+      // feedback is keyed to the focused PID, so it resets too.
       setMetadata((prev) => (prev === null ? prev : null));
+      clearTimeout(pidCopiedTimerRef.current);
+      setPidCopied((prev) => (prev ? false : prev));
       if (component === 'editor') {
         setSaveHistory((prev) => (prev === false ? prev : false));
         const filePath = node.getConfig?.()?.filePath || '';
@@ -191,6 +194,10 @@ const StatusBar = ({ model, dirtyTick, isEditorDirty, layoutRevision, focusRevis
   // Focused terminal only: `metadata` is reset on every non-terminal
   // focus branch in `refresh`, so this is null for editors/workspace.
   const metadataView = kind === 'terminal' ? statusBarMetadataView(metadata) : null;
+  // Dividers render only between two present modules, so startup
+  // (path still unknown) or PID-only states leave no trailing dot.
+  const hasPathModule = showFolderIcon || path !== '';
+  const hasState = Boolean(metadataView?.state);
 
   const handleCopyPid = async () => {
     if (!metadataView) return;
@@ -233,7 +240,9 @@ const StatusBar = ({ model, dirtyTick, isEditorDirty, layoutRevision, focusRevis
           {historyModuleLabel(saveHistory)}
         </button>
       )}
-      {showHistoryModule && <span className="status-bar__meta-dot" aria-hidden="true" />}
+      {showHistoryModule && (metadataView || hasPathModule || hasState) && (
+        <span className="status-bar__meta-dot" aria-hidden="true" />
+      )}
       {metadataView && (
         <span className="status-bar__pid">
           <button
@@ -252,7 +261,9 @@ const StatusBar = ({ model, dirtyTick, isEditorDirty, layoutRevision, focusRevis
           <span title={`PID ${metadataView.pid}`}>{metadataView.pid}</span>
         </span>
       )}
-      {metadataView && <span className="status-bar__meta-dot" aria-hidden="true" />}
+      {metadataView && (hasPathModule || hasState) && (
+        <span className="status-bar__meta-dot" aria-hidden="true" />
+      )}
       {showFolderIcon && (
         <button
           type="button"
@@ -278,7 +289,7 @@ const StatusBar = ({ model, dirtyTick, isEditorDirty, layoutRevision, focusRevis
       <span className="status-bar__pwd">{formatDisplayPath(path)}</span>
       {metadataView?.state && (
         <React.Fragment>
-          <span className="status-bar__meta-dot" aria-hidden="true" />
+          {hasPathModule && <span className="status-bar__meta-dot" aria-hidden="true" />}
           <span className={`status-bar__subprocess${metadataView.busy ? ' status-bar__subprocess--busy' : ''}`}>
             {metadataView.state}
           </span>

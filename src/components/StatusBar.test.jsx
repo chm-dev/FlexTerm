@@ -86,6 +86,61 @@ describe('StatusBar terminal metadata', () => {
     expect(document.querySelector('.status-bar__subprocess')).toBeNull();
   });
 
+  it('leaves no trailing dot when the path is still unknown (PID-only)', async () => {
+    installApi({
+      getTerminalCwd: vi.fn(async () => ({ success: true, cwd: '' })),
+      getTerminalMetadata: vi.fn(async () => ({
+        success: true, pid: 1234, busy: null, foregroundPid: null, foregroundName: null,
+      })),
+    });
+    renderBar(fakeNode('terminal', 'terminal-1'));
+    await waitFor(() => expect(screen.getByTitle('PID 1234')).toBeTruthy());
+    expect(document.querySelector('.status-bar__open')).toBeNull();
+    // Only the history→PID divider (plus the right-side meta dot).
+    expect(document.querySelectorAll('.status-bar__meta-dot').length).toBe(2);
+  });
+
+  it('leaves no dot after the history module when there is no path or metadata', async () => {
+    installApi({
+      getTerminalCwd: vi.fn(async () => ({ success: true, cwd: '' })),
+      getTerminalMetadata: vi.fn(async () => ({ success: false, error: 'Terminal not found' })),
+    });
+    renderBar(fakeNode('terminal', 'terminal-1'));
+    await waitFor(() => expect(screen.getByLabelText(/Scrollback history/)).toBeTruthy());
+    expect(document.querySelector('.status-bar__pid')).toBeNull();
+    // Only the right-side meta dot remains.
+    expect(document.querySelectorAll('.status-bar__meta-dot').length).toBe(1);
+  });
+
+  it('resets the copy feedback when the focused PID changes', async () => {
+    const { rerender } = render(
+      <StatusBar
+        model={fakeModel(fakeNode('terminal', 'terminal-1'))}
+        isEditorDirty={() => false}
+        onToggleSaveHistory={vi.fn()}
+      />,
+    );
+    await waitFor(() => expect(screen.getByTitle('PID 1234')).toBeTruthy());
+    fireEvent.click(screen.getByLabelText('Copy PID 1234'));
+    await waitFor(() => expect(document.querySelector('.lucide-check')).toBeTruthy());
+
+    installApi({
+      getTerminalMetadata: vi.fn(async () => ({
+        success: true, pid: 9999, busy: null, foregroundPid: null, foregroundName: null,
+      })),
+    });
+    rerender(
+      <StatusBar
+        model={fakeModel(fakeNode('terminal', 'terminal-2'))}
+        isEditorDirty={() => false}
+        onToggleSaveHistory={vi.fn()}
+      />,
+    );
+    await waitFor(() => expect(screen.getByTitle('PID 9999')).toBeTruthy());
+    expect(document.querySelector('.lucide-check')).toBeNull();
+    expect(document.querySelector('.lucide-copy')).toBeTruthy();
+  });
+
   it('shows no metadata for editor focus', async () => {
     renderBar(fakeNode('editor', 'editor-1', { filePath: '/home/chm/notes.txt' }));
     await waitFor(() => expect(screen.getByText('/home/chm/notes.txt')).toBeTruthy());
