@@ -51,7 +51,7 @@ describe('StatusBar terminal metadata', () => {
     // History module, then the path, then PID digits, then the state.
     expect(texts.findIndex((t) => t === '/home/chm/proj')).toBeLessThan(texts.findIndex((t) => t.includes('1234')));
     expect(texts.findIndex((t) => t.includes('1234'))).toBeLessThan(texts.findIndex((t) => t === 'cargo'));
-    // Three dot dividers on the left: history→PID, PID→path, path→state.
+    // Three dot dividers on the left: history→path, path→PID, PID→state.
     expect(document.querySelectorAll('.status-bar__meta-dot').length).toBe(4); // + right-side meta dot
     expect(screen.getByText('cargo').className).toContain('status-bar__subprocess--busy');
     expect(screen.getByLabelText('Copy PID 1234')).toBeTruthy();
