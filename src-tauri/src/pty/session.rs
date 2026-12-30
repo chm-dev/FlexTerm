@@ -541,6 +541,11 @@ pub struct Terminal {
     /// `/proc/<pid>/cwd`. Computed once at spawn from the shell id /
     /// executable.
     peb_eligible: bool,
+    /// Unix: a dup of the master fd for the metadata watcher to
+    /// `tcgetpgrp` on. A query only — never read or written — and closed
+    /// with the terminal. `None` (dup failed) means PID-only metadata.
+    #[cfg(not(windows))]
+    fg_fd: Option<std::fs::File>,
 }
 
 impl Terminal {
@@ -651,6 +656,22 @@ impl Terminal {
         }
         self.cwd.lock().unwrap().clone()
     }
+
+    /// Foreground-process state for the status-bar metadata: on Unix the
+    /// foreground group of this terminal's PTY; `None` on Windows (no
+    /// ConPTY foreground query) or when the probe fd is unavailable.
+    pub fn foreground(&self) -> Option<super::foreground::Foreground> {
+        #[cfg(not(windows))]
+        {
+            let fd = self.fg_fd.as_ref()?.as_raw_fd();
+            super::foreground::foreground_of(self.pid, Some(fd))
+        }
+        #[cfg(windows)]
+        {
+            let _ = self;
+            None
+        }
+    }
 }
 
 /// Push-based cwd tracking: a per-terminal watcher polls the *same*
@@ -687,23 +708,90 @@ fn cwd_change_to_emit(last: &mut Option<String>, current: Option<String>) -> Opt
     Some(next)
 }
 
+/// Payload of the `terminal-metadata-changed` event: the shell's pid
+/// (always present — a poll with no pid never emits) plus the
+/// foreground state when the platform can report it. `busy`/`name`
+/// are `None` on Windows and whenever the probe fails, so a transient
+/// failure never clears a good displayed value. Emitted change-only.
+pub const TERMINAL_METADATA_CHANGED_EVENT: &str = "terminal-metadata-changed";
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalMetadataChanged {
+    pub terminal_id: String,
+    pub pid: u32,
+    pub busy: Option<bool>,
+    pub foreground_pid: Option<u32>,
+    pub foreground_name: Option<String>,
+}
+
+/// What one watcher poll reports for the metadata fields. `None` when
+/// the shell pid is unknown (0), which never emits.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct MetadataSnapshot {
+    pid: u32,
+    busy: Option<bool>,
+    foreground_pid: Option<u32>,
+    foreground_name: Option<String>,
+}
+
+/// Snapshot of a terminal's metadata fields. The pid is static, so a
+/// `None` foreground (Windows / probe failure) still yields a
+/// PID-only snapshot that emits once.
+fn metadata_snapshot(
+    pid: u32,
+    foreground: Option<&super::foreground::Foreground>,
+) -> Option<MetadataSnapshot> {
+    if pid == 0 {
+        return None;
+    }
+    Some(MetadataSnapshot {
+        pid,
+        busy: foreground.map(|f| f.busy),
+        foreground_pid: foreground.map(|f| f.pid),
+        foreground_name: foreground.and_then(|f| f.name.clone()),
+    })
+}
+
+/// Change-only decision for one metadata poll: emit only when the
+/// snapshot differs from the last emitted one. A `None` (unknown pid)
+/// never emits and never clears `last`.
+fn metadata_change_to_emit(
+    last: &mut Option<MetadataSnapshot>,
+    current: Option<MetadataSnapshot>,
+) -> Option<MetadataSnapshot> {
+    let next = current?;
+    if last.as_ref() == Some(&next) {
+        return None;
+    }
+    *last = Some(next.clone());
+    Some(next)
+}
+
 /// The watcher loop, factored over the poll and emit closures so the
 /// change-only and generation-guard behaviour is unit-testable.
 /// Checks `closing` and [`Manager::is_current`] before every poll
 /// and again before every emit, so a closed terminal stops at once
 /// and a recreated id (new generation/pid) is never emitted for —
-/// including a close that lands while the poll itself is running.
-fn run_cwd_watcher<F, E>(
+/// including a close that lands while a poll itself is running. Cwd
+/// and metadata are polled and emitted independently on the same
+/// cadence; neither blocks the other.
+fn run_terminal_watcher<FC, FM, EC, EM>(
     terminal: Arc<Terminal>,
     manager: Manager,
     interval: Duration,
-    mut poll: F,
-    mut emit: E,
+    mut poll_cwd: FC,
+    mut poll_metadata: FM,
+    mut emit_cwd: EC,
+    mut emit_metadata: EM,
 ) where
-    F: FnMut() -> Option<String>,
-    E: FnMut(String),
+    FC: FnMut() -> Option<String>,
+    FM: FnMut() -> Option<MetadataSnapshot>,
+    EC: FnMut(String),
+    EM: FnMut(MetadataSnapshot),
 {
-    let mut last_emitted: Option<String> = None;
+    let mut last_cwd: Option<String> = None;
+    let mut last_metadata: Option<MetadataSnapshot> = None;
     loop {
         if terminal.closing.load(Ordering::SeqCst) {
             break;
@@ -711,48 +799,76 @@ fn run_cwd_watcher<F, E>(
         if !manager.is_current(&terminal.id, terminal.generation, terminal.pid) {
             break;
         }
-        let Some(cwd) = cwd_change_to_emit(&mut last_emitted, poll()) else {
+        let cwd_to_emit = cwd_change_to_emit(&mut last_cwd, poll_cwd());
+        let metadata_to_emit = metadata_change_to_emit(&mut last_metadata, poll_metadata());
+        if cwd_to_emit.is_none() && metadata_to_emit.is_none() {
             std::thread::sleep(interval);
             continue;
-        };
+        }
         // Re-check before emitting: a close (or a recreate of the id)
-        // that landed while `poll()` was running must not still emit for
+        // that landed while a poll was running must not still emit for
         // the old generation — the pre-poll check alone leaves that window.
         if terminal.closing.load(Ordering::SeqCst)
             || !manager.is_current(&terminal.id, terminal.generation, terminal.pid)
         {
             break;
         }
-        emit(cwd);
+        if let Some(cwd) = cwd_to_emit {
+            emit_cwd(cwd);
+        }
+        if let Some(metadata) = metadata_to_emit {
+            emit_metadata(metadata);
+        }
         std::thread::sleep(interval);
     }
 }
 
-/// Start the cwd watcher for a freshly installed terminal. Called
+/// Start the terminal watcher for a freshly installed terminal. Called
 /// only after [`Manager::install`] succeeds (a spawn closed mid-flight
 /// gets no watcher; an `existed:true` reattach reuses the original).
-/// Spawn failure is non-fatal: the one-shot `get_terminal_cwd` still
-/// works, push is best-effort.
-pub fn start_cwd_watcher(app: &tauri::AppHandle, manager: &Manager, terminal: &Arc<Terminal>) {
+/// Spawn failure is non-fatal: the one-shot `get_terminal_cwd` /
+/// `get_terminal_metadata` still work, push is best-effort.
+pub fn start_terminal_watcher(app: &tauri::AppHandle, manager: &Manager, terminal: &Arc<Terminal>) {
     let terminal = Arc::clone(terminal);
     let manager = manager.clone();
-    let app = app.clone();
-    let poll_terminal = Arc::clone(&terminal);
-    let watcher_id = terminal.id.clone();
+    let poll_cwd_terminal = Arc::clone(&terminal);
+    let poll_metadata_terminal = Arc::clone(&terminal);
+    let cwd_app = app.clone();
+    let metadata_app = app.clone();
+    let cwd_id = terminal.id.clone();
+    let metadata_id = terminal.id.clone();
     let _ = std::thread::Builder::new()
-        .name(format!("pty-cwd-watcher-{watcher_id}"))
+        .name(format!("pty-watcher-{}", terminal.id))
         .spawn(move || {
-            run_cwd_watcher(
+            run_terminal_watcher(
                 terminal,
                 manager,
                 CWD_WATCH_INTERVAL,
-                move || poll_terminal.cwd(),
+                move || poll_cwd_terminal.cwd(),
+                move || {
+                    metadata_snapshot(
+                        poll_metadata_terminal.pid,
+                        poll_metadata_terminal.foreground().as_ref(),
+                    )
+                },
                 move |cwd| {
-                    let _ = app.emit(
+                    let _ = cwd_app.emit(
                         TERMINAL_CWD_CHANGED_EVENT,
                         TerminalCwdChanged {
-                            terminal_id: watcher_id.clone(),
+                            terminal_id: cwd_id.clone(),
                             cwd,
+                        },
+                    );
+                },
+                move |metadata| {
+                    let _ = metadata_app.emit(
+                        TERMINAL_METADATA_CHANGED_EVENT,
+                        TerminalMetadataChanged {
+                            terminal_id: metadata_id.clone(),
+                            pid: metadata.pid,
+                            busy: metadata.busy,
+                            foreground_pid: metadata.foreground_pid,
+                            foreground_name: metadata.foreground_name,
                         },
                     );
                 },
@@ -991,6 +1107,22 @@ pub fn spawn(
             }
         };
         (reader, wake_tx, wake_rx)
+    };
+    // Unix: a second dup of the master fd for the metadata watcher to
+    // `tcgetpgrp` on. Non-fatal when the dup fails — metadata falls
+    // back to PID-only, like Windows.
+    #[cfg(not(windows))]
+    let fg_fd = match pair.master.as_raw_fd() {
+        Some(raw) => {
+            let fd = unsafe { libc::fcntl(raw, libc::F_DUPFD_CLOEXEC, 0) };
+            if fd < 0 {
+                None
+            } else {
+                // SAFETY: `fd` is a fresh descriptor owned by this File.
+                Some(unsafe { std::fs::File::from_raw_fd(fd) })
+            }
+        }
+        None => None,
     };
     let writer = match pair.master.take_writer() {
         Ok(writer) => writer,
@@ -1388,6 +1520,8 @@ pub fn spawn(
         peb_eligible,
         #[cfg(not(windows))]
         job: job_for_terminal,
+        #[cfg(not(windows))]
+        fg_fd,
     }))
 }
 
@@ -2320,6 +2454,8 @@ mod tests {
             peb_eligible: false,
             #[cfg(not(windows))]
             job: None,
+            #[cfg(not(windows))]
+            fg_fd: None,
         };
 
         // Hold the whole window with unacked live seqs, as a dead page
@@ -2415,6 +2551,8 @@ mod tests {
             peb_eligible: false,
             #[cfg(not(windows))]
             job: None,
+            #[cfg(not(windows))]
+            fg_fd: None,
         };
 
         // Three batches at t=100, 200, 300; the renderer's last capture
@@ -2469,6 +2607,8 @@ mod tests {
             peb_eligible: false,
             #[cfg(not(windows))]
             job: None,
+            #[cfg(not(windows))]
+            fg_fd: None,
         };
         // seq 3 was sent at t=250, before the t=300 capture, but was not
         // acked at capture time, so the watermark is seq 2.
@@ -2598,6 +2738,142 @@ mod tests {
         assert_eq!(cwd_change_to_emit(&mut last, Some("/b".to_owned())), None);
     }
 
+    /// Metadata snapshot: pid 0 never snapshots; no foreground still
+    /// yields a PID-only snapshot (Windows); a foreground fills the
+    /// busy/name fields.
+    #[test]
+    fn metadata_snapshot_requires_a_pid() {
+        assert_eq!(metadata_snapshot(0, None), None);
+        assert_eq!(
+            metadata_snapshot(42, None),
+            Some(MetadataSnapshot {
+                pid: 42,
+                busy: None,
+                foreground_pid: None,
+                foreground_name: None,
+            })
+        );
+        let fg = super::super::foreground::Foreground {
+            pid: 99,
+            busy: true,
+            name: Some("cargo".to_owned()),
+        };
+        assert_eq!(
+            metadata_snapshot(42, Some(&fg)),
+            Some(MetadataSnapshot {
+                pid: 42,
+                busy: Some(true),
+                foreground_pid: Some(99),
+                foreground_name: Some("cargo".to_owned()),
+            })
+        );
+    }
+
+    /// Change-only decision: first snapshot emits, duplicates and
+    /// `None` (unknown pid) never do, and a transient `None` never
+    /// clears the last emitted snapshot.
+    #[test]
+    fn metadata_change_to_emit_is_change_only_and_unknown_never_clears() {
+        let idle = MetadataSnapshot {
+            pid: 42,
+            busy: Some(false),
+            foreground_pid: Some(42),
+            foreground_name: None,
+        };
+        let busy = MetadataSnapshot {
+            foreground_name: Some("cargo".to_owned()),
+            ..idle.clone()
+        };
+        let mut last: Option<MetadataSnapshot> = None;
+        assert_eq!(metadata_change_to_emit(&mut last, None), None);
+        assert_eq!(
+            metadata_change_to_emit(&mut last, Some(idle.clone())),
+            Some(idle.clone())
+        );
+        assert_eq!(metadata_change_to_emit(&mut last, Some(idle.clone())), None);
+        assert_eq!(metadata_change_to_emit(&mut last, None), None);
+        assert_eq!(last.as_ref(), Some(&idle));
+        assert_eq!(
+            metadata_change_to_emit(&mut last, Some(busy.clone())),
+            Some(busy)
+        );
+        assert_eq!(metadata_change_to_emit(&mut last, None), None);
+    }
+
+    /// The watcher emits metadata changes independently of cwd: a
+    /// metadata change with a stable cwd still emits, and a cwd
+    /// change with stable metadata emits only the cwd.
+    #[test]
+    fn terminal_watcher_emits_metadata_changes_independently_of_cwd() {
+        let manager = Manager::new();
+        let generation = manager.next_generation();
+        let terminal = cwd_test_terminal("meta-watch", generation, 4242);
+        install_cwd_test_terminal(&manager, terminal.clone());
+
+        let idle = MetadataSnapshot {
+            pid: 4242,
+            busy: Some(false),
+            foreground_pid: Some(4242),
+            foreground_name: None,
+        };
+        let busy = MetadataSnapshot {
+            pid: 4242,
+            busy: Some(true),
+            foreground_pid: Some(99),
+            foreground_name: Some("cargo".to_owned()),
+        };
+        let meta_script: VecDeque<Option<MetadataSnapshot>> =
+            VecDeque::from([Some(idle.clone()), Some(idle.clone()), Some(busy.clone())]);
+        let meta_script = Arc::new(Mutex::new(meta_script));
+        let cwd_emits: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let meta_emits: Arc<Mutex<Vec<MetadataSnapshot>>> = Arc::new(Mutex::new(Vec::new()));
+        let poll_meta = Arc::clone(&meta_script);
+        let poll_cwd_emits = Arc::clone(&cwd_emits);
+        let poll_meta_emits = Arc::clone(&meta_emits);
+        let poll_busy = busy.clone();
+        let thread_manager = manager.clone();
+        let handle = std::thread::spawn(move || {
+            run_terminal_watcher(
+                terminal,
+                thread_manager,
+                Duration::from_millis(20),
+                || Some("/stable".to_owned()),
+                move || {
+                    poll_meta
+                        .lock()
+                        .unwrap()
+                        .pop_front()
+                        .unwrap_or(Some(poll_busy.clone()))
+                },
+                move |cwd| poll_cwd_emits.lock().unwrap().push(cwd),
+                move |metadata| poll_meta_emits.lock().unwrap().push(metadata),
+            );
+        });
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while meta_emits.lock().unwrap().as_slice() != [idle.clone(), busy.clone()] {
+            assert!(
+                Instant::now() < deadline,
+                "watcher emitted {:?}",
+                meta_emits.lock().unwrap()
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(manager.remove("meta-watch", generation).is_some());
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !handle.is_finished() {
+            assert!(
+                Instant::now() < deadline,
+                "watcher did not stop after removal"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::thread::sleep(Duration::from_millis(60));
+        assert_eq!(*meta_emits.lock().unwrap(), vec![idle, busy]);
+        // Stable cwd emitted once, at the first poll.
+        assert_eq!(*cwd_emits.lock().unwrap(), vec!["/stable".to_owned()]);
+    }
+
     #[derive(Debug)]
     struct CwdTestKiller;
     impl ChildKiller for CwdTestKiller {
@@ -2625,6 +2901,8 @@ mod tests {
             peb_eligible: false,
             #[cfg(not(windows))]
             job: None,
+            #[cfg(not(windows))]
+            fg_fd: None,
         })
     }
 
@@ -2663,7 +2941,7 @@ mod tests {
         let poll_emits = Arc::clone(&emits);
         let thread_manager = manager.clone();
         let handle = std::thread::spawn(move || {
-            run_cwd_watcher(
+            run_terminal_watcher(
                 terminal,
                 thread_manager,
                 Duration::from_millis(20),
@@ -2674,7 +2952,9 @@ mod tests {
                         .pop_front()
                         .unwrap_or(Some("/b".to_owned()))
                 },
+                || None,
                 move |cwd| poll_emits.lock().unwrap().push(cwd),
+                |_| {},
             );
         });
 
@@ -2716,12 +2996,14 @@ mod tests {
         let poll_emits = Arc::clone(&emits);
         let thread_terminal = Arc::clone(&terminal);
         let handle = std::thread::spawn(move || {
-            run_cwd_watcher(
+            run_terminal_watcher(
                 thread_terminal,
                 manager,
                 Duration::from_millis(20),
                 || Some("/x".to_owned()),
+                || None,
                 move |cwd| poll_emits.lock().unwrap().push(cwd),
+                |_| {},
             );
         });
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -2753,7 +3035,7 @@ mod tests {
         let poll_terminal = Arc::clone(&terminal);
         let thread_terminal = Arc::clone(&terminal);
         let handle = std::thread::spawn(move || {
-            run_cwd_watcher(
+            run_terminal_watcher(
                 thread_terminal,
                 manager,
                 Duration::from_millis(20),
@@ -2762,7 +3044,9 @@ mod tests {
                     poll_terminal.closing.store(true, Ordering::SeqCst);
                     Some("/x".to_owned())
                 },
+                || None,
                 move |cwd| poll_emits.lock().unwrap().push(cwd),
+                |_| {},
             );
         });
         let deadline = Instant::now() + Duration::from_secs(2);
