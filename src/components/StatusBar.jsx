@@ -3,8 +3,9 @@ import { FolderOpen } from 'lucide-react';
 import '../scss/status-bar.scss';
 import { isExplorerOpenablePath, openCurrentPathLabel, parentDirectoryPath } from '../platform/explorerPath';
 import { formatDisplayPath } from '../platform/displayPath';
-import { statusBarDirtyFor } from '../platform/statusBar';
+import { statusBarDirtyFor, statusBarMetadataSegments } from '../platform/statusBar';
 import { cwdFromOneShot, isCwdEventForActiveTerminal } from '../platform/cwdTracking';
+import { isMetadataEventForActiveTerminal, metadataFromOneShot } from '../platform/metadataTracking';
 import {
   effectiveSaveHistory,
   historyModuleAriaLabel,
@@ -23,6 +24,8 @@ const StatusBar = ({ model, dirtyTick, isEditorDirty, layoutRevision, focusRevis
   const [path, setPath] = useState('');
   const [kind, setKind] = useState(null); // 'terminal' | 'editor' | null
   const [isDirty, setIsDirty] = useState(false);
+  // Focused terminal's metadata (pid + foreground state), or null.
+  const [metadata, setMetadata] = useState(null);
   // Focused terminal's history flag, read synchronously from tab config.
   const [saveHistory, setSaveHistory] = useState(false);
   // Latest focus, read by click handler and cwd subscription.
@@ -53,6 +56,34 @@ const StatusBar = ({ model, dirtyTick, isEditorDirty, layoutRevision, focusRevis
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Metadata push, same focused-terminal gating as the cwd subscription.
+  useEffect(() => {
+    let cancelled = false;
+    let unlisten;
+    const maybePromise = window.electronAPI?.onTerminalMetadataChanged?.((payload) => {
+      if (!isMetadataEventForActiveTerminal(activeRef.current, payload)) return;
+      const { terminalId: _id, ...meta } = payload;
+      setMetadata((prev) => (
+        prev?.pid === meta.pid && prev?.busy === meta.busy
+        && prev?.foregroundPid === meta.foregroundPid && prev?.foregroundName === meta.foregroundName
+          ? prev : meta
+      ));
+    });
+    if (maybePromise && typeof maybePromise.then === 'function') {
+      maybePromise.then((fn) => {
+        if (cancelled) fn?.();
+        else unlisten = fn;
+      }).catch(() => {
+        // Stay silent; keep the last known value.
+      });
+    }
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   useEffect(() => {
     const refresh = async () => {
       const node = model?.getActiveTabset?.()?.getSelectedNode?.();
@@ -61,6 +92,9 @@ const StatusBar = ({ model, dirtyTick, isEditorDirty, layoutRevision, focusRevis
       // no branch leaves a stale dot. `isEditorDirty` is a pure ref read.
       const dirty = statusBarDirtyFor(component, isEditorDirty?.(node?.getId?.()));
       setIsDirty((prev) => (prev === dirty ? prev : dirty));
+      // Metadata belongs to the focused terminal only; reset on every
+      // branch so a stale value cannot outlive its focus.
+      setMetadata((prev) => (prev === null ? prev : null));
       if (component === 'editor') {
         setSaveHistory((prev) => (prev === false ? prev : false));
         const filePath = node.getConfig?.()?.filePath || '';
@@ -83,7 +117,7 @@ const StatusBar = ({ model, dirtyTick, isEditorDirty, layoutRevision, focusRevis
       setSaveHistory((prev) => (prev === historyEnabled ? prev : historyEnabled));
       setKind((prev) => (prev === 'terminal' ? prev : 'terminal'));
       if (!id) return;
-      // One-shot initial value; later `cd`s arrive via push. Stale
+      // One-shot initial values; later changes arrive via push. Stale
       // responses are dropped by the focus check below.
       try {
         const res = await window.electronAPI?.getTerminalCwd(id);
@@ -91,6 +125,14 @@ const StatusBar = ({ model, dirtyTick, isEditorDirty, layoutRevision, focusRevis
         const next = cwdFromOneShot(res);
         activeRef.current.path = next;
         setPath((prev) => (prev === next ? prev : next));
+      } catch {
+        // Stay silent; keep the last known value.
+      }
+      try {
+        const res = await window.electronAPI?.getTerminalMetadata(id);
+        if (activeRef.current?.id !== id || activeRef.current?.kind !== 'terminal') return;
+        const next = metadataFromOneShot(res);
+        setMetadata((prev) => (prev === next ? prev : next));
       } catch {
         // Stay silent; keep the last known value.
       }
@@ -143,6 +185,10 @@ const StatusBar = ({ model, dirtyTick, isEditorDirty, layoutRevision, focusRevis
     kind === 'editor' ? parentDirectoryPath(path) : path
   );
 
+  // Focused terminal only: `metadata` is reset on every non-terminal
+  // focus branch in `refresh`, so this is null for editors/workspace.
+  const metadataSegments = kind === 'terminal' ? statusBarMetadataSegments(metadata) : null;
+
   // HST first, terminal focus only.
   const showHistoryModule = historyModuleVisible(kind);
   const handleToggleHistory = () => {
@@ -193,6 +239,19 @@ const StatusBar = ({ model, dirtyTick, isEditorDirty, layoutRevision, focusRevis
       )}
       {/* Display form only; raw `path` still drives gate/click. */}
       <span className="status-bar__pwd">{formatDisplayPath(path)}</span>
+      {metadataSegments && (
+        <React.Fragment>
+          <span className="status-bar__meta-dot" aria-hidden="true" />
+          <span className="status-bar__metadata">
+            {metadataSegments.map((segment, index) => (
+              <React.Fragment key={segment}>
+                {index > 0 && <span className="status-bar__meta-dot" aria-hidden="true" />}
+                <span>{segment}</span>
+              </React.Fragment>
+            ))}
+          </span>
+        </React.Fragment>
+      )}
       <span className="status-bar__spacer" />
       <span className="status-bar__meta">
         <span>{kind === 'terminal' ? 'Terminal' : kind === 'editor' ? 'Editor' : 'Workspace'}</span>

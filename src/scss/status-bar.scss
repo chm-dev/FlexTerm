@@ -127,4 +127,17 @@
     background: var(--text-tertiary);
     opacity: 0.55;
   }
+
+  // Focused terminal's pid + foreground state, after the path, in the
+  // same dot-joined style as the right-side meta group.
+  &__metadata {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--text-tertiary);
+    font-size: 9px;
+    letter-spacing: 0.035em;
+    text-transform: uppercase;
+  }
 }

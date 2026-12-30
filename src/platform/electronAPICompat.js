@@ -81,6 +81,9 @@ window.electronAPI = {
   },
   // OSC 7 cwd (null when unknown), for split/new-tab inheritance.
   getTerminalCwd: (terminalId) => safeInvoke('get_terminal_cwd', { terminalId }),
+  // One-shot status-bar metadata: pid on both OSes, busy/foreground
+  // name on Unix (nulls on Windows / probe failure).
+  getTerminalMetadata: (terminalId) => safeInvoke('get_terminal_metadata', { terminalId }),
   writeTerminal: (terminalId, data) => safeInvoke('write_terminal', { terminalId, data }),
   // `navigator.clipboard.readText()` hangs in WebKitGTK/WebView2; native
   // first, web API only as fallback (TerminalComponent copySelection).
@@ -126,6 +129,9 @@ window.electronAPI = {
   // `listen` resolves to unlisten; callback gets payload directly.
   onTerminalCwdChanged(cb) {
     return listen('terminal-cwd-changed', (event) => cb(event.payload));
+  },
+  onTerminalMetadataChanged(cb) {
+    return listen('terminal-metadata-changed', (event) => cb(event.payload));
   },
   onFileMtimeChanged(cb) {
     return listen('file-mtime-changed', (event) => cb(event.payload));
