@@ -358,7 +358,7 @@ select:focus-visible {
   color: inherit;
   font-family: var(--font-ui);
   text-align: left;
-  cursor: pointer;
+  cursor: grab;
   transition: background-color 120ms ease, border-color 120ms ease;
 
   &:hover {
@@ -368,6 +368,7 @@ select:focus-visible {
 
   &:active {
     background: var(--ink-3);
+    cursor: grabbing;
   }
 
   &:focus-visible {

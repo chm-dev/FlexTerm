@@ -175,7 +175,12 @@ $font-family: 'Geist Variable', 'Geist', -apple-system, BlinkMacSystemFont, 'Seg
   padding: 0 6px 0 8px !important;
   height: 25px;
   margin: 0 2px !important;
+  cursor: grab;
   transition: background-color 850ms ease, border-color 850ms ease, color 850ms ease;
+
+  &:active {
+    cursor: grabbing;
+  }
 
   @media (hover: hover) {
     &:hover {
@@ -219,6 +224,8 @@ $font-family: 'Geist Variable', 'Geist', -apple-system, BlinkMacSystemFont, 'Seg
     align-items: center;
     justify-content: center;
     border-radius: 5px;
+    // Close button, not a drag handle: keep the inherited grab off it.
+    cursor: pointer;
     color: var(--text-tertiary);
     opacity: 0.7;
     transition: background-color 100ms ease, color 100ms ease, opacity 100ms ease;
@@ -232,6 +239,27 @@ $font-family: 'Geist Variable', 'Geist', -apple-system, BlinkMacSystemFont, 'Seg
 
   &_textbox {
     @include tab_textbox_mixin;
+  }
+}
+
+// Single-tab strip and border tabs are drag handles too (base sets pointer).
+.flexlayout__tab_button_stretch {
+  cursor: grab;
+
+  &:active {
+    cursor: grabbing;
+  }
+}
+
+.flexlayout__border_button {
+  cursor: grab;
+
+  &:active {
+    cursor: grabbing;
+  }
+
+  &_trailing {
+    cursor: pointer;
   }
 }
 

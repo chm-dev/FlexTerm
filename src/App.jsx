@@ -57,12 +57,16 @@ import {
   suppressGlassDomDrag,
   toCssPosition,
 } from './platform/fileDrag';
+// Drag glass cursor: `grabbing` once a drag passes the threshold.
+import { installDragGrabCursor } from './platform/dragCursor';
 // Global actions for the editor context menu (per-tab callbacks below).
 import { setEditorContextMenuGlobalActions } from './platform/editorContextMenu';
 // Eager (not lazy) so a toast can appear the instant a PTY exits.
 import ToastStack, { MAX_TOASTS } from './components/ToastStack.jsx';
 import DirtyCloseModal from './components/DirtyCloseModal.jsx';
 import './scss/style.scss';
+
+installDragGrabCursor(DragDrop.instance);
 
 const TerminalComponent = lazy(() => import('./components/TerminalComponent.jsx'));
 const EditorComponent = lazy(() => import('./components/EditorComponent.jsx'));
