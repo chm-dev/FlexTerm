@@ -5,6 +5,33 @@ done, key decisions, and outcomes. Consult on demand when you need the why or
 the proof — do **not** read this at session start; read `HANDOFF.md` first.
 
 ---
+## 2026-12-30 — S14 prep: branch `session/s14-readme-pages`, parent #86, refined #18/#22, MIT LICENSE
+
+User asked to prepare the next session (S14) ahead of running it. Cut
+`session/s14-readme-pages` from `main` at `5d82be6`; no app code changed.
+Created umbrella issue **#86 "Public docs: README and landing page"**
+(documentation, Backlog, L) with #18 and #22 as native sub-issues;
+**#18 retitled "Create the README"** (README-only, M) and moved In progress
+→ Backlog; **#22 retitled "Build the static landing page (desktop-first)"**
+(M) and set `blocked_by` #18. Added **MIT `LICENSE`** (`Copyright (c) 2026
+chm-dev`). Board: #86 added, Backlog/L; #18/#22 Backlog/M.
+
+Decisions recorded in #86 and the wiki S14/Roadmap: the landing page is a
+static deliverable committed in this repo only — hosting, extraction to a
+separate branch, GitHub Pages and deploy details come after acceptance;
+desktop-first, mobile drops the fancy demo and heavier effects; screenshots
+are stale and must be retaken, attractive, with cropped feature shots and
+privacy-checked (wide full-screen captures are hard to display — hence the
+basic Alt+\` static demo); no Download CTA until a release exists; no README
+CI badge while #83 is red; brand kit `docs/icons/` is the source; #17 is
+Done; Tauri/OS icon set and first release stay out of scope.
+
+Docs: rewrote `HANDOFF.md` and the wiki (Home, Roadmap, Session-S14, status
+banners for S01/S02/S06, status notes for S15 #54). Wiki: S01/S02/S06 marked
+Done; S14 marked Next; removed the old Pages-source USER WORK gate. No
+README, landing page or screenshots yet; S14 implementation starts later.
+
+---
 ## 2026-12-30 — #17 logo final: Folded Prompt + Geist Sans (committed to `main`; `docs/icons/`)
 
 Explored four vector marks for FlexTerm: Prompt Tile, Tiled F, Folded
