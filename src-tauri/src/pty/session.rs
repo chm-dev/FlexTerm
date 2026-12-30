@@ -843,7 +843,10 @@ pub fn spawn(
             }
         }
         "fish" if shell.args.is_empty() => {
-            shell.args = vec!["--init-command".to_owned(), shells::FT_FISH_INIT.to_owned()];
+            shell.args = vec![
+                "--init-command".to_owned(),
+                shells::FLT_FISH_INIT.to_owned(),
+            ];
         }
         _ => {}
     }
@@ -871,11 +874,11 @@ pub fn spawn(
     }
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
-    // `ft` shortcut: the absolute path of this binary, so injected shell
+    // `flt` shortcut: the absolute path of this binary, so injected shell
     // functions can invoke it even when the install dir is not on PATH.
     // Set before `shell.env`, so a profile can override it.
     if let Ok(exe) = std::env::current_exe() {
-        // WSL's `ft` needs the Windows path in `/mnt/<drive>/…` form.
+        // WSL's `flt` needs the Windows path in `/mnt/<drive>/…` form.
         #[cfg(windows)]
         let wsl_path = if shell.id == "wsl" {
             shells::windows_path_to_wsl(&exe.to_string_lossy())
@@ -888,7 +891,7 @@ pub fn spawn(
             cmd.env("FLEXTERM_BIN_WSL", wsl_path);
         }
     }
-    // `ft` shortcut (Unix): `sh` reads `$ENV` on interactive entry; `zsh`
+    // `flt` shortcut (Unix): `sh` reads `$ENV` on interactive entry; `zsh`
     // reads `$ZDOTDIR` startup files — a redirect dir whose `.zshrc`
     // sources the user's real one. Both set before `shell.env`.
     #[cfg(not(windows))]

@@ -5,6 +5,24 @@ done, key decisions, and outcomes. Consult on demand when you need the why or
 the proof — do **not** read this at session start; read `HANDOFF.md` first.
 
 ---
+## 2026-12-30 — Internal shortcut alias renamed `ft` → `flt`
+
+Pre-merge blocker on `fix/cr-59-remediation` (uncommitted, awaiting
+user test). Every injected shell hook now defines `flt` instead of
+`ft`, forwarding `$FLEXTERM_BIN` with `--from-inside` as before:
+PowerShell (`function global:flt`, `CWD_HOOK`), cmd (`doskey flt=`,
+`CMD_CWD_HOOK`), WSL (`flt()` + `export -f flt`, `WSL_CWD_HOOK`), and
+Unix fish (`FLT_FISH_INIT`, was `FT_FISH_INIT`), bash, sh, zsh.
+`--from-inside` and `FLEXTERM_BIN`/`FLEXTERM_BIN_WSL` unchanged — only
+the typed alias changed. Tests renamed/updated accordingly.
+`HANDOFF.md` and the CR #59 test plan (§2.3, Windows `cmd` checklist)
+updated to `flt`; historical PROGRESS/CodeReview records left as
+written. Gates: `cargo test` 208/208, fmt/clippy clean, `npm run
+build` exit 0 (deb 9.80 MiB + AppImage 92.00 MiB). Windows hooks are
+still live-unverified — re-test `flt` in cmd/pwsh/WSL on the user
+round; Unix hooks need a live check in bash/zsh/fish/sh too (hook
+files are regenerated on spawn, so no stale `ft` persists).
+
 ## 2026-12-29 — CR #59 FAIL fixes: orchestrated subagent round (branch `fix/cr-59-remediation`)
 
 Lead delegated the regression-round FAILs one by one (9 subagents),

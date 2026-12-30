@@ -73,7 +73,7 @@ drain), `src/platform/nextTabset.js`, `src/platform/terminalFileLinks.js`.
 |---|---|---|---|
 | 2.1 | From an **external** terminal: `flexterm /tmp/cr59-a.txt /tmp/cr59-b.txt` (two files). | Both open, distinct tab IDs, no FlexLayout throw, no aborted second request. | Auto (Rust) + Manual |
 | 2.2 | Rapid splits: split terminal 5× in <1 s, then open 3 files quickly. | All panes/tabs appear; no duplicate-ID errors in console. | Manual |
-| 2.3 | Inside a FlexTerm terminal: `ft /tmp/cr59-a.txt`. | Opens in the **next** tabset (new tabset split off if only one exists), not the source tabset. | Manual |
+| 2.3 | Inside a FlexTerm terminal: `flt /tmp/cr59-a.txt`. | Opens in the **next** tabset (new tabset split off if only one exists), not the source tabset. | Manual |
 | 2.4 | `flexterm /tmp/cr59-dir:42` (directory with line suffix). | Terminal opens in that directory; no error about a `…:42` path. | Auto + Manual |
 | 2.5 | `flexterm --shell <id> /tmp/cr59-dir` where request already implies another shell; also `--shell=<id>` form. | Explicit `--shell` flag wins consistently. | Auto + Manual |
 | 2.6 | In terminal output, Ctrl+click a quoted path with spaces: `'my file.txt:12'`. | Opens `my file.txt` at line 12 (one token), not `file.txt:12` resolved against cwd. | Auto + Manual |
@@ -282,7 +282,7 @@ code 1 not 137.
 
 **Still needs the user:** §1.2 (tray Quit), §6.2 tray-click half, §7.3
 screen-reader announcement, §6.3 (no second monitor here), and the whole
-Windows-only set (ConPTY live, quake fatal registration, `cmd` `ft` hook,
+Windows-only set (ConPTY live, quake fatal registration, `cmd` `flt` hook,
 clipboard, NSIS install/uninstall, release pilot-absence live proof).
 Acceptance per the plan's own bar (§1–§7 PASS on Linux + CI green) is
 **not** met — the FAILs above block it. Fixes are a separate step; nothing

@@ -244,7 +244,7 @@ pub fn augment_user_bin_path() -> Option<std::ffi::OsString> {
 ///   then `exec -l bash`, which imports both and fires the hook on
 ///   every prompt. An inherited Linux cwd is prepended as `cd`.
 ///
-/// Unix built-ins get their own `ft` startup mechanisms; no OSC 7
+/// Unix built-ins get their own `flt` startup mechanisms; no OSC 7
 /// hook is injected — cwd is read from `/proc/<pid>/cwd`.
 #[cfg(windows)]
 const CWD_HOOK: &str = concat!(
@@ -256,7 +256,7 @@ const CWD_HOOK: &str = concat!(
     "} catch {}; ",
     "if ($__fc_orig) { & $__fc_orig } else { \"PS $(Get-Location)> \" } ",
     "}; ",
-    "function global:ft { & $env:FLEXTERM_BIN --from-inside @args } ",
+    "function global:flt { & $env:FLEXTERM_BIN --from-inside @args } ",
 );
 
 /// cmd.exe prompt template opening with an OSC 7 file URI. `$e` is ESC,
@@ -264,14 +264,14 @@ const CWD_HOOK: &str = concat!(
 /// preserves a user-set `%PROMPT%`.
 #[cfg(windows)]
 const CMD_CWD_HOOK: &str =
-    "if defined PROMPT (prompt $e]7;file:///$p$e\\%PROMPT%) else (prompt $e]7;file:///$p$e\\$p$g) & doskey ft=%FLEXTERM_BIN% --from-inside $*";
+    "if defined PROMPT (prompt $e]7;file:///$p$e\\%PROMPT%) else (prompt $e]7;file:///$p$e\\$p$g) & doskey flt=%FLEXTERM_BIN% --from-inside $*";
 
 /// bash hook for WSL. Defines `__fc_osc7` (OSC 7 file URI for `$PWD`),
 /// exports the function and `PROMPT_COMMAND` so the `exec -l bash`
 /// login shell imports both. `\033`/`\007` are literal — `printf`
 /// interprets them.
 #[cfg(windows)]
-const WSL_CWD_HOOK: &str = r#"__fc_osc7() { printf '\033]7;file://%s\007' "$PWD"; }; export -f __fc_osc7; PROMPT_COMMAND=__fc_osc7; export PROMPT_COMMAND; ft() { [ -n "${FLEXTERM_BIN_WSL:-}" ] && "$FLEXTERM_BIN_WSL" --from-inside "$@"; }; export -f ft; exec -l bash"#;
+const WSL_CWD_HOOK: &str = r#"__fc_osc7() { printf '\033]7;file://%s\007' "$PWD"; }; export -f __fc_osc7; PROMPT_COMMAND=__fc_osc7; export PROMPT_COMMAND; flt() { [ -n "${FLEXTERM_BIN_WSL:-}" ] && "$FLEXTERM_BIN_WSL" --from-inside "$@"; }; export -f flt; exec -l bash"#;
 
 /// A Linux cwd is safe to embed in the WSL spawn command (single-quoted)
 /// when absolute, bounded and free of characters that could break out
@@ -345,26 +345,26 @@ pub fn windows_path_to_wsl(path: &str) -> Option<String> {
 }
 
 #[cfg(not(windows))]
-pub const FT_FISH_INIT: &str = "function ft; \"$FLEXTERM_BIN\" --from-inside $argv; end";
+pub const FLT_FISH_INIT: &str = "function flt; \"$FLEXTERM_BIN\" --from-inside $argv; end";
 
 #[cfg(not(windows))]
 pub fn bash_hook_content() -> &'static str {
-    "if [ -f \"$HOME/.bashrc\" ]; then\n  . \"$HOME/.bashrc\"\nfi\nft() { \"$FLEXTERM_BIN\" --from-inside \"$@\"; }\n"
+    "if [ -f \"$HOME/.bashrc\" ]; then\n  . \"$HOME/.bashrc\"\nfi\nflt() { \"$FLEXTERM_BIN\" --from-inside \"$@\"; }\n"
 }
 
-/// `ft` hook file for bash: read via `--rcfile` instead of `~/.bashrc`,
-/// so it sources the user's real `.bashrc` first, then defines `ft`.
+/// `flt` hook file for bash: read via `--rcfile` instead of `~/.bashrc`,
+/// so it sources the user's real `.bashrc` first, then defines `flt`.
 #[cfg(not(windows))]
 pub fn sh_hook_content() -> &'static str {
-    "ft() { \"$FLEXTERM_BIN\" --from-inside \"$@\"; }\n"
+    "flt() { \"$FLEXTERM_BIN\" --from-inside \"$@\"; }\n"
 }
 
-/// `ft` wrapper `.zshrc` for the `ZDOTDIR` redirect: sources the user's
-/// real `.zshrc` (via `$HOME`), then defines `ft`. The other startup
+/// `flt` wrapper `.zshrc` for the `ZDOTDIR` redirect: sources the user's
+/// real `.zshrc` (via `$HOME`), then defines `flt`. The other startup
 /// files are symlinked into the dotdir by `prepare_zsh_dotdir`.
 #[cfg(not(windows))]
 fn zsh_hook_content() -> &'static str {
-    "if [ -f \"$HOME/.zshrc\" ]; then\n  source \"$HOME/.zshrc\"\nfi\nft() { \"$FLEXTERM_BIN\" --from-inside \"$@\"; }\n"
+    "if [ -f \"$HOME/.zshrc\" ]; then\n  source \"$HOME/.zshrc\"\nfi\nflt() { \"$FLEXTERM_BIN\" --from-inside \"$@\"; }\n"
 }
 
 /// Write `content` to `dir/file_name` when missing or changed; returns
@@ -971,27 +971,27 @@ mod tests {
         dir
     }
 
-    /// `ft` shortcut hooks: forward `$FLEXTERM_BIN` with `--from-inside`
+    /// `flt` shortcut hooks: forward `$FLEXTERM_BIN` with `--from-inside`
     /// ahead of the user's args; bash / zsh chain to the real startup file.
     #[cfg(not(windows))]
     #[test]
-    fn ft_hook_contents_forward_flexterm_bin() {
+    fn flt_hook_contents_forward_flexterm_bin() {
         assert!(bash_hook_content().contains(". \"$HOME/.bashrc\""));
-        assert!(bash_hook_content().contains("ft() { \"$FLEXTERM_BIN\" --from-inside \"$@\"; }"));
+        assert!(bash_hook_content().contains("flt() { \"$FLEXTERM_BIN\" --from-inside \"$@\"; }"));
         assert_eq!(
             sh_hook_content(),
-            "ft() { \"$FLEXTERM_BIN\" --from-inside \"$@\"; }\n"
+            "flt() { \"$FLEXTERM_BIN\" --from-inside \"$@\"; }\n"
         );
-        assert!(FT_FISH_INIT.contains("function ft"));
-        assert!(FT_FISH_INIT.contains("\"$FLEXTERM_BIN\" --from-inside $argv"));
+        assert!(FLT_FISH_INIT.contains("function flt"));
+        assert!(FLT_FISH_INIT.contains("\"$FLEXTERM_BIN\" --from-inside $argv"));
         assert!(zsh_hook_content().contains("source \"$HOME/.zshrc\""));
-        assert!(zsh_hook_content().contains("ft() { \"$FLEXTERM_BIN\" --from-inside \"$@\"; }"));
+        assert!(zsh_hook_content().contains("flt() { \"$FLEXTERM_BIN\" --from-inside \"$@\"; }"));
     }
 
     #[cfg(not(windows))]
     #[test]
     fn prepare_hook_files_write_once() {
-        let dir = unique_temp_dir("ft-hooks");
+        let dir = unique_temp_dir("flt-hooks");
         let bash = prepare_bash_hook_file(&dir).unwrap();
         assert_eq!(std::fs::read_to_string(&bash).unwrap(), bash_hook_content());
         assert_eq!(prepare_bash_hook_file(&dir).unwrap(), bash);
@@ -1003,7 +1003,7 @@ mod tests {
     #[cfg(not(windows))]
     #[test]
     fn prepare_zsh_dotdir_symlinks_and_wraps() {
-        let dir = unique_temp_dir("ft-zsh");
+        let dir = unique_temp_dir("flt-zsh");
         let home = dir.join("home");
         std::fs::create_dir_all(&home).unwrap();
         std::fs::write(home.join(".zshrc"), "echo hi\n").unwrap();

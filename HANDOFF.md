@@ -1,8 +1,11 @@
 # Handoff
 
-Last updated: 2026-12-29. Current state + next steps only — history is in
+Last updated: 2026-12-30. Current state + next steps only — history is in
 `PROGRESS.md`; the board (https://github.com/users/chm-dev/projects/3)
 is the source of truth. Read `AGENTS.md` first for workflow and rules.
+Internal shell alias renamed `ft` → `flt` (all hooks, uncommitted) —
+rebuilt release binary ready; re-test `flt` (not `ft`) in the live
+round, including Windows cmd/pwsh/WSL.
 
 ## Current state
 
@@ -52,7 +55,7 @@ is the source of truth. Read `AGENTS.md` first for workflow and rules.
 
 - User-only: tray Quit (§1.2) and tray-click activation (§6.2 tray
   half), screen-reader announcement (§7.3), multi-monitor (§6.3).
-- Windows live set: ConPTY/PEB cwd, quake slide + bounds, `cmd` `ft`
+- Windows live set: ConPTY/PEB cwd, quake slide + bounds, `cmd` `flt`
   hook, clipboard copy/paste, NSIS install/uninstall, Save As spaced
   names, Windows pilot-absence proof.
 - Known residuals: an edit <50 ms before a spreadsheet close may
