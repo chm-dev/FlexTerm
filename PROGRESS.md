@@ -5,6 +5,18 @@ done, key decisions, and outcomes. Consult on demand when you need the why or
 the proof — do **not** read this at session start; read `HANDOFF.md` first.
 
 ---
+## 2026-12-31 — Landing page update committed, merged, and deployed
+
+- Committed the accepted landing-page update as `084ea4a` on
+  `experiment/landing-manual-heartbeat`, merged it into `main` as `8e6a5bc`, and
+  pushed `main`.
+- GitHub Pages run `53048426398` succeeded. CI run `53048426413` also succeeded
+  on `ubuntu-24.04` and `windows-latest`.
+- Verified https://chm-dev.github.io/FlexTerm/ serves the repeated Demo section
+  and that the live `index.html`, `site.css`, `site.js`, and generated `demo.css`
+  hash-match the merged local files.
+
+---
 ## 2026-12-31 — Repeated Demo before Keyboard shortcuts with alternating backgrounds
 
 - Added a second functional Demo section immediately before Shortcuts, with

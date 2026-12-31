@@ -19,13 +19,12 @@ is the source of truth. Read `AGENTS.md` first for workflow and rules.
   `ubuntu-24.04` and `windows-latest`, including the Rust dependency
   audit and bundle builds. Locally, 612 frontend tests and 219 Rust
   tests passed, along with check/fmt/clippy and the full Tauri build.
-- **Landing page update:** `experiment/landing-manual-heartbeat` contains accepted
-  manual-only dropdown behavior, a five-second tada-style Open
-  Console animation, and a centered, softly glowing terminal header/Launch
-  button. A second functional demo now appears before Shortcuts with alternating
-  section backgrounds. The previous split-view experiment was reverted. Firefox
-  checks, 612 frontend tests and the full Tauri build passed. The user accepted
-  the handover and requested commit, merge, and GitHub Pages deployment.
+- **Landing page update:** commit `084ea4a` was merged into `main` as `8e6a5bc`
+  and pushed. It includes manual-only dropdown behavior, a five-second tada-style
+  Open Console animation, a centered glowing header/Launch button, and a second
+  functional demo before Shortcuts with alternating backgrounds. Pages run
+  `53048426398` and CI run `53048426413` succeeded on both OSes. The live site
+  was verified against the merged runtime assets.
 - **Landing page:** S14 is accepted and merged; the site remains live at
   https://chm-dev.github.io/FlexTerm/. No active S14 work.
 - **App facts:** Windows x64 + Linux X11 only; Wayland refused (exit 1);
@@ -51,8 +50,7 @@ above for local preview.
 
 ## Next steps
 
-1. Commit, merge, and deploy the accepted landing-page update, then pick the
-   next item (#85/#82 or a roadmap session
+1. Pick the next item (#85/#82 or a roadmap session
    S03–S05, S07–S13). S14 follow-ups remain the Tauri/OS icon set and
    first GitHub release; a custom domain is optional later.
 
