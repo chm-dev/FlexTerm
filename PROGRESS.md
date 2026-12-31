@@ -5,6 +5,49 @@ done, key decisions, and outcomes. Consult on demand when you need the why or
 the proof — do **not** read this at session start; read `HANDOFF.md` first.
 
 ---
+## 2026-12-31 — S14 handover: README + static landing page (#18 #22, parent #86); handed over, awaiting user acceptance
+
+Branch `session/s14-readme-pages` (base `main` at `5d82be6`, prep commits
+`bda4ecd`/`df9fa99`). Six implementation commits plus this docs commit:
+`783b647` README, `95797a3` README fixes (quake rebindable; `Alt+`` double-backtick
+rendering), `1ed4f03` retaken screenshots, `e323980` drag-drop media,
+`666e5b8` README clip section, `f8a08f8` static landing page, then this
+handover docs commit. MIT `LICENSE` came with the prep, not this session.
+
+Deliverables: top-level `README.md` (light/dark Folded Prompt lockup,
+features, shortcuts, platforms, build-from-source, config, MIT/credits);
+7 curated, synthetic, privacy-clean screenshots in `docs/screenshots/`
+(01–07); 4 media files in `docs/media/` (`drag-drop.gif` 900×563 12 fps 9 s,
+`.mp4`, `.webm`, poster); static desktop-first landing page in `site/`
+(Alt+\` static demo, drag-drop video, relative OG paths). Board: #86/#18/#22
+moved In progress → In review; no merge, close, or Done yet.
+
+Verification: QA (task-6, independent) passed with no blocking defects —
+`npm test -- --run` 42 files / 612 tests green; README/site links and image
+paths checked; lead re-verified commits and the drag-drop clip. No full Tauri
+build (docs/site-only change) and no app launch. No wiki update — board is
+the source of truth.
+
+Decisions: static site committed in this repo only; hosting, Pages
+extraction/deploy and absolute OG URLs deferred until after acceptance.
+No Download CTA (no GitHub releases/tags exist) and no CI badge (CI red at
+the Rust dependency-audit step, #83). Screenshots synthetic/privacy-clean;
+drag clip is a tab retile (Terminal tab into editor pane → two-pane
+workspace), not a three-pane split.
+
+Known gaps/notes: at exactly 960px the landing-page demo mock editor
+`<pre>` has ~5px internal horizontal scroll (page itself does not
+overflow; accepted as-is). First release, Tauri/OS icon set (#17 follow-up),
+and FlexTerm name-collision resolution remain open. Next: user acceptance
+→ merge `--no-ff` with `fixes #18 #22 #86`, close issues, Done, delete branch.
+
+Worker performance report (grades by lead):
+- **s14-glimmer-readme** (tasks 1, 5) — grade **B**: clean README and quick drag-drop follow-up; first pass needed lead correction for the quake-rebindability claim and malformed Alt+` Markdown spans. Lesson: render inline code and source-check shortcut claims before submitting.
+- **s14-glimmer-shots** (tasks 2, 4, 6) — grade **B**: delivered the final curated stills, a real drag-drop clip, and thorough independent QA; the initial stills needed lead guidance on prompt privacy, empty sheet data, narrow columns, meta copy and colour. Lesson: inspect privacy/content on the first raw frame and seed real sheet data before polishing.
+- **s14-deepseek-site** (task 3) — grade **B**: excellent first-pass landing page and very thorough self-audit; minor rework for the CI-red (#83) accuracy note and the documented 960px internal pre scroll. Lesson: one scope-focused design worker worked well; timebox overlarge browser-test matrices.
+- **s14-glimmer-shots** QA (task 6) — covered by its B above.
+
+---
 ## 2026-12-30 — S14 prep: branch `session/s14-readme-pages`, parent #86, refined #18/#22, MIT LICENSE
 
 User asked to prepare the next session (S14) ahead of running it. Cut
