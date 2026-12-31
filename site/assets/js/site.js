@@ -1,9 +1,10 @@
 /* FlexTerm landing page behaviour.
    1. In-motion clip: pause/play and lazy, motion-sensitive autoplay.
-   2. Quake console demo: the big button and right-side dock drop a fixed
-      console overlay from the top; scrolling into the demo section does the
-      same and scrolling past it retracts an auto-opened overlay. No keyboard
-      shortcut is registered on the page. */
+   2. Quake console demo: the big button and right-edge Console dock manually
+      drop/retract the fixed overlay. Auto-open happens once the Screenshots
+      heading has been visible and its top reaches 42% of the viewport;
+      auto-hide happens when the In motion section top reaches the overlay
+      bottom + 24px. No keyboard shortcut is registered on the page. */
 (function () {
   "use strict";
 

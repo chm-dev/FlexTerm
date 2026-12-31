@@ -132,15 +132,20 @@ upgrade those dependencies.
     the 42% line + a 48px gap; closing while already above that line leaves
     auto-open armed;
   - auto-open never moves focus into the overlay.
-  At **1440×900**: `#screenshots-title` document top is 2331px, `#motion`
-  document top is 4431px, the overlay is 612px tall, so auto-open fires at
-  **scrollY ≈ 1953px** (heading top 378px = 42% of 900) and auto-hide at
-  **scrollY ≈ 3795px** (motion top 636px = 612 + 24). The heading first enters
-  the viewport at scrollY ≈ 1431px (fully visible by ≈1468px), so the demo opens
-  about 522px after the heading first appears. Re-arm line: heading top 426px
-  (42% + 48); scrolling back to a scrollY below ≈1905px re-arms. Numbers shift
-  with copy height; re-measure after text changes. The demo hint in the page
-  quotes the 42% trigger and the In motion hide trigger in plain words.
+  **Approximate 1440×900 values (browser-dependent):** in Chromium,
+  `#screenshots-title` document top was 2331px, `#motion` document top 4431px
+  and the overlay 612px tall → auto-open at **scrollY ≈ 1953px** (heading top
+  378px = 42% of 900) and auto-hide at **scrollY ≈ 3795px** (motion top 636px
+  = 612 + 24). Task-19 QA measured **≈ 1955px open / ≈ 3816px hide** in
+  Firefox/Selenium, where the document tops and overlay height differ slightly.
+  Treat these numbers as approximate: the trigger is the viewport-share (42%)
+  and overlay-edge (+24px) rules, not fixed scroll pixels. Re-measure with the
+  target browser after copy, font-loading or overlay-height changes. The
+  heading first enters the viewport at Chromium scrollY ≈ 1431px (fully visible
+  by ≈1468px), so the demo opens about 522px after the heading first appears.
+  Re-arm line: heading top 426px (42% + 48); scrolling back to a Chromium
+  scrollY below ≈1905px re-arms. The demo hint in the page quotes the 42%
+  trigger and the In motion hide trigger in plain words.
 - **No page keyboard shortcut:** the page does not listen for `Alt+\`` or
   `Ctrl+T`; those remain app shortcuts and are only shown as keycaps/copy.
   The page's own controls are real `<button>`s. When retracted, the overlay is
@@ -186,9 +191,12 @@ Run the preview server, then check:
 2. Auto-open/demo: scroll through hero, demo and Features — the overlay must
    stay closed. With the Screenshots heading visible, keep scrolling until its
    top reaches 42% of the viewport height: the overlay opens without stealing
-   focus (at 1440×900, scrollY≈1953). Keep scrolling until the In motion section
-   top reaches the overlay bottom + 24px: an auto-opened overlay closes (at
-   1440×900, scrollY≈3795). Deep links below the heading stay closed. A manual
+   focus (at 1440×900 approximately scrollY 1953 in Chromium / 1955 in
+   Firefox). Keep scrolling until the In motion section top reaches the overlay
+   bottom + 24px: an auto-opened overlay closes (at 1440×900 approximately
+   scrollY 3795 in Chromium / 3816 in Firefox). These scroll numbers are
+   browser-dependent approximations; see the thresholds note above. Deep links
+   below the heading stay closed. A manual
    close inside the zone stays closed until scrolling back above 42% + 48px.
    The big “Open the console” button and the Console dock always toggle it;
    Esc and Close return focus. TRY IT is static text + an aria-hidden arrow
