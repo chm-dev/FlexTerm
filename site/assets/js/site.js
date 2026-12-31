@@ -79,23 +79,24 @@
 
   // ------------------------------------------------------------------------
   // Slide-down quake console.
-  // Auto-open: demo section top reaches 62% of the viewport height, after at
-  // least 24px of scrolling. Auto-hide: the Features section top reaches the
-  // overlay's own bottom edge plus 24px. A manual close disarms auto-open
-  // until the demo section is back below that line plus a 48px gap.
+  // Auto-open: the Screenshots heading has been visible, then its top reaches
+  // 42% of the viewport height (after at least 24px of scrolling). Heroes and
+  // the demo section never auto-open. Auto-hide: the In motion section top
+  // reaches the overlay's own bottom edge plus 24px. A manual close disarms
+  // auto-open until the Screenshots heading is back below that line plus 48px.
   // ------------------------------------------------------------------------
   var overlay = document.getElementById("demo-overlay");
   var trigger = document.getElementById("demo-trigger");
   var dock = document.getElementById("workspace-dock");
   var triggerLabel = document.getElementById("demo-trigger-label");
-  var demoSection = document.getElementById("demo");
-  var featuresSection = document.getElementById("features");
+  var screenshotsTitle = document.getElementById("screenshots-title");
+  var motionSection = document.getElementById("motion");
   if (!overlay || !trigger || !dock || !triggerLabel) return;
 
   var dockLabel = dock.querySelector(".dock-label");
   var wideQuery = window.matchMedia("(min-width: 960px)");
 
-  var OPEN_AT = 0.62;
+  var OPEN_AT = 0.42;
   var REARM_GAP = 48;
   var HIDE_GAP = 24;
   var MIN_SCROLL = 24;
@@ -104,6 +105,7 @@
     open: false,
     mode: null, // "auto" | "manual" | null
     autoArmed: true,
+    headerSeen: false,
     lastOpener: null,
     scheduled: false
   };
@@ -163,9 +165,9 @@
     window.dispatchEvent(new CustomEvent("demo-overlay-closed"));
     if (source === "user") {
       // Closing while already above the trigger line leaves auto-open armed;
-      // closing in/near the demo section requires scrolling back above it.
-      var openLine = window.innerHeight * OPEN_AT + REARM_GAP;
-      state.autoArmed = !!(demoSection && demoSection.getBoundingClientRect().top > openLine);
+      // closing at/near it requires scrolling back above it to re-arm.
+      var rearmLine = window.innerHeight * OPEN_AT + REARM_GAP;
+      state.autoArmed = !!(screenshotsTitle && screenshotsTitle.getBoundingClientRect().top > rearmLine);
     } else if (source !== "auto") {
       state.autoArmed = false;
     }
@@ -208,25 +210,29 @@
 
   function updateAuto() {
     state.scheduled = false;
-    if (!wideQuery.matches || !demoSection || !featuresSection) return;
+    if (!wideQuery.matches || !screenshotsTitle || !motionSection) return;
 
     var viewportHeight = window.innerHeight;
+    var titleRect = screenshotsTitle.getBoundingClientRect();
     var openLine = viewportHeight * OPEN_AT;
-    var sectionTop = demoSection.getBoundingClientRect().top;
-    var featuresTop = featuresSection.getBoundingClientRect().top;
+    var motionTop = motionSection.getBoundingClientRect().top;
     var overlayHeight = overlay.offsetHeight || viewportHeight * 0.68;
 
+    // A deep link below the heading must not auto-open; the heading has to
+    // have been on screen first.
+    if (titleRect.top < viewportHeight && titleRect.bottom > 0) state.headerSeen = true;
+
     if (!state.open) {
-      if (sectionTop > openLine + REARM_GAP) state.autoArmed = true;
-      var inZone = sectionTop <= openLine;
-      var pastDemo = featuresTop <= overlayHeight + HIDE_GAP;
-      if (state.autoArmed && inZone && !pastDemo && window.scrollY > MIN_SCROLL) {
+      if (titleRect.top > openLine + REARM_GAP) state.autoArmed = true;
+      var inZone = titleRect.top <= openLine;
+      var beforeMotion = motionTop > overlayHeight + HIDE_GAP;
+      if (state.autoArmed && state.headerSeen && inZone && beforeMotion && window.scrollY > MIN_SCROLL) {
         openOverlay("auto");
       }
       return;
     }
 
-    if (state.mode === "auto" && featuresTop <= overlayHeight + HIDE_GAP) {
+    if (state.mode === "auto" && motionTop <= overlayHeight + HIDE_GAP) {
       closeOverlay("auto");
     }
   }

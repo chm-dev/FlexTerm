@@ -6,15 +6,25 @@ at the repository root is the source of truth for product facts; this page
 condenses it and must not drift from it.
 
 **Positioning (user requirement, 2026-12-31):** FlexTerm is a **QUAKE-like
-console, exclusively and by default** — a drop-down workspace that stays hidden
-out of the way and drops from the top of the screen. Quake is the default and
-only mode; there is no normal-window alternative. The root README carries the
-same positioning. Keep this in the hero
-(eyebrow, lede and the “Quake console only” callout), the demo section
-(eyebrow, title, labels), the dock/overlay labels, the first feature group,
-metadata and the footer. Prose says “quake-style console”; labels say
-“Quake console”/“Console”; avoid the old mode framing and avoid “window” except
-to say there is no normal-window mode or to name the OS window manager.
+console, exclusively and by default** — a drop-down workspace that appears
+from the top of the screen. Quake is the default and only mode; there is no
+normal-window mode. The root README carries the same positioning. Keep this in
+the hero (eyebrow, lede and the lime-ruled “Quake console only” callout), the
+demo section, the dock/overlay labels, the first feature group, metadata and
+the footer. Prose says “quake-style console”; labels say “Quake
+console”/“Console”; the old mode framing must not reappear.
+
+**Tone (user requirement, 2026-12-31, round 3):** copy is short, plain and
+technical, written from the user's perspective; no marketing or sales
+language, hype or slogans. The round-2 slogans are gone (e.g. “Everything
+lives…”, “Yours to configure”, “Monaco, beside the prompt”, “A console, not a
+window”, “Real terminal emulation”, “Every shortcut, remappable.”, “Pull the
+quake console down…”). Keep the Features heading as the plain “Features” (no
+eyebrow), plain card titles (Quake console / Terminal / Editor / Spreadsheet /
+Launch panel / Settings) and exactly two concise bullets per group.
+“The product is the visual.” is a user-chosen scroll landmark and must stay
+exactly as the Screenshots heading. Keep the technical facts (Alt+`, Ctrl+T,
+shells, WebGL in release builds, etc.).
 
 ## Preview
 
@@ -31,7 +41,7 @@ or third-party request.
 
 | Path | Contents |
 |---|---|
-| `index.html` | The page: hero, quake-console demo section, features, screenshots, motion clip, shortcuts, platforms, footer; also the empty `#demo-overlay` shell and the right-side dock button |
+| `index.html` | The page: hero, quake-console demo section with the static TRY IT annotation, features (six groups × two bullets), screenshots, motion clip, shortcuts, platforms, footer; also the empty `#demo-overlay` shell and the right-edge Console dock button |
 | `assets/css/tokens.css` | Unmodified copy of `docs/icons/tokens.css` (the brand tokens) |
 | `assets/css/site.css` | Page layout/components, overlay + dock, feature bullets, font faces, responsive and reduced-motion rules |
 | `assets/js/site.js` | Motion clip playback and the overlay controller (open/close, right dock, scroll auto-open/auto-hide, focus/ARIA) |
@@ -67,13 +77,15 @@ upgrade those dependencies.
   launch button, blue for links/focus, hairlines, Geist/Geist Mono, real app
   screenshots as the visual. The folded corner is no longer used in the page
   composition; the brand mark/ambient assets only come from the kit.
-- **Positioning:** FlexTerm is a quake-style console, by default and only. The
-  hero says so in the eyebrow, lede and a lime-ruled callout (“Quake console
-  only”); the first feature group is “Quake console — A console, not a window”;
-  the demo is the “Quake console · interactive demo”. The big button
-  (“Open the console”) and the right-hand Console dock are on-page stand-ins for
-  the app's global `Alt+\`` hotkey, not a separate mode. Metadata carries the
-  same positioning.
+- **Positioning and tone:** FlexTerm is a quake-style console, by default and
+  only. The hero says so in the eyebrow, lede and the lime-ruled callout
+  (“Quake console only. Default and only mode — there is no normal-window
+  mode”); the Features heading is simply “Features” and the first group is
+  “Quake console”; the demo heading is “Quake console demo” under the
+  “Interactive demo” eyebrow. The big button (“Open the console”) and the
+  Console dock are on-page stand-ins for the app's global `Alt+\`` hotkey, not
+  a separate mode. Metadata (title/description/OG/Twitter) carries the same
+  positioning. All page copy follows the plain technical tone above.
 - **Drop-down quake console:** the big `Alt+\`` keycap button in the demo
   section opens a fixed overlay that slides down from the top of the viewport
   (the page stays in place, as the app's console does). Nothing is rendered
@@ -87,24 +99,48 @@ upgrade those dependencies.
   it on a pane edge adds and splits there (the same mechanism the app uses).
   The launch panel is a non-modal `role="dialog"`; clicking outside it or
   adding a component closes it, and Esc closes the whole overlay.
-- **Right-side dock:** a slim fixed button at the bottom-right edge (desktop
-  only) labelled “Console” (it reads “Close” while open) toggles the same
-  overlay at any scroll position. It sits in the page's right margin, clear of
-  the scrollbar, and stays below the overlay when open so it does not cover the
-  console. Its accessible name changes between “Open the quake console” and
-  “Close the quake console”.
+- **Right-edge Console dock:** a slim fixed button flush with the right edge
+  of the layout viewport (`right: 0`), vertically centred (`top: 50%`,
+  translateY(-50%)) at every scroll position (desktop only, hidden <960px). Only
+  its left corners are rounded. It sits in the page's right margin, clear of
+  the content column and the classic scrollbar (fixed `right: 0` resolves to
+  `documentElement.clientWidth`). Its z-index is above the overlay so it stays
+  clickable whenever the console is open (it overlays the console's right edge,
+  as the user requested). Its label reads “Console” and changes to “Close” while
+  open; its accessible name switches between “Open the quake console” and
+  “Close the quake console”. Because the button is flush with the edge, its
+  focus ring is inset (`outline-offset: -3px`) so the full blue ring stays
+  visible.
+- **TRY IT annotation:** a static `<p>` above the big button holds a lime
+  “TRY IT” tag (ink text) and an inline SVG arrow pointing down-right at the
+  button. The arrow is `aria-hidden="true"` and `focusable="false"`, has
+  `pointer-events: none` and no animation; the text stays in the accessibility
+  tree. It is not a button/link, sits above the button without covering its
+  label, and hides with the demo below 960px.
 - **Auto open/hide thresholds (wide screens, ≥960px):**
-  - open when the `#demo` section top reaches **62% of the viewport height**
-    (after at least 24px of scrolling);
-  - auto-hide when the `#features` section top reaches the overlay's bottom
-    edge + 24px, so Features is revealed as soon as the overlay would cover it;
-  - a manual open (big button / dock) stays open until closed or toggled;
-  - a manual close disarms auto-open until the demo section is back below the
-    62% line + a 48px gap (closing while already above that line leaves
-    auto-open armed);
+  - the hero, demo section and Features never auto-open on their own;
+  - open when `#screenshots-title` has been on screen and its top has moved up
+    to **42% of the viewport height** (after at least 24px of scrolling);
+  - a deep link that lands below the Screenshots heading stays closed until the
+    heading has been visible (the heading-seen flag gates auto-open);
+  - auto-hide when the `#motion` (In motion) section top reaches the overlay's
+    bottom edge + 24px, so the next section is visible as the overlay would
+    cover it;
+  - a manual open (big button / Console dock) stays open until closed or
+    toggled and is never auto-hidden;
+  - a manual close disarms auto-open until `#screenshots-title` is back below
+    the 42% line + a 48px gap; closing while already above that line leaves
+    auto-open armed;
   - auto-open never moves focus into the overlay.
-  At 1440×900 this is currently: open by scroll≈290px, auto-hide by scroll≈640px
-  (the hero callout adds height above the demo, so these move with the copy).
+  At **1440×900**: `#screenshots-title` document top is 2331px, `#motion`
+  document top is 4431px, the overlay is 612px tall, so auto-open fires at
+  **scrollY ≈ 1953px** (heading top 378px = 42% of 900) and auto-hide at
+  **scrollY ≈ 3795px** (motion top 636px = 612 + 24). The heading first enters
+  the viewport at scrollY ≈ 1431px (fully visible by ≈1468px), so the demo opens
+  about 522px after the heading first appears. Re-arm line: heading top 426px
+  (42% + 48); scrolling back to a scrollY below ≈1905px re-arms. Numbers shift
+  with copy height; re-measure after text changes. The demo hint in the page
+  quotes the 42% trigger and the In motion hide trigger in plain words.
 - **No page keyboard shortcut:** the page does not listen for `Alt+\`` or
   `Ctrl+T`; those remain app shortcuts and are only shown as keycaps/copy.
   The page's own controls are real `<button>`s. When retracted, the overlay is
@@ -113,12 +149,14 @@ upgrade those dependencies.
   overlay's Close button; Esc / Close / dock return focus to the opener. The
   overlay is non-modal (`aria-modal="false"`); background page controls remain
   in the tab order while it is open.
-- **Mobile / narrow (<960px):** the demo trigger, overlay and right dock are
-  hidden; the demo section keeps its copy and a note pointing at the shortcut
-  list. All other content remains and there is no horizontal overflow.
+- **Mobile / narrow (<960px):** the demo trigger, its TRY IT annotation, the
+  overlay and the Console dock are hidden; the demo section keeps its copy and
+  a note pointing at the shortcut list. All other content remains and there is
+  no horizontal overflow.
 - **Reduced motion:** under `prefers-reduced-motion: reduce`, animations and
   transitions are removed entirely (overlay opens/closes instantly, smooth
-  scrolling is off) and the motion clip stays paused on its poster.
+  scrolling is off), the TRY IT tag/arrow is static (it has no animation
+  anyway), and the motion clip stays paused on its poster.
 - **Motion clip:** `preload="metadata"`, poster, muted, loop, playsinline;
   script removes `autoplay` as a no-JS fallback and plays only while the clip
   is in view on wide, non-reduced-motion contexts. A visible Pause/Play button
@@ -131,11 +169,12 @@ upgrade those dependencies.
   and the card is not dropped into a tab strip. If `docs/media/drag-drop.*` is
   replaced again, re-copy all four files and update the In-motion heading,
   lede, video `aria-label`, figcaption, bullets and this README.
-- **Features:** six groups, each a short heading plus 2–4 bullet points with
-  bold lead-ins and 1–2 sentence descriptions; facts are condensed from the
-  README. The first group leads with the default-and-only quake-console fact;
-  the old mode framing must not reappear. The full shortcut table (15 rows)
-  stays outside the demo.
+- **Features:** the plain `Features` heading (no eyebrow) and six groups in
+  order — Quake console, Terminal, Editor, Spreadsheet, Launch panel, Settings —
+  each a plain `<h3>` title (coloured dot, no slogan/kicker) plus **exactly two**
+  concise bullets with bold lead-ins; facts are condensed from the README. The
+  first group leads with the default-and-only quake-console fact. The full
+  shortcut table (15 rows) stays outside the demo.
 
 ## QA checklist
 
@@ -144,44 +183,59 @@ Run the preview server, then check:
 1. Asset requests all return 200 and stay on the local origin (DevTools →
    Network); no external fonts/scripts/images/analytics. `manifest`,
    `og-image.png`, favicons, fonts, demo bundle and media poster should load.
-2. Demo: the big button (“Open the console”) opens the drop-down console
-   overlay from the top, updates `aria-expanded`, moves focus to Close; Esc and
-   Close close it and return focus. The Console dock toggles it from any scroll
-   position. Scrolling into `#demo` auto-opens without stealing focus; scrolling
-   past it retracts an auto-opened overlay; manual opens stay. Clicking Launch
-   shows Terminal/Editor/Spreadsheet cards and Bash/Zsh/Fish/Sh chips; clicking
-   adds a tab; dragging a card to a pane edge splits; tab drag, tab close,
-   splitter drag and Reset layout work.
-3. Narrow viewport (<960px): demo trigger/overlay/dock hidden; no horizontal
-   scroll at 1440 / 1280 / 1024 / 960 / 768 / 375. Check reduced motion: overlay
-   instant, clip on poster.
+2. Auto-open/demo: scroll through hero, demo and Features — the overlay must
+   stay closed. With the Screenshots heading visible, keep scrolling until its
+   top reaches 42% of the viewport height: the overlay opens without stealing
+   focus (at 1440×900, scrollY≈1953). Keep scrolling until the In motion section
+   top reaches the overlay bottom + 24px: an auto-opened overlay closes (at
+   1440×900, scrollY≈3795). Deep links below the heading stay closed. A manual
+   close inside the zone stays closed until scrolling back above 42% + 48px.
+   The big “Open the console” button and the Console dock always toggle it;
+   Esc and Close return focus. TRY IT is static text + an aria-hidden arrow
+   above the button, not clickable, with no overlap on the button label.
+   Clicking Launch shows Terminal/Editor/Spreadsheet cards and Bash/Zsh/Fish/Sh
+   chips; clicking adds a tab; dragging a card to a pane edge splits; tab drag,
+   tab close, splitter drag and Reset layout work.
+3. Narrow viewport (<960px): demo trigger, TRY IT, overlay and dock hidden; no
+   horizontal scroll at 1440 / 1280 / 1024 / 960 / 768 / 375. Check reduced
+   motion: overlay instant, TRY IT static, clip on poster. At 1440/1280/1024/960
+   the dock is flush to the right (`right == clientWidth`) and vertically
+   centred; the TRY IT row sits above the button. At 959px the demo pieces are
+   hidden.
 4. Semantics: headings never skip, one h1, no duplicate ids, alt text, landmark
    regions, aria-controls/describedby targets, inert overlay when closed,
-   keyboard focus rings (blue) on the big button, dock, overlay controls and
-   launch cards; all internal anchors resolve.
+   keyboard focus rings (blue) on the big button, dock (inset, fully visible at
+   the edge), overlay controls and launch cards; all internal anchors resolve.
+   Hero says “Quake console only — Default and only mode — there is no
+   normal-window mode”; the Features heading is “Features”; Screenshots heading
+   is exactly “The product is the visual.”; six feature groups in order with
+   exactly two bullets each and no kicker/slogan headings.
 5. Metadata title/description/OG/Twitter/favicons/manifest/theme-color intact
-   and carry the quake-style console, default-and-only positioning; links point
-   at the GitHub repo/README/docs and contain no Download CTA. The footer
-   “MIT License” link is the local `LICENSE` file, returns 200 and
-   hash-matches the root `LICENSE`. `grep -ri "quake[ ]mode" site/` should find
-   nothing.
+   and plain/technical; they carry the quake console, default-and-only
+   positioning; links point at the GitHub repo/README/docs and contain no
+   Download CTA. The footer “MIT License” link is the local `LICENSE` file,
+   returns 200 and hash-matches the root `LICENSE`. `grep -ri "quake[ ]mode"
+   site/` should find nothing.
+   Copy audit: the rendered page and metadata must not contain the round-2
+   slogans (see Tone above), “Quake mode”, “One hotkey away”, “from anywhere”,
+   “when summoned” or “stays hidden out of the way”. `site/README.md` is the
+   only place those phrases may be quoted as forbidden examples.
 6. In-motion: the clip shows a launcher card dragged from the top-bar Launch
    panel to the Editor tabset's bottom edge and split; the heading, lede, video
    `aria-label`, figcaption and bullets describe a launcher drag/split, not a
    tab drag or a tab-strip drop. Media copies hash-match `docs/media/`.
 
-Checked with headless Firefox renders (1440×1200 desktop, 390×900 mobile, the
-opened overlay and the Features section) and a raw CDP/Chromium audit
-(interaction, launcher, drag/split/resize, auto thresholds, focus, overflow,
-ARIA, network); the launcher panel itself was inspected in a Chromium capture.
+Checked with headless Firefox renders (hero/TRY IT, Features, Screenshots,
+footer and mobile) and a raw CDP/Chromium audit (interaction, launcher,
+drag/split/resize, new auto thresholds, TRY IT rect/roles, dock rect, focus,
+overflow at 1440/1280/1024/960/768/375, reduced motion, copy audit, network).
 The launcher→split clip's frames were inspected (two-pane start, launch panel,
 bottom-half split preview, three-pane result) and the four media copies
 hash-match `docs/media/` at ea62dc0. The Vivaldi build used for CDP defaults to
-form-controls-only Tab order, so
-skip-link and link focus were verified by focus behaviour/semantics rather than
-a simulated Tab press; Vivaldi's `captureBeyondViewport` screenshots also tile
-incorrectly on fixed/transformed layers, so visual sign-off uses Firefox
-renders.
+form-controls-only Tab order, so skip-link and link focus were verified by
+focus behaviour/semantics rather than a simulated Tab press; Vivaldi's
+`captureBeyondViewport` screenshots also tile incorrectly on fixed/transformed
+layers, so visual sign-off uses Firefox renders.
 
 ## Deferred / handoff notes
 
