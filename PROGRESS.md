@@ -5,6 +5,27 @@ done, key decisions, and outcomes. Consult on demand when you need the why or
 the proof — do **not** read this at session start; read `HANDOFF.md` first.
 
 ---
+## 2026-12-31 — #83 CI audit fixed; CI restricted to main; handover accepted
+
+- Branch `fix/ci-audit-main`; no commit made. The failed run
+  `52780861798` identified RUSTSEC-2026-0740 (`zbus` 5.19.1) and
+  RUSTSEC-2026-0741 (`zvariant` 5.15.1) on both OSes.
+- Updated only the affected lockfile entries: `zbus`/`zbus_macros`
+  5.19.2, `zvariant` 5.15.2, and `zvariant_utils` 4.2.1. The existing
+  `zbus = "5.19"` manifest requirement accepts the patched release.
+  `cargo audit` now passes; four existing non-failing warnings remain.
+- `.github/workflows/ci.yml` now triggers only on pushes to `main`
+  (including PR merges); all-branch push, `pull_request`, and
+  `workflow_dispatch` triggers were removed. `docs/ci.md` updated.
+- Verification: `npm test -- --run` = 42 files / 612 tests passed;
+  `cargo test --locked` = 219 passed; Rust check, fmt, and clippy passed;
+  `npm run build` passed and produced the Linux `.deb` and AppImage.
+  `npm audit --omit=dev` remains report-only with six known no-fix
+  DOMPurify/uuid findings.
+- User accepted the handover and requested commit/push/merge on 2026-12-31.
+  Commit and main-branch CI validation are pending at the time of this entry.
+
+---
 ## 2026-12-31 — S14 accepted and merged; landing page deployed to GitHub Pages
 
 User accepted round 4, pushed one final CSS correction (`4cb0eb5`: quake

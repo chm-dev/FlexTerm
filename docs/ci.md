@@ -5,28 +5,17 @@ commands on Windows and Linux and uploads the resulting installers as
 workflow artifacts. Packaging details for the Linux bundles live in
 [docs/linux.md](linux.md).
 
-> **Status (2026-12-30): CI on `main` is currently red at the Rust
-> dependency audit step** on both OSes (run `52780861798` on `c04d31e`;
-> npm/cargo tests, check, fmt and clippy passed). Tracked as
-> [#83](https://github.com/chm-dev/FlexTerm/issues/83); the current
-> `main` run is queued as this is written.
->
-> **Status (2026-12-25, historical):** runs `51791206245`,
-> `51792581043` and `51820703726` on `feature/linux-port` passed on both
-> OSes: `ubuntu-24.04` (Node 24, Rust 1.95.0; `.deb` + AppImage
-> artifacts) and `windows-latest` (Windows tests + NSIS build). The
-> first two runs surfaced two Windows-only test defects, fixed in
-> `f0b7d1c` and `60d5786`. The CI-built Linux binaries' highest
-> referenced glibc is `GLIBC_2.39` (verified with `objdump -T` on the
-> run `51791206245` artifacts). The Linux port has since merged to
-> `main`; local Windows run/install remains a manual-test item
-> (#74–#79, Parked).
+> **Status (2026-12-31):** the #83 RustSec audit failure is fixed in the
+> local handover by updating `zbus`/`zbus_macros` to 5.19.2 and
+> `zvariant` to 5.15.2 (with `zvariant_utils` 4.2.1). The audit, tests,
+> and full Tauri build pass locally; four existing non-failing audit
+> warnings remain. CI validation on `main` is pending merge.
 
 ## Triggers and permissions
 
-- `push` — all branches.
-- `pull_request`.
-- `workflow_dispatch` — manual runs from the Actions tab.
+- `push` — `main` only. Pull-request merges into `main` therefore run CI;
+  pushes to other branches do not.
+- No `pull_request` or `workflow_dispatch` triggers.
 - `permissions: contents: read` (the minimum needed for checkout).
 - `concurrency` is keyed on the workflow + ref with
   `cancel-in-progress: true`, so a newer push supersedes an in-flight
