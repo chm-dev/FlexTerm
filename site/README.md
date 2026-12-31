@@ -8,8 +8,8 @@ condenses it and must not drift from it.
 **Positioning (user requirement, 2026-12-31):** FlexTerm is a **QUAKE-like
 console, exclusively and by default** — a drop-down workspace that stays hidden
 out of the way and drops from the top of the screen. Quake is the default and
-only mode; there is no normal-window alternative. (The root README is being
-aligned separately by the docs owner.) Keep this in the hero
+only mode; there is no normal-window alternative. The root README carries the
+same positioning. Keep this in the hero
 (eyebrow, lede and the “Quake console only” callout), the demo section
 (eyebrow, title, labels), the dock/overlay labels, the first feature group,
 metadata and the footer. Prose says “quake-style console”; labels say
