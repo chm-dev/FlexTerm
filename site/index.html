@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>FlexTerm — a flexible terminal emulator with drag-and-drop layout</title>
-  <meta name="description" content="FlexTerm tiles terminals, a code editor and spreadsheets into one drag-and-drop workspace, summoned from anywhere with Alt+`. Open source, built from source.">
+  <title>FlexTerm — a quake-style terminal console with drag-and-drop layout</title>
+  <meta name="description" content="FlexTerm is a quake-style console: a drop-down workspace with terminals, a code editor and spreadsheets tiled side by side. Quake is the default and only mode.">
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#0B0B0C">
 
@@ -19,15 +19,15 @@
   <!-- Social preview. og:image / twitter:image stay relative; a final host URL is deferred. -->
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="FlexTerm">
-  <meta property="og:title" content="FlexTerm — terminals, editor and spreadsheets in one tiled workspace">
-  <meta property="og:description" content="A flexible terminal emulator with drag-and-drop layout. Tile terminals, a code editor and spreadsheets side by side, then summon the workspace with a global Alt+` hotkey.">
+  <meta property="og:title" content="FlexTerm — a quake-style terminal console, dropped from the top">
+  <meta property="og:description" content="A quake-style console that stays hidden out of the way and drops from the top of the screen. Terminals, an editor and spreadsheets tiled in one console — with no normal-window mode.">
   <meta property="og:image" content="og-image.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="The FlexTerm lockup on a dark background with a soft lime and blue glow.">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="FlexTerm — terminals, editor and spreadsheets in one tiled workspace">
-  <meta name="twitter:description" content="A flexible terminal emulator with drag-and-drop layout, summoned from anywhere with a global Alt+` hotkey.">
+  <meta name="twitter:title" content="FlexTerm — a quake-style terminal console, dropped from the top">
+  <meta name="twitter:description" content="A quake-style console that drops from the top of the screen with a global Alt+` hotkey. Quake is the default and only mode.">
   <meta name="twitter:image" content="og-image.png">
   <meta name="twitter:image:alt" content="The FlexTerm lockup on a dark background with a soft lime and blue glow.">
 
@@ -41,9 +41,9 @@
 <body id="top">
   <a class="skip-link" href="#main">Skip to main content</a>
 
-  <!-- Slide-down quake workspace. Fixed to the top of the viewport; retracted and
+  <!-- Slide-down quake console. Fixed to the top of the viewport; retracted and
        inert until the big button, the right dock or the scroll position opens it. -->
-  <div class="quake-overlay" id="demo-overlay" role="dialog" aria-modal="false" aria-label="FlexTerm demo workspace" tabindex="-1" data-open="false" aria-hidden="true" inert>
+  <div class="quake-overlay" id="demo-overlay" role="dialog" aria-modal="false" aria-label="FlexTerm quake console demo" tabindex="-1" data-open="false" aria-hidden="true" inert>
     <div class="quake-overlay-frame" id="demo-app"></div>
   </div>
 
@@ -74,9 +74,9 @@
     <section class="hero" aria-labelledby="hero-title">
       <div class="wrap hero-grid">
         <div class="hero-copy">
-          <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>Desktop terminal workspace · Windows x64 &amp; Linux (X11)</p>
+          <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>Quake-style console · Windows x64 &amp; Linux (X11)</p>
           <h1 id="hero-title">Terminals, an editor and spreadsheets. One hotkey away.</h1>
-          <p class="hero-lede">FlexTerm is a flexible terminal emulator with drag-and-drop layout. Tile terminals, a code editor and spreadsheets side by side, then pull the whole workspace down from anywhere with a global <kbd>Alt+`</kbd> hotkey — like a drop-down console.</p>
+          <p class="hero-lede">FlexTerm is a quake-style console: a drop-down workspace that stays hidden out of the way and drops from the top of your screen when summoned. Tile terminals, a code editor and spreadsheets side by side inside it.</p>
           <div class="actions">
             <a class="btn btn-primary" href="https://github.com/chm-dev/FlexTerm">
               View on GitHub
@@ -84,6 +84,7 @@
             </a>
             <a class="btn btn-secondary" href="https://github.com/chm-dev/FlexTerm#readme">Read the README</a>
           </div>
+          <p class="hero-position"><strong>Quake console only.</strong> It is the default and only mode — there is no normal-window alternative.</p>
           <ul class="hero-meta" role="list">
             <li>MIT licensed</li>
             <li>Windows x64 &amp; Linux (X11)</li>
@@ -98,10 +99,10 @@
           <figure class="hero-figure">
             <div class="hero-frame">
               <div class="hero-frame-inner">
-                <img src="assets/screenshots/01-workspace.png" alt="FlexTerm workspace: a terminal, a code editor, and a spreadsheet tiled together in one window" width="1600" height="1000" fetchpriority="high" decoding="async">
+                <img src="assets/screenshots/01-workspace.png" alt="FlexTerm quake console: a terminal, a code editor, and a spreadsheet tiled together in one drop-down workspace" width="1600" height="1000" fetchpriority="high" decoding="async">
               </div>
             </div>
-            <figcaption><span class="prompt-orn" aria-hidden="true">&gt;_</span> One window: a terminal, a code editor and a spreadsheet tiled side by side.</figcaption>
+            <figcaption><span class="prompt-orn" aria-hidden="true">&gt;_</span> One drop-down console: a terminal, a code editor and a spreadsheet tiled side by side.</figcaption>
           </figure>
         </div>
       </div>
@@ -112,9 +113,9 @@
       <div class="wrap">
         <div class="quake-intro">
           <div class="quake-copy">
-            <p class="eyebrow"><span class="eyebrow-dot eyebrow-dot--blue" aria-hidden="true"></span>Quake mode · interactive demo</p>
-            <h2 id="demo-title">Pull the workspace down from anywhere.</h2>
-            <p>In the app, a global <kbd>Alt+`</kbd> hotkey drops the window over whatever else you are doing. Here the same workspace is a working FlexLayout demo: drag tabs, split panes, resize the gutters and launch components from the top bar.</p>
+            <p class="eyebrow"><span class="eyebrow-dot eyebrow-dot--blue" aria-hidden="true"></span>Quake console · interactive demo</p>
+            <h2 id="demo-title">Pull the quake console down from anywhere.</h2>
+            <p>FlexTerm runs as a quake console: a drop-down workspace that stays hidden out of the way until you call it, with no ordinary window mode. In the app, the global <kbd>Alt+`</kbd> hotkey toggles it; here is the same console as a working FlexLayout demo — drag tabs, split panes, resize the gutters and launch components from the top bar.</p>
           </div>
 
           <div class="quake-trigger-wrap">
@@ -125,15 +126,15 @@
                 <kbd class="keycap keycap-grave">`</kbd>
               </span>
               <span class="key-trigger-text">
-                <span class="key-trigger-title" id="demo-trigger-label">Open the demo</span>
-                <span class="key-trigger-sub" aria-hidden="true">Working FlexLayout workspace · no app required</span>
-                <span class="visually-hidden"> — FlexTerm demo workspace</span>
+                <span class="key-trigger-title" id="demo-trigger-label">Open the console</span>
+                <span class="key-trigger-sub" aria-hidden="true">Working FlexLayout console · no app required</span>
+                <span class="visually-hidden"> — FlexTerm quake console demo</span>
               </span>
             </button>
-            <p class="quake-hint" id="demo-hint">The app toggles with its global <kbd>Alt+`</kbd> hotkey; on this page use this button or the dock on the right. On wide screens, scrolling into this section drops the demo in automatically, and scrolling past it retracts it.</p>
+            <p class="quake-hint" id="demo-hint">The app's global <kbd>Alt+`</kbd> hotkey toggles the quake console; on this page, this button and the Console dock on the right stand in for that hotkey. On wide screens, scrolling into this section drops the console demo in automatically, and scrolling past it retracts it.</p>
           </div>
-          <p class="quake-mobile-note">The interactive workspace needs a wider screen. The <a href="#shortcuts">shortcut list</a> below covers the same ground, and the workspace is shown at the top of this page.</p>
-          <noscript><p class="quake-noscript">JavaScript is off, so the interactive demo cannot open. Every shortcut is listed in the <a href="#shortcuts">shortcuts section</a>.</p></noscript>
+          <p class="quake-mobile-note">The interactive quake console needs a wider screen. The <a href="#shortcuts">shortcut list</a> below covers the same ground, and the console is shown at the top of this page.</p>
+          <noscript><p class="quake-noscript">JavaScript is off, so the interactive quake console cannot open. Every shortcut is listed in the <a href="#shortcuts">shortcuts section</a>.</p></noscript>
         </div>
       </div>
     </section>
@@ -143,18 +144,18 @@
       <div class="wrap">
         <header class="section-head">
           <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>Features</p>
-          <h2 id="features-title">Everything lives in one window.</h2>
-          <p class="section-lede">Terminals, an editor and a spreadsheet share the same tiled workspace — with a launcher, a command palette and settings to shape it around the way you work.</p>
+          <h2 id="features-title">Everything lives in one drop-down console.</h2>
+          <p class="section-lede">FlexTerm is a quake console by default and only: it stays hidden out of the way and drops from the top of the screen. Inside, terminals, an editor and a spreadsheet share the same tiled workspace — with a launcher, a command palette and settings to shape it around the way you work.</p>
         </header>
 
         <ul class="feature-grid" role="list">
           <li class="feature feature--workspace">
-            <p class="feature-kicker"><span class="feature-dot feature-dot--lime" aria-hidden="true"></span>Workspace</p>
-            <h3>Tiled by dragging</h3>
+            <p class="feature-kicker"><span class="feature-dot feature-dot--lime" aria-hidden="true"></span>Quake console</p>
+            <h3>A console, not a window</h3>
             <ul class="feature-list" role="list">
-              <li><strong>Drag-and-drop tiling.</strong> Arrange terminals, editors and spreadsheets in any split layout; split a pane with <kbd>Ctrl+Shift+D</kbd> or drag a launcher button to place it.</li>
-              <li><strong>Tabs and focus.</strong> Cycle tabs with <kbd>Ctrl+Tab</kbd> / <kbd>Ctrl+Shift+Tab</kbd> and move between panes with <kbd>Alt+←</kbd> / <kbd>Alt+→</kbd>.</li>
-              <li><strong>Quake mode.</strong> Show or hide the window from anywhere with the global <kbd>Alt+`</kbd> hotkey and resize it with <kbd>Ctrl+Alt+↓</kbd> / <kbd>Ctrl+Alt+↑</kbd>.</li>
+              <li><strong>Quake console, default and only.</strong> FlexTerm runs as a drop-down console that stays hidden out of the way and drops from the top of the screen with the global <kbd>Alt+`</kbd> hotkey. There is no normal-window mode.</li>
+              <li><strong>Drag-and-drop tiling.</strong> Split a pane with <kbd>Ctrl+Shift+D</kbd> or drag a launcher button into place; arrange terminals, editors and spreadsheets in any split layout.</li>
+              <li><strong>Tabs, focus and height.</strong> Cycle tabs with <kbd>Ctrl+Tab</kbd> / <kbd>Ctrl+Shift+Tab</kbd>, move between panes with <kbd>Alt+←</kbd> / <kbd>Alt+→</kbd>, and resize the console with <kbd>Ctrl+Alt+↓</kbd> / <kbd>Ctrl+Alt+↑</kbd>.</li>
             </ul>
           </li>
           <li class="feature feature--terminals">
@@ -195,7 +196,7 @@
             <p class="feature-kicker"><span class="feature-dot feature-dot--paper" aria-hidden="true"></span>Settings</p>
             <h3>Yours to configure</h3>
             <ul class="feature-list" role="list">
-              <li><strong>Appearance.</strong> Themes, font size and quake edge/height.</li>
+              <li><strong>Appearance.</strong> Themes, font size and console edge/height.</li>
               <li><strong>Shells and profiles.</strong> Enable or disable shells, choose a default, and add custom shell profiles.</li>
               <li><strong>Layouts and tabs.</strong> Save and apply named layout presets, and optionally name terminal tabs from their current folder.</li>
               <li><strong>Shortcuts.</strong> Remap any shortcut in the table below.</li>
@@ -211,7 +212,7 @@
         <header class="section-head">
           <p class="eyebrow"><span class="eyebrow-dot eyebrow-dot--blue" aria-hidden="true"></span>Screenshots</p>
           <h2 id="screenshots-title">The product is the visual.</h2>
-          <p class="section-lede">Every image on this page is the real app. The workspace is at the top; here are the launch panel, command palette, settings and the three surfaces up close.</p>
+          <p class="section-lede">Every image on this page is the real app. The console is at the top; here are the launch panel, command palette, settings and the three surfaces up close.</p>
         </header>
 
         <div class="gallery">
@@ -311,8 +312,8 @@
         <div class="shortcuts-copy">
           <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>Default shortcuts</p>
           <h2 id="shortcuts-title">Every shortcut, remappable.</h2>
-          <p>These are the defaults. All of them — including the global quake toggle — can be rebound in Settings, and the quake toggle works while other apps are focused.</p>
-          <p class="callout"><span class="callout-mark" aria-hidden="true"></span><span><kbd>Alt+`</kbd> is registered as a global hotkey. If your window manager or desktop already uses it, remap the toggle in Settings.</span></p>
+          <p>These are the defaults. All of them — including the global console toggle — can be rebound in Settings, and the toggle works while other apps are focused.</p>
+          <p class="callout"><span class="callout-mark" aria-hidden="true"></span><span><kbd>Alt+`</kbd> is registered as a global hotkey. If your window manager or desktop already uses it, remap the console toggle in Settings.</span></p>
           <p class="shortcuts-note">While the launch panel has focus, single unmodified keys work too: <kbd>T</kbd> new terminal, <kbd>E</kbd> new editor, <kbd>S</kbd> new spreadsheet, <kbd>D</kbd> split, <kbd>O</kbd> settings, <kbd>P</kbd> command palette.</p>
         </div>
 
@@ -326,7 +327,7 @@
               </tr>
             </thead>
             <tbody>
-              <tr><th scope="row">Toggle quake window (global)</th><td><kbd>Alt+`</kbd></td></tr>
+              <tr><th scope="row">Toggle quake console (global)</th><td><kbd>Alt+`</kbd></td></tr>
               <tr><th scope="row">Toggle launch panel</th><td><kbd>Ctrl+T</kbd></td></tr>
               <tr><th scope="row">Open command palette</th><td><kbd>Ctrl+Shift+P</kbd></td></tr>
               <tr><th scope="row">Open settings</th><td><kbd>Ctrl+,</kbd></td></tr>
@@ -404,7 +405,7 @@ npm run build:unpackaged # release binary without bundling</code></pre>
           <img class="brand-lockup" src="assets/brand/flexterm-lockup-dark.svg" alt="FlexTerm" width="200" height="50">
           <span class="visually-hidden"> — back to top</span>
         </a>
-        <p>A flexible terminal emulator with drag-and-drop layout — terminals, an editor, and spreadsheets tiled side by side.</p>
+        <p>A quake-style console with drag-and-drop layout — terminals, an editor, and spreadsheets tiled side by side.</p>
         <p class="footer-license">MIT License · © 2026 chm-dev</p>
       </div>
 
@@ -441,11 +442,11 @@ npm run build:unpackaged # release binary without bundling</code></pre>
     </div>
   </footer>
 
-  <button class="workspace-dock" id="workspace-dock" type="button" aria-expanded="false" aria-controls="demo-overlay" aria-label="Open the demo workspace">
+  <button class="workspace-dock" id="workspace-dock" type="button" aria-expanded="false" aria-controls="demo-overlay" aria-label="Open the quake console">
     <span class="dock-icon" aria-hidden="true">
       <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M3.5 6 8 10.5 12.5 6"/></svg>
     </span>
-    <span class="dock-label" aria-hidden="true">Workspace</span>
+    <span class="dock-label" aria-hidden="true">Console</span>
   </button>
 
   <script src="assets/demo/demo.js" defer></script>

@@ -3,8 +3,8 @@ import { createRoot } from "react-dom/client";
 import { Layout, Model, Actions, DockLocation } from "flexlayout-react";
 
 /* -------------------------------------------------------------------------
-   Static demo of the FlexTerm workspace, rendered inside the landing page's
-   slide-down quake overlay. React + flexlayout-react are bundled by
+   Static demo of the FlexTerm quake console, rendered inside the landing
+   page's slide-down overlay. React + flexlayout-react are bundled by
    site/demo/build.mjs; this file is the only app code for the demo.
    ------------------------------------------------------------------------- */
 
@@ -512,7 +512,7 @@ function DemoApp() {
         <div className="demo-brand">
           <img src="assets/brand/flexterm-icon.svg" alt="" width="24" height="24" aria-hidden="true" />
           <span className="demo-brand-name">FlexTerm</span>
-          <span className="demo-brand-tag">Static demo</span>
+          <span className="demo-brand-tag">Quake console</span>
         </div>
 
         <button
@@ -533,7 +533,7 @@ function DemoApp() {
           <button type="button" className="demo-tbtn" onClick={resetLayout}>
             Reset layout
           </button>
-          <button type="button" className="demo-tbtn demo-tbtn--close" data-demo-close aria-label="Close the demo workspace">
+          <button type="button" className="demo-tbtn demo-tbtn--close" data-demo-close aria-label="Close the quake console demo">
             <span>Close</span>
             <kbd aria-hidden="true">Esc</kbd>
           </button>
@@ -613,7 +613,7 @@ function DemoApp() {
       </div>
 
       <div className="demo-statusbar" aria-hidden="true">
-        <span className="demo-status-left"><span className="demo-status-dot"></span>Static demo · React + FlexLayout</span>
+        <span className="demo-status-left"><span className="demo-status-dot"></span>Quake console demo · React + FlexLayout</span>
         <span>Drag tabs · drag gutters · drag Launch cards to split</span>
       </div>
     </div>

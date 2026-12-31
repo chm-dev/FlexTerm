@@ -1,9 +1,9 @@
 /* FlexTerm landing page behaviour.
    1. In-motion clip: pause/play and lazy, motion-sensitive autoplay.
-   2. Quake demo: the big button and right-side dock drop a fixed workspace
-      overlay from the top; scrolling into the demo section does the same and
-      scrolling past it retracts an auto-opened overlay. No keyboard shortcut
-      is registered on the page. */
+   2. Quake console demo: the big button and right-side dock drop a fixed
+      console overlay from the top; scrolling into the demo section does the
+      same and scrolling past it retracts an auto-opened overlay. No keyboard
+      shortcut is registered on the page. */
 (function () {
   "use strict";
 
@@ -78,7 +78,7 @@
   })();
 
   // ------------------------------------------------------------------------
-  // Slide-down quake workspace.
+  // Slide-down quake console.
   // Auto-open: demo section top reaches 62% of the viewport height, after at
   // least 24px of scrolling. Auto-hide: the Features section top reaches the
   // overlay's own bottom edge plus 24px. A manual close disarms auto-open
@@ -117,10 +117,10 @@
 
   function setExpanded(expanded) {
     trigger.setAttribute("aria-expanded", expanded ? "true" : "false");
-    triggerLabel.textContent = expanded ? "Close the demo" : "Open the demo";
+    triggerLabel.textContent = expanded ? "Close the console" : "Open the console";
     dock.setAttribute("aria-expanded", expanded ? "true" : "false");
-    dock.setAttribute("aria-label", expanded ? "Close the demo workspace" : "Open the demo workspace");
-    if (dockLabel) dockLabel.textContent = expanded ? "Close" : "Workspace";
+    dock.setAttribute("aria-label", expanded ? "Close the quake console" : "Open the quake console");
+    if (dockLabel) dockLabel.textContent = expanded ? "Close" : "Console";
   }
 
   function focusIfPossible(element) {

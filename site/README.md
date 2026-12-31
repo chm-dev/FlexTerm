@@ -5,6 +5,17 @@ no framework at runtime, no server, no external network requests. `README.md`
 at the repository root is the source of truth for product facts; this page
 condenses it and must not drift from it.
 
+**Positioning (user requirement, 2026-12-31):** FlexTerm is a **QUAKE-like
+console, exclusively and by default** — a drop-down workspace that stays hidden
+out of the way and drops from the top of the screen. Quake is the default and
+only mode; there is no normal-window alternative. (The root README is being
+aligned separately by the docs owner.) Keep this in the hero
+(eyebrow, lede and the “Quake console only” callout), the demo section
+(eyebrow, title, labels), the dock/overlay labels, the first feature group,
+metadata and the footer. Prose says “quake-style console”; labels say
+“Quake console”/“Console”; avoid the old mode framing and avoid “window” except
+to say there is no normal-window mode or to name the OS window manager.
+
 ## Preview
 
 ```sh
@@ -20,11 +31,11 @@ or third-party request.
 
 | Path | Contents |
 |---|---|
-| `index.html` | The page: hero, quake demo section, features, screenshots, motion clip, shortcuts, platforms, footer; also the empty `#demo-overlay` shell and the right-side dock button |
+| `index.html` | The page: hero, quake-console demo section, features, screenshots, motion clip, shortcuts, platforms, footer; also the empty `#demo-overlay` shell and the right-side dock button |
 | `assets/css/tokens.css` | Unmodified copy of `docs/icons/tokens.css` (the brand tokens) |
 | `assets/css/site.css` | Page layout/components, overlay + dock, feature bullets, font faces, responsive and reduced-motion rules |
 | `assets/js/site.js` | Motion clip playback and the overlay controller (open/close, right dock, scroll auto-open/auto-hide, focus/ARIA) |
-| `assets/demo/demo.js` · `demo.css` | **Generated** self-contained bundle for the interactive FlexLayout workspace (React 18 + flexlayout-react 0.7.15); committed so the site runs with plain static files |
+| `assets/demo/demo.js` · `demo.css` | **Generated** self-contained bundle for the interactive FlexLayout console (React 18 + flexlayout-react 0.7.15); committed so the site runs with plain static files |
 | `assets/demo/THIRD-PARTY-NOTICES.txt` | MIT license texts for the bundled React/ReactDOM and flexlayout-react |
 | `demo/src/demo.jsx` · `demo.css` · `demo/build.mjs` | Build sources for the demo bundle (not loaded by the page) |
 | `assets/brand/` | Folded Prompt lockup (dark), mark, ambient icon — unmodified from `docs/icons/` |
@@ -55,11 +66,18 @@ upgrade those dependencies.
   launch button, blue for links/focus, hairlines, Geist/Geist Mono, real app
   screenshots as the visual. The folded corner is no longer used in the page
   composition; the brand mark/ambient assets only come from the kit.
-- **Drop-down quake workspace:** the big `Alt+\`` keycap button in the demo
+- **Positioning:** FlexTerm is a quake-style console, by default and only. The
+  hero says so in the eyebrow, lede and a lime-ruled callout (“Quake console
+  only”); the first feature group is “Quake console — A console, not a window”;
+  the demo is the “Quake console · interactive demo”. The big button
+  (“Open the console”) and the right-hand Console dock are on-page stand-ins for
+  the app's global `Alt+\`` hotkey, not a separate mode. Metadata carries the
+  same positioning.
+- **Drop-down quake console:** the big `Alt+\`` keycap button in the demo
   section opens a fixed overlay that slides down from the top of the viewport
-  (the page stays in place, as the app's quake window does). Nothing is rendered
+  (the page stays in place, as the app's console does). Nothing is rendered
   inline below the button. The overlay mounts a real **flexlayout-react**
-  workspace with mock Terminal, Editor and Spreadsheet panes (static content,
+  console with mock Terminal, Editor and Spreadsheet panes (static content,
   not xterm/Monaco/FortuneSheet). Tabs drag to reorder/move between tabsets,
   drag to an edge splits a tabset, splitters resize panes, tab close buttons
   close tabs, and the top bar has a **Launch** button, **Reset layout** and
@@ -69,9 +87,11 @@ upgrade those dependencies.
   The launch panel is a non-modal `role="dialog"`; clicking outside it or
   adding a component closes it, and Esc closes the whole overlay.
 - **Right-side dock:** a slim fixed button at the bottom-right edge (desktop
-  only) toggles the same overlay at any scroll position. It sits in the page's
-  right margin, clear of the scrollbar, and moves below the overlay when the
-  overlay is open so it does not cover the workspace.
+  only) labelled “Console” (it reads “Close” while open) toggles the same
+  overlay at any scroll position. It sits in the page's right margin, clear of
+  the scrollbar, and stays below the overlay when open so it does not cover the
+  console. Its accessible name changes between “Open the quake console” and
+  “Close the quake console”.
 - **Auto open/hide thresholds (wide screens, ≥960px):**
   - open when the `#demo` section top reaches **62% of the viewport height**
     (after at least 24px of scrolling);
@@ -82,7 +102,8 @@ upgrade those dependencies.
     62% line + a 48px gap (closing while already above that line leaves
     auto-open armed);
   - auto-open never moves focus into the overlay.
-  At 1440×900 this is roughly: open by scroll≈220px, auto-hide by scroll≈550px.
+  At 1440×900 this is currently: open by scroll≈290px, auto-hide by scroll≈640px
+  (the hero callout adds height above the demo, so these move with the copy).
 - **No page keyboard shortcut:** the page does not listen for `Alt+\`` or
   `Ctrl+T`; those remain app shortcuts and are only shown as keycaps/copy.
   The page's own controls are real `<button>`s. When retracted, the overlay is
@@ -108,7 +129,9 @@ upgrade those dependencies.
   `aria-label`, figcaption, bullet copy and this README.
 - **Features:** six groups, each a short heading plus 2–4 bullet points with
   bold lead-ins and 1–2 sentence descriptions; facts are condensed from the
-  README. The full shortcut table (15 rows) stays outside the demo.
+  README. The first group leads with the default-and-only quake-console fact;
+  the old mode framing must not reappear. The full shortcut table (15 rows)
+  stays outside the demo.
 
 ## QA checklist
 
@@ -117,13 +140,14 @@ Run the preview server, then check:
 1. Asset requests all return 200 and stay on the local origin (DevTools →
    Network); no external fonts/scripts/images/analytics. `manifest`,
    `og-image.png`, favicons, fonts, demo bundle and media poster should load.
-2. Demo: the big button opens the drop-down overlay from the top, updates
-   `aria-expanded`, moves focus to Close; Esc and Close close it and return
-   focus. The dock toggles it from any scroll position. Scrolling into `#demo`
-   auto-opens without stealing focus; scrolling past it retracts an auto-opened
-   overlay; manual opens stay. Clicking Launch shows Terminal/Editor/Spreadsheet
-   cards and Bash/Zsh/Fish/Sh chips; clicking adds a tab; dragging a card to a
-   pane edge splits; tab drag, tab close, splitter drag and Reset layout work.
+2. Demo: the big button (“Open the console”) opens the drop-down console
+   overlay from the top, updates `aria-expanded`, moves focus to Close; Esc and
+   Close close it and return focus. The Console dock toggles it from any scroll
+   position. Scrolling into `#demo` auto-opens without stealing focus; scrolling
+   past it retracts an auto-opened overlay; manual opens stay. Clicking Launch
+   shows Terminal/Editor/Spreadsheet cards and Bash/Zsh/Fish/Sh chips; clicking
+   adds a tab; dragging a card to a pane edge splits; tab drag, tab close,
+   splitter drag and Reset layout work.
 3. Narrow viewport (<960px): demo trigger/overlay/dock hidden; no horizontal
    scroll at 1440 / 1280 / 1024 / 960 / 768 / 375. Check reduced motion: overlay
    instant, clip on poster.
@@ -131,17 +155,20 @@ Run the preview server, then check:
    regions, aria-controls/describedby targets, inert overlay when closed,
    keyboard focus rings (blue) on the big button, dock, overlay controls and
    launch cards; all internal anchors resolve.
-5. Metadata title/description/OG/Twitter/favicons/manifest/theme-color intact;
-   links point at the GitHub repo/README/docs and contain no Download CTA.
+5. Metadata title/description/OG/Twitter/favicons/manifest/theme-color intact
+   and carry the quake-style console, default-and-only positioning; links point
+   at the GitHub repo/README/docs and contain no Download CTA. `grep -ri
+   "quake[ ]mode" site/` should find nothing.
 
 Checked with headless Firefox renders (1440×1200 desktop, 390×900 mobile, the
 opened overlay and the Features section) and a raw CDP/Chromium audit
 (interaction, launcher, drag/split/resize, auto thresholds, focus, overflow,
-ARIA, network); the launcher panel itself was inspected in a Chromium capture. The Vivaldi
-build used for CDP defaults to form-controls-only Tab order, so skip-link and
-link focus were verified by focus behaviour/semantics rather than a simulated
-Tab press; Vivaldi's `captureBeyondViewport` screenshots also tile incorrectly
-on fixed/transformed layers, so visual sign-off uses Firefox renders.
+ARIA, network); the launcher panel itself was inspected in a Chromium capture.
+The Vivaldi build used for CDP defaults to form-controls-only Tab order, so
+skip-link and link focus were verified by focus behaviour/semantics rather than
+a simulated Tab press; Vivaldi's `captureBeyondViewport` screenshots also tile
+incorrectly on fixed/transformed layers, so visual sign-off uses Firefox
+renders.
 
 ## Deferred / handoff notes
 
@@ -156,9 +183,10 @@ on fixed/transformed layers, so visual sign-off uses Firefox renders.
   at the Rust dependency-audit step (#83). Update or remove that sentence when
   the issue clears; re-check this page whenever the README changes.
 - **In-motion media:** `site/assets/media/` mirrors the current `docs/media/`
-  recording. If task-9's launcher→split clip lands after this page commit,
-  re-copy the four files and update the caption/alt/heading as described above
-  (and keep README.md in sync).
+  recording. The replacement launcher→split clip is still being rerecorded;
+  when its sync go-ahead arrives, re-copy the four files and update the
+  caption/alt/heading as described above (and keep README.md in sync). Do not
+  pair the old tab-drag caption with a new clip.
 - FlexLayout's tab/close/splitter UI is pointer-driven (library tabs are divs);
   all demo-level controls (Launcher, cards, shell chips, Reset, Close, dock,
   big button) are real buttons. Keyboard users can add panes and reset the

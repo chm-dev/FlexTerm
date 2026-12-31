@@ -353,6 +353,20 @@ h1 {
 }
 .hero-meta li { display: inline-flex; align-items: center; }
 
+.hero-position {
+  max-width: 46ch;
+  margin: 22px 0 0;
+  padding-left: 12px;
+  border-left: 2px solid var(--ft-accent);
+  color: var(--ft-text-secondary);
+  font-size: 13.5px;
+  line-height: 1.55;
+}
+.hero-position strong {
+  color: var(--ft-text-primary);
+  font-weight: 500;
+}
+
 .hero-visual {
   position: relative;
   min-width: 0;
@@ -527,7 +541,7 @@ h1 {
 }
 
 /* --------------------------------------------------------------------------
-   Slide-down quake workspace overlay (the FlexLayout demo mounts inside)
+   Slide-down quake console overlay (the FlexLayout demo mounts inside)
    -------------------------------------------------------------------------- */
 .quake-overlay {
   position: fixed;
@@ -558,7 +572,7 @@ h1 {
 .quake-overlay:focus { outline: none; }
 .quake-overlay-frame { height: 100%; min-height: 0; }
 
-/* Right-side dock: a slim handle that always toggles the workspace. */
+/* Right-side dock: a slim handle that always toggles the quake console. */
 .workspace-dock {
   position: fixed;
   right: 12px;
