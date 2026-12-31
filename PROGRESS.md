@@ -5,6 +5,339 @@ done, key decisions, and outcomes. Consult on demand when you need the why or
 the proof — do **not** read this at session start; read `HANDOFF.md` first.
 
 ---
+## 2026-12-31 — S14 round 4: direction-aware auto open/close, six one-sentence component features, In motion before Screenshots, README LLM-built note + badges; handed over, awaiting user acceptance
+
+User round-4 feedback 2026-12-31 on the round-3 landing page: the
+terminal auto-opened at the right place but did not close when
+scrolling back up; the Features section was still too verbose; and
+the In motion section should come before Screenshots. Latest
+clarification: the previous component-based feature points/layout
+were fine — keep the six component groups in order/layout, one short
+high-level sentence each, dropping hotkeys info and deep stack
+details, and include tiled-by-dragging. Layout/order and quake
+default/only clarity were to be kept. Work continued on
+`session/s14-readme-pages` after the round-3 handover `fdc1c78`;
+fresh round-4 workers only (old workers not reused, per user
+instruction); branch stays unmerged.
+
+- **Direction-aware auto-open/close (site, `c528fe2`):** auto-open
+  fires only on a downward scroll, once the “The product is the
+  visual.” Screenshots heading (`#screenshots-title`) has been on
+  screen and its top reaches 42% of the viewport height (after ≥24 px
+  of scrolling, 6 px direction hysteresis). An auto-opened console
+  retracts on an upward scroll and never auto-opens on an upward
+  pass; auto-hide retracts it when the Shortcuts (`#shortcuts`)
+  section top reaches the overlay bottom +24 px. Manual opens
+  (big button / Console dock) stay open; manual close disarms until
+  the heading is back below the 42% line +48 px. Hero, demo, Features
+  and In motion never auto-open. Measured at 1440×900
+  (Firefox/Selenium): first open y=2688, titleTop 377; auto-hide
+  y=4599 (overlay 612 px, Shortcuts doc top 5185); closes on the
+  first 10 px scroll up (y=2690) and stays closed to the top, then
+  reopens only on the downward pass (y=2699). Threshold values are
+  browser-dependent.
+- **Features (site, `c528fe2`):** six component groups in the
+  previous order/layout — Quake console, Terminal, Editor,
+  Spreadsheet, Launch panel, Settings — each exactly one short,
+  high-level sentence (no hotkeys info, no deep stack details such
+  as xterm.js/WebGL/Monaco/FortuneSheet/shell lists). Lead-in
+  “runs only as a quake console; no normal-window mode.” kept. An
+  intermediate four-long-bullet attempt was superseded by the latest
+  clarification. **Section order:** Hero → demo → Features →
+  **In motion** → **Screenshots** → Shortcuts → Platforms.
+  TRY IT lime tag/arrow, right-edge centered Console dock, plain
+  technical copy and quake default/only clarity retained.
+- **README (`44c1328`, `010cccc`):** LLM-built blockquote under the
+  hero screenshot — 90% of the app created using self-hosted LLM
+  models (70% Muse Glimmer 1.5, 20% Qwen4 35B) and 10% DeepSeek
+  v4.1 (1017 and 1214) via hosted API. Five centered shields.io
+  badges immediately below the lockup, before the italic pitch:
+  License MIT (→ `LICENSE`), platforms, Tauri 2, React 18,
+  LLM-built 90% self-hosted. No CI/build/release/download badge.
+- **User-owned README badge edits (retained, `ed5386e`, `85826d8`):**
+  platform badge label shortened to `Win_x64`; LLM badge restyled
+  to `Local_LLM-built` with `labelColor=C9F45A` (Tauri `logoColor`
+  fixed from a raw `#` fragment to `C9F45A`, stray `ede` line
+  removed) — the user explicitly said these were their changes and
+  to commit them.
+
+Commits: `44c1328`, `010cccc`, `c528fe2` (task-22 site),
+`ed5386e`, `85826d8`, plus this handover docs commit. Board
+#86/#18/#22 went In review → In progress (round-4 feedback comment
+on #22, task-23) → In review; no merge, close, or Done.
+
+Verification: QA (task-24) **PASS** at `85826d8` — headless Firefox
+162 + Selenium at true 1440×900: no auto-open through hero/demo/
+Features/In motion; first open y=2688 (titleTop 377); auto-hide
+y=4599; close on first 10 px scroll up, stays closed upward,
+reopens only on downward pass; manual stays (y=500/4500/back up),
+Esc returns focus to the trigger, dock open/close, no focus steal
+on auto-open; deep links `#shortcuts`/`#screenshots`/`#features`
+stay closed; six features × exactly one sentence, no hotkeys/deep
+stack; order as above; README blockquote/badges (5 × 200
+image/svg+xml, alt texts, no CI/release badge) and local links
+intact; TRY IT tag/arrow rects above the button, hidden <960 px;
+dock right=1440, centerY=450; demo renders FlexLayout (3 tabs);
+zero external resource loads; 42 local site refs and 15 external
+links all 200; no horizontal overflow 1440–500 (375 via the ≤959 px
+behaviour — Firefox headless minimum window 500 px); `npm test --
+--run` = 42 files / 612 tests green. No full Tauri build
+(docs/site-only); no app code changes.
+
+Worker performance report (round 4):
+- **s14-deepseek-site-r4** (task-22) — grade **A**: direction-aware
+  auto open/close, concise six-component features, section reorder,
+  thorough checks; QA passed first pass.
+- **s14-glimmer-docs4** (tasks 23, 26, 27, 28, 29, 24, 25) — grade
+  **A**: fast round-4 board/comments, README LLM note/badges, clean
+  handling of the user's badge edits (removed stray `ede`, fixed
+  raw `#`, retained `Local_LLM-built` label), thorough QA PASS,
+  accurate handover/push.
+- Old workers were not reused per user instruction (round-3 workers
+  `s14-glimmer-readme` stopped by user; `s14-glimmer-shots`/`clip2`/
+  `docs3` and `s14-deepseek-site` idle); no round-4 output from them.
+
+Lesson: fresh round-4 workers plus user-owned README badge edits
+converged cleanly; QA confirmed direction-aware auto behaviour and
+six one-sentence component features first pass.
+
+## 2026-12-31 — S14 round 3: auto-open moved lower, features to two bullets, plain technical copy, TRY IT label, right-edge Console dock; handed over, awaiting user acceptance
+
+User round-3 feedback 2026-12-31 on the reworked landing page: the
+auto-open scroll trigger was too early; feature descriptions were whole
+sections rather than a couple of bullets; and the site language was too
+marketing/sales-driven. Layout/order were liked and kept; quake-console
+default/only positioning was to be retained. Rework continued on
+`session/s14-readme-pages` after the `fff4947` handover; branch stays
+unmerged.
+
+- **Auto-open/hide:** auto-open no longer fires on the demo section. The
+  console now opens only after the “The product is the visual.” Screenshots
+  heading (`#screenshots-title`) has been on screen and its top reaches 42%
+  of the viewport height (after ≥24 px of scrolling); hero/demo/Features
+  never auto-open. Auto-hide retracts an auto-opened console when the
+  `#motion` (In motion) section top reaches the overlay bottom +24 px.
+  Manual opens (big button / Console dock) stay open; a manual close
+  disarms auto-open until the heading is back below the 42% line +48 px.
+  Measured at 1440×900: Chromium ≈1953 / ≈3795 (doc tops 2331 / 4431,
+  overlay 612 px, heading first seen ≈1431); Firefox/Selenium ≈1955 /
+  ≈3816 (doc tops 2333 / 4452) — threshold values are browser-dependent,
+  the 42% / overlay-bottom+24 formulas are what the code implements.
+  `site/README.md` and the demo hint quote the triggers in plain words.
+- **Features:** six groups, same order and layout, each now exactly two
+  concise bullets (no long paragraphs/sections). Facts still condensed
+  from the README; no “Quake mode” optional framing.
+- **Copy/tone:** hero, section ledes, feature bullets, demo hint,
+  shortcuts, platforms and footer rewritten to short, plain, technical,
+  developer-oriented copy — no marketing/sales fluff. The exact heading
+  “The product is the visual.” was kept; quake-console default/only
+  clarity retained.
+- **TRY IT:** a static, contrasting lime “TRY IT” tag with a decorative
+  arrow (`aria-hidden`, `pointer-events: none`, not interactive) now
+  points down-right at the big “Open the console” button, without covering
+  its label. Hidden with the demo at <960 px.
+- **Console dock:** moved from bottom-right to flush against the right
+  viewport border (`right: 0`), vertically centered (`top: 50%`,
+  translateY(-50%)), still above the overlay and hidden <960 px.
+  `site/LICENSE` and all prior rework work are intact.
+
+Commits: `e57386e` (task-17 site rework), `b0d0cb6` (comment/README-only
+threshold follow-up), plus this handover docs commit. Board #86/#18/#22
+went In review → In progress (round-3 feedback comment on #22, task-18)
+→ In review; no merge, close, or Done.
+
+Verification: QA (task-19) **PASS** at `e57386e` — headless Firefox
+162 + Selenium: no auto-open through hero/demo/features; opens at the
+42% Screenshots-heading line; auto-hide at the In motion / overlay-bottom+24
+line; manual stays, disarm/re-arm, Esc/Close focus return, no focus steal
+on auto-open; TRY IT tag/arrow rects with a 6 px gap above the button;
+dock `[1400, 400.6, 40×98.8]`, right=1440, centerY=450 at 1440×900 and at
+every scroll position tested; six feature groups × exactly two bullets;
+copy audit clean; 16 external links 200; no horizontal overflow
+1440–500 (375 verified previously by lead CDP); mobile <960 hides
+demo/dock; reduced motion checked statically plus DeepSeek dynamic
+checks; `npm test -- --run` = 42 files / 612 tests green. No full Tauri
+build (docs/site-only); no app code changes.
+
+Worker performance report (round 3):
+- **s14-deepseek-site** (tasks 17, 21) — grade **A**: precise
+  auto-open/copy/TRY IT/dock rework, thorough local checks; QA passed on
+  first pass; quick non-behavioral comment/README follow-up.
+- **s14-glimmer-docs3** (tasks 18, 19, 20) — grade **A**: fast round-3
+  board/comment setup, thorough QA report (PASS), and final
+  handover/push; fresh replacement worker, no rework.
+- **s14-glimmer-readme** — stopped by the user before round-3; not reused
+  per user instruction; no round-3 output.
+- **s14-glimmer-shots** — idle this round; no action.
+
+Lesson: replacing the stopped README glimmer with a fresh docs worker
+kept round-3 verification/handover on track; the site changes passed QA
+first pass.
+
+---
+## 2026-12-31 — S14 rework: drop-down FlexLayout console demo, quake positioning, new launcher→split clip; re-handed over, awaiting user acceptance
+
+User review 2026-12-31 rejected the first S14 handover's inline demo and deep
+feature copy. Rework continued on `session/s14-readme-pages` (the first
+handover at `acead1b` was not accepted; branch stays unmerged).
+
+- **Demo:** replaced the inline static stage with a fixed top quake-console
+  overlay that slides down from the top; the demo section + big Alt+` /
+  “Open the console” button remain and trigger it. The overlay mounts a real
+  flexlayout-react 0.7.15 + React 18 workspace (self-contained esbuild bundle
+  under `site/assets/demo/`, sources in `site/demo/`), with static
+  Terminal/Editor/Spreadsheet panes, tab drag/move, drag-to-split, splitter
+  resize, close and reset layout, plus a top-bar Launch panel
+  (Terminal/Editor/Spreadsheet cards + shell chips) supporting click-add and
+  drag-card-to-split. No page Alt+`/Ctrl+T shortcut; on-page buttons only.
+  Right-side fixed bottom-right Console dock toggles the demo at any scroll
+  position. Auto-open when `#demo` top reaches 62% of viewport (after ≥24 px
+  scroll); auto-hide when `#features` top reaches the overlay bottom +24 px;
+  re-arm at 62% +48 px. Manual opens stay, manual close disarms; reduced
+  motion is instant; mobile <960 px hides trigger/overlay/dock.
+- **Quake-console positioning:** the user asked to make clear FlexTerm is a
+  quake-style console exclusively and by default. Site and README now say so
+  (hero eyebrow/lede/callout “Quake console only… no normal-window
+  alternative”, first feature group “Quake console — A console, not a
+  window”, demo/dock/overlay labels “Console”, title/meta/OG updated); no
+  optional “Quake mode” wording remains.
+- **Features:** six groups rewritten as 2–4 bold-led bullets with 1–2
+  sentence descriptions; facts condensed from README; deep internals removed.
+- **New clip:** `docs/media/drag-drop.*` replaced (`ea62dc0`): 9.53 s silent
+  1600×1000 H.264/VP9 + GIF/poster; shows 2-pane Terminal|Editor → top-bar
+  Launch panel open → Spreadsheet card dragged to the Editor tabset's bottom
+  edge → split preview → final 3-pane layout (Terminal left, Editor above
+  Spreadsheet on the right). Not a tab drag. README/GIF caption and site
+  In-motion copy synced; media copies hash-identical.
+- **LICENSE:** the site now bundles `site/LICENSE` (byte-identical to root)
+  and the footer links to it locally, fixing the 404 from the main-only blob
+  URL.
+- **Site integrity:** self-contained bundle/third-party notices; 31/31 local
+  references 200; no external resource tags; anchors/links clean.
+
+Commits this rework (oldest → newest): `97fd041` site demo/dock/features,
+`85a5e47` quake-console positioning, `0ecc528` site README alignment,
+`046ccae` root README quake positioning, `ea62dc0` new launcher→split clip,
+`17a33ff` README clip caption/console alt, `24bf342` site clip sync,
+`d95fc52` site/LICENSE, plus this handover docs commit. Earlier round-1
+commits `783b647`…`acead1b` remain. Board #86/#18/#22 went In review →
+In progress (rework comments on #22/#18/#86) → In review; no merge/close/
+Done.
+
+Verification: lead QA (task-13, after the glimmer QA worker did not start)
+**PASS** after `d95fc52` — all external links 200; README local targets
+exist; 40 site local refs + 3 manifest icons 200; new clip frames verified
+(launcher panel → card drag → split preview → final split) and privacy-clean;
+CDP checks: button/dock/Esc/focus, auto-open/auto-hide/re-arm/manual stays,
+launcher open + click-add + launcher drag to split (tabsets 3→4), tab close
+and Reset, Alt+` no-op, reduced-motion instant, mobile <960 hidden and no
+overflow, widths 1440/1280/1024/960/768/375 with no page horizontal overflow;
+`npm test -- --run` = 42 files / 612 tests green. No full Tauri build
+(docs/site-only). Known notes: the new clip's Spreadsheet pane is empty;
+FlexLayout tab/splitter internals are pointer-driven; absolute OG/`og:url`
+and README GitHub links remain merge/host-dependent; the prior 960 px
+pre-scroll issue is gone.
+
+Worker performance report (round 2):
+- **s14-glimmer-readme** (tasks 11, 15, 12; task-13 attempt) — grade **B**:
+  accurate board comments, README quake-console positioning and clip
+  caption/alt; its first task-11 verification turn stalled ~30 min before
+  acting; QA was reassigned to the lead when it did not claim in time. No
+  rework in its delivered output.
+- **s14-glimmer-shots** (task-9 attempt; earlier tasks 2/4/6) — grade **F**
+  for the rework attempt: stalled unclaimed ~35 min with no recording and
+  was replaced; earlier stills/clip/QA work (round 1) remained solid (grade
+  B in the prior entry). Stood down cleanly when contacted.
+- **s14-glimmer-clip2** (task 9) — grade **A**: fresh replacement recorded a
+  clean, privacy-clean launcher-card → Editor-bottom-edge split clip,
+  verified the final tabset nesting and reported precisely; empty new
+  spreadsheet accepted by the lead.
+- **s14-deepseek-site** (tasks 3, 10, 16) — grade **A for rework**: polished
+  drop-down FlexLayout console/dock/features, accurate quake-console
+  default/only copy, clip sync and self-contained LICENSE fix; thorough
+  headless checks; no rework needed on its round-2 output.
+- **lead/handover integration:** glimmer workers stalled again at handover
+  (clip2 later failed with a provider 503), so the lead integrated the final
+  HANDOFF/PROGRESS entry and push after independent QA; this was the only
+  lead-authored integration beyond verification.
+
+Lesson: a fresh small-context glimmer replacement unblocked the stalled
+critical path; lead-level re-verification caught the one dead LICENSE link
+before handover.
+
+---
+## 2026-12-31 — S14 handover: README + static landing page (#18 #22, parent #86); handed over, awaiting user acceptance
+
+Branch `session/s14-readme-pages` (base `main` at `5d82be6`, prep commits
+`bda4ecd`/`df9fa99`). Six implementation commits plus this docs commit:
+`783b647` README, `95797a3` README fixes (quake rebindable; `Alt+`` double-backtick
+rendering), `1ed4f03` retaken screenshots, `e323980` drag-drop media,
+`666e5b8` README clip section, `f8a08f8` static landing page, then this
+handover docs commit. MIT `LICENSE` came with the prep, not this session.
+
+Deliverables: top-level `README.md` (light/dark Folded Prompt lockup,
+features, shortcuts, platforms, build-from-source, config, MIT/credits);
+7 curated, synthetic, privacy-clean screenshots in `docs/screenshots/`
+(01–07); 4 media files in `docs/media/` (`drag-drop.gif` 900×563 12 fps 9 s,
+`.mp4`, `.webm`, poster); static desktop-first landing page in `site/`
+(Alt+\` static demo, drag-drop video, relative OG paths). Board: #86/#18/#22
+moved In progress → In review; no merge, close, or Done yet.
+
+Verification: QA (task-6, independent) passed with no blocking defects —
+`npm test -- --run` 42 files / 612 tests green; README/site links and image
+paths checked; lead re-verified commits and the drag-drop clip. The dev app
+was launched under an isolated XDG config for the retaken screenshots and
+drag-drop clip (stopped afterwards; no app code changed); no full Tauri
+build for this docs/site-only change. No wiki update — board is the source
+of truth.
+
+Decisions: static site committed in this repo only; hosting, Pages
+extraction/deploy and absolute OG URLs deferred until after acceptance.
+No Download CTA (no GitHub releases/tags exist) and no CI badge (CI red at
+the Rust dependency-audit step, #83). Screenshots synthetic/privacy-clean;
+drag clip is a tab retile (Terminal tab into editor pane → two-pane
+workspace), not a three-pane split.
+
+Known gaps/notes: at exactly 960px the landing-page demo mock editor
+`<pre>` has ~5px internal horizontal scroll (page itself does not
+overflow; accepted as-is). First release, Tauri/OS icon set (#17 follow-up),
+and FlexTerm name-collision resolution remain open. Next: user acceptance
+→ merge `--no-ff` with `fixes #18 #22 #86`, close issues, Done, delete branch.
+
+Worker performance report (grades by lead):
+- **s14-glimmer-readme** (tasks 1, 5) — grade **B**: clean README and quick drag-drop follow-up; first pass needed lead correction for the quake-rebindability claim and malformed Alt+` Markdown spans. Lesson: render inline code and source-check shortcut claims before submitting.
+- **s14-glimmer-shots** (tasks 2, 4, 6) — grade **B**: delivered the final curated stills, a real drag-drop clip, and thorough independent QA; the initial stills needed lead guidance on prompt privacy, empty sheet data, narrow columns, meta copy and colour. Lesson: inspect privacy/content on the first raw frame and seed real sheet data before polishing.
+- **s14-deepseek-site** (task 3) — grade **B**: excellent first-pass landing page and very thorough self-audit; minor rework for the CI-red (#83) accuracy note and the documented 960px internal pre scroll. Lesson: one scope-focused design worker worked well; timebox overlarge browser-test matrices.
+- **s14-glimmer-shots** QA (task 6) — covered by its B above.
+
+---
+## 2026-12-30 — S14 prep: branch `session/s14-readme-pages`, parent #86, refined #18/#22, MIT LICENSE
+
+User asked to prepare the next session (S14) ahead of running it. Cut
+`session/s14-readme-pages` from `main` at `5d82be6`; no app code changed.
+Created umbrella issue **#86 "Public docs: README and landing page"**
+(documentation, Backlog, L) with #18 and #22 as native sub-issues;
+**#18 retitled "Create the README"** (README-only, M) and moved In progress
+→ Backlog; **#22 retitled "Build the static landing page (desktop-first)"**
+(M) and set `blocked_by` #18. Added **MIT `LICENSE`** (`Copyright (c) 2026
+chm-dev`). Board: #86 added, Backlog/L; #18/#22 Backlog/M.
+
+Decisions recorded in #86 and the wiki S14/Roadmap: the landing page is a
+static deliverable committed in this repo only — hosting, extraction to a
+separate branch, GitHub Pages and deploy details come after acceptance;
+desktop-first, mobile drops the fancy demo and heavier effects; screenshots
+are stale and must be retaken, attractive, with cropped feature shots and
+privacy-checked (wide full-screen captures are hard to display — hence the
+basic Alt+\` static demo); no Download CTA until a release exists; no README
+CI badge while #83 is red; brand kit `docs/icons/` is the source; #17 is
+Done; Tauri/OS icon set and first release stay out of scope.
+
+Docs: rewrote `HANDOFF.md` and the wiki (Home, Roadmap, Session-S14, status
+banners for S01/S02/S06, status notes for S15 #54). Wiki: S01/S02/S06 marked
+Done; S14 marked Next; removed the old Pages-source USER WORK gate. No
+README, landing page or screenshots yet; S14 implementation starts later.
+
+---
 ## 2026-12-30 — #17 logo final: Folded Prompt + Geist Sans (committed to `main`; `docs/icons/`)
 
 Explored four vector marks for FlexTerm: Prompt Tile, Tiled F, Folded

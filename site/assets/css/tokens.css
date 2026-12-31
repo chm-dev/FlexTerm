@@ -1,0 +1,83 @@
+/* FlexTerm brand tokens — final identity, 2026-12-30.
+   Colour and type values follow the app (src/scss/app.scss).
+   Radius/spacing values are landing-page guidance; the mark's geometry is fixed. */
+
+:root {
+  color-scheme: dark;
+
+  /* Ink surfaces */
+  --ft-ink-0: #080809;
+  --ft-ink-1: #0b0b0c;
+  --ft-ink-2: #101012;
+  --ft-ink-3: #151517;
+  --ft-ink-4: #1c1c1f;
+  --ft-ink-5: #252529;
+
+  /* Text */
+  --ft-text-primary: #ededf0;
+  --ft-text-secondary: #9b9ba3;
+  --ft-text-tertiary: #6d6d76;
+
+  /* Lime: live, selected, ready */
+  --ft-accent: #c9f45a;
+  --ft-accent-strong: #dcff77;
+  --ft-accent-soft: rgba(201, 244, 90, 0.10);
+  --ft-accent-border: rgba(201, 244, 90, 0.30);
+  --ft-accent-ink: #111603;
+
+  /* Blue: interactive, focused, terminal */
+  --ft-blue: #7aa2ff;
+  --ft-blue-strong: #9db9ff;
+  --ft-blue-soft: rgba(122, 162, 255, 0.10);
+  --ft-blue-border: rgba(122, 162, 255, 0.36);
+
+  /* Status and content accents */
+  --ft-danger: #ff8179;
+  --ft-warning: #e6b36a;
+  --ft-type-terminal: #7aa2ff;
+  --ft-type-editor: #e6b36a;
+  --ft-type-spreadsheet: #b497ff;
+
+  /* Edges */
+  --ft-line: #0f0f10;
+  --ft-rim: #252529;
+  --ft-hairline: rgba(255, 255, 255, 0.11);
+
+  /* Type — both families are already shipped by the app */
+  --ft-font-sans: "Geist Variable", "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --ft-font-mono: "Geist Mono Variable", "Geist Mono", "Cascadia Code", ui-monospace, monospace;
+  --ft-weight-regular: 400;
+  --ft-weight-medium: 500;
+  --ft-weight-semibold: 600;
+
+  /* Icon geometry (reference: 512-unit source) */
+  --ft-logo-tile: #151517;
+  --ft-logo-rim: linear-gradient(135deg, rgba(201, 244, 90, 0.62) 0%, rgba(237, 237, 240, 0.55) 50%, rgba(122, 162, 255, 0.78) 100%);
+  --ft-logo-tile-radius: 20.3%; /* 104 / 512 of the icon width */
+  --ft-logo-clearspace: 3.9%;   /* 20 / 512 of the icon width, minimum clear space */
+  --ft-logo-min-height: 16px;   /* full-colour mark */
+
+  /* Landing-page geometry */
+  --ft-radius-xs: 8px;
+  --ft-radius-sm: 10px;
+  --ft-radius-md: 16px;
+  --ft-radius-lg: 24px;
+  --ft-radius-xl: 28px;
+  --ft-radius-pill: 999px;
+
+  /* Landing-page spacing */
+  --ft-space-1: 4px;
+  --ft-space-2: 8px;
+  --ft-space-3: 12px;
+  --ft-space-4: 16px;
+  --ft-space-6: 24px;
+  --ft-space-8: 32px;
+  --ft-space-12: 48px;
+  --ft-space-16: 64px;
+
+  /* Landing-page surfaces */
+  --ft-canvas: var(--ft-ink-0);
+  --ft-surface: var(--ft-ink-2);
+  --ft-surface-raised: var(--ft-ink-3);
+  --ft-focus-ring: 0 0 0 2px var(--ft-ink-1), 0 0 0 4px var(--ft-blue);
+}

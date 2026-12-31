@@ -1,0 +1,430 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FlexTerm — a quake-style terminal console</title>
+  <meta name="description" content="FlexTerm is a quake console only — the default and only mode. A drop-down workspace with a terminal, a Monaco editor and a spreadsheet; no normal-window mode.">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0B0B0C">
+
+  <!-- Icons and manifest: relative paths so the folder deploys under any base path. -->
+  <link rel="icon" href="favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
+  <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+  <link rel="icon" type="image/png" sizes="48x48" href="favicon-48.png">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="manifest" href="site.webmanifest">
+
+  <!-- Social preview. og:image / twitter:image stay relative; a final host URL is deferred. -->
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="FlexTerm">
+  <meta property="og:title" content="FlexTerm — a quake-style terminal console">
+  <meta property="og:description" content="A quake console only — default and only mode. A drop-down workspace with a terminal, a Monaco editor and a spreadsheet; no normal-window mode.">
+  <meta property="og:image" content="og-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="The FlexTerm lockup on a dark background with a soft lime and blue glow.">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="FlexTerm — a quake-style terminal console">
+  <meta name="twitter:description" content="A quake console only — default and only mode. Drops from the top of the screen with a global Alt+` hotkey.">
+  <meta name="twitter:image" content="og-image.png">
+  <meta name="twitter:image:alt" content="The FlexTerm lockup on a dark background with a soft lime and blue glow.">
+
+  <link rel="preload" href="assets/fonts/geist-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/fonts/geist-mono-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="assets/css/tokens.css">
+  <link rel="stylesheet" href="assets/css/site.css">
+  <link rel="stylesheet" href="assets/demo/demo.css">
+  <noscript><style>.quake-trigger-wrap, .workspace-dock { display: none !important; }</style></noscript>
+</head>
+<body id="top">
+  <a class="skip-link" href="#main">Skip to main content</a>
+
+  <!-- Slide-down quake console. Fixed to the top of the viewport; retracted and
+       inert until the button, the Console dock or a downward scroll past the
+       Screenshots heading opens it. -->
+  <div class="quake-overlay" id="demo-overlay" role="dialog" aria-modal="false" aria-label="FlexTerm quake console demo" tabindex="-1" data-open="false" aria-hidden="true" inert>
+    <div class="quake-overlay-frame" id="demo-app"></div>
+  </div>
+
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="#top">
+        <img class="brand-lockup" src="assets/brand/flexterm-lockup-dark.svg" alt="FlexTerm" width="200" height="50">
+        <img class="brand-icon" src="assets/brand/flexterm-icon.svg" alt="FlexTerm" width="36" height="36">
+        <span class="visually-hidden"> — home</span>
+      </a>
+      <nav class="site-nav" aria-label="Primary">
+        <ul class="nav-list" role="list">
+          <li><a href="#features">Features</a></li>
+          <li><a href="#screenshots">Screenshots</a></li>
+          <li><a href="#shortcuts">Shortcuts</a></li>
+          <li><a href="#platforms">Platforms</a></li>
+        </ul>
+        <a class="nav-github" href="https://github.com/chm-dev/FlexTerm">
+          GitHub
+          <svg class="icon" width="13" height="13" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M5 11 11 5M6 5h5v5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- ============================== Hero ============================== -->
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="wrap hero-grid">
+        <div class="hero-copy">
+          <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>Quake console · Windows x64 &amp; Linux (X11)</p>
+          <h1 id="hero-title">A quake console for terminals, an editor and spreadsheets.</h1>
+          <p class="hero-lede">FlexTerm is a quake-style console: it drops from the top of the screen with a global <kbd>Alt+`</kbd> hotkey. Terminals, a Monaco editor and a spreadsheet share one tiled layout inside it.</p>
+          <div class="actions">
+            <a class="btn btn-primary" href="https://github.com/chm-dev/FlexTerm">
+              View on GitHub
+              <svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3 8h9.5M8.5 3.5 13 8l-4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </a>
+            <a class="btn btn-secondary" href="https://github.com/chm-dev/FlexTerm#readme">Read the README</a>
+          </div>
+          <p class="hero-position"><strong>Quake console only.</strong> Default and only mode — there is no normal-window mode.</p>
+          <ul class="hero-meta" role="list">
+            <li>MIT licensed</li>
+            <li>Windows x64 &amp; Linux (X11)</li>
+            <li>Build from source — no releases yet</li>
+          </ul>
+        </div>
+
+        <div class="hero-visual">
+          <div class="hero-ambient" aria-hidden="true">
+            <img src="assets/brand/flexterm-icon-ambient.svg" alt="" width="640" height="640">
+          </div>
+          <figure class="hero-figure">
+            <div class="hero-frame">
+              <div class="hero-frame-inner">
+                <img src="assets/screenshots/01-workspace.png" alt="FlexTerm quake console: a terminal, a code editor and a spreadsheet tiled side by side" width="1600" height="1000" fetchpriority="high" decoding="async">
+              </div>
+            </div>
+            <figcaption><span class="prompt-orn" aria-hidden="true">&gt;_</span> Terminal, editor and spreadsheet tiled in one drop-down console.</figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <!-- =========================== Quake demo ============================ -->
+    <section class="quake" id="demo" aria-labelledby="demo-title">
+      <div class="wrap">
+        <div class="quake-intro">
+          <div class="quake-copy">
+            <p class="eyebrow"><span class="eyebrow-dot eyebrow-dot--blue" aria-hidden="true"></span>Interactive demo</p>
+            <h2 id="demo-title">Quake console demo</h2>
+            <p>In the app, the global <kbd>Alt+`</kbd> hotkey shows or hides the console. This page is a FlexLayout demo: a drop-down overlay with static Terminal, Editor and Spreadsheet content. Drag tabs, split panes, resize the gutters, or use Launch in the top bar.</p>
+          </div>
+
+          <div class="quake-trigger-wrap">
+            <p class="try-it">
+              <span class="try-it-tag">TRY IT</span>
+              <svg class="try-it-arrow" viewBox="0 0 72 36" width="72" height="36" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 5c22-2 42 5 58 22"/><path d="M50 25l13 3-3-13"/></svg>
+            </p>
+            <button class="key-trigger" id="demo-trigger" type="button" aria-expanded="false" aria-controls="demo-overlay" aria-describedby="demo-hint">
+              <span class="key-trigger-kbd" aria-hidden="true">
+                <kbd class="keycap keycap-mod">Alt</kbd>
+                <span class="key-plus">+</span>
+                <kbd class="keycap keycap-grave">`</kbd>
+              </span>
+              <span class="key-trigger-text">
+                <span class="key-trigger-title" id="demo-trigger-label">Open the console</span>
+                <span class="key-trigger-sub" aria-hidden="true">Static FlexLayout reproduction · no app required</span>
+                <span class="visually-hidden"> — FlexTerm quake console demo</span>
+              </span>
+            </button>
+            <p class="quake-hint" id="demo-hint">The app's global <kbd>Alt+`</kbd> hotkey shows or hides the console; the button and the Console dock on the right are page-only stand-ins. On wide screens, the demo opens on a downward scroll once the Screenshots heading reaches about 42% of the viewport height, closes when you scroll back up, and hides again once the Shortcuts section reaches the bottom of the overlay.</p>
+          </div>
+          <p class="quake-mobile-note">The interactive demo needs a wider screen. <a href="#shortcuts">Shortcuts</a> are listed below; the console is shown at the top of this page.</p>
+          <noscript><p class="quake-noscript">JavaScript is off, so the interactive quake console cannot open. <a href="#shortcuts">Shortcuts</a> are listed in the shortcuts section.</p></noscript>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================ Features ============================ -->
+    <section class="section features" id="features" aria-labelledby="features-title">
+      <div class="wrap">
+        <header class="section-head">
+          <h2 id="features-title">Features</h2>
+          <p class="section-lede">FlexTerm runs only as a quake console; there is no normal-window mode.</p>
+        </header>
+
+        <ul class="feature-grid" role="list">
+          <li class="feature">
+            <h3 class="feature-title"><span class="feature-dot feature-dot--lime" aria-hidden="true"></span>Quake console</h3>
+            <p class="feature-text">Drop-down console, the default and only mode; drag tabs and launcher cards to tile the workspace.</p>
+          </li>
+          <li class="feature">
+            <h3 class="feature-title"><span class="feature-dot feature-dot--blue" aria-hidden="true"></span>Terminal</h3>
+            <p class="feature-text">Terminal sessions in the tiled workspace.</p>
+          </li>
+          <li class="feature">
+            <h3 class="feature-title"><span class="feature-dot feature-dot--amber" aria-hidden="true"></span>Editor</h3>
+            <p class="feature-text">Code and text editing in the tiled workspace.</p>
+          </li>
+          <li class="feature">
+            <h3 class="feature-title"><span class="feature-dot feature-dot--violet" aria-hidden="true"></span>Spreadsheet</h3>
+            <p class="feature-text">A spreadsheet grid for quick calculations.</p>
+          </li>
+          <li class="feature">
+            <h3 class="feature-title"><span class="feature-dot feature-dot--blue" aria-hidden="true"></span>Launch panel</h3>
+            <p class="feature-text">Launches terminals, editors and spreadsheets into the tiled workspace.</p>
+          </li>
+          <li class="feature">
+            <h3 class="feature-title"><span class="feature-dot feature-dot--paper" aria-hidden="true"></span>Settings</h3>
+            <p class="feature-text">Themes, fonts, shells, layouts and shortcuts.</p>
+          </li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- ============================ In motion ========================== -->
+    <section class="section motion" id="motion" aria-labelledby="motion-title">
+      <div class="wrap">
+        <header class="section-head">
+          <p class="eyebrow"><span class="eyebrow-dot eyebrow-dot--blue" aria-hidden="true"></span>In motion</p>
+          <h2 id="motion-title">Drag a launcher card to split a pane.</h2>
+          <p class="section-lede">A 9.5-second silent recording from the app: the top-bar Launch panel is open and the Spreadsheet card is dragged to the bottom edge of the Editor tabset. On drop, Editor stays above a new Spreadsheet pane on the right; Terminal stays on the left.</p>
+        </header>
+
+        <div class="motion-grid">
+          <figure class="motion-figure">
+            <div class="shot-frame motion-frame">
+              <video class="motion-video" id="motion-video" width="1600" height="1000" autoplay loop muted playsinline preload="metadata" poster="assets/media/drag-drop-poster.png" aria-label="Silent screen recording: the Spreadsheet launcher card is dragged from the top-bar Launch panel to the bottom edge of the Editor tabset, splitting it so Editor sits above a new Spreadsheet pane while Terminal stays on the left." aria-describedby="motion-caption">
+                <source src="assets/media/drag-drop.mp4" type="video/mp4">
+                <source src="assets/media/drag-drop.webm" type="video/webm">
+                <a href="assets/media/drag-drop.gif">Watch the clip as a GIF</a>.
+              </video>
+            </div>
+            <figcaption id="motion-caption"><strong>Launcher drag.</strong> <span>The Spreadsheet card is dragged from the top-bar Launch panel to the bottom edge of the Editor tabset. On drop, Editor is above Spreadsheet on the right and Terminal stays on the left.</span></figcaption>
+          </figure>
+
+          <div class="motion-side">
+            <div class="motion-controls">
+              <button class="btn btn-secondary motion-toggle" id="motion-toggle" type="button" aria-controls="motion-video" aria-describedby="motion-caption">Pause clip</button>
+              <span class="motion-meta">Silent · 9.5 seconds · loops</span>
+            </div>
+            <ul class="motion-points" role="list">
+              <li>
+                <h3>Drag from Launch, drop to split</h3>
+                <p>Drag Terminal, Editor, Spreadsheet or a shell chip from the top-bar Launch panel onto a pane edge; it opens as a new split pane there.</p>
+              </li>
+              <li>
+                <h3>Tabs, gutters and splits</h3>
+                <p>Drag tabs to rearrange them, drag the gutters between panes to resize them, or split a terminal with <kbd>Ctrl+Shift+D</kbd>.</p>
+              </li>
+              <li>
+                <h3>Move without the mouse</h3>
+                <p><kbd>Ctrl+Tab</kbd> and <kbd>Ctrl+Shift+Tab</kbd> cycle tabs; <kbd>Alt+←</kbd> and <kbd>Alt+→</kbd> move focus between panes.</p>
+              </li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =========================== Screenshots ========================== -->
+    <section class="section showcase" id="screenshots" aria-labelledby="screenshots-title">
+      <div class="wrap">
+        <header class="section-head">
+          <p class="eyebrow"><span class="eyebrow-dot eyebrow-dot--blue" aria-hidden="true"></span>Screenshots</p>
+          <h2 id="screenshots-title">The product is the visual.</h2>
+          <p class="section-lede">All screenshots are from the app. The workspace is at the top of this page.</p>
+        </header>
+
+        <div class="gallery">
+          <figure class="shot shot--launch">
+            <div class="shot-frame">
+              <img src="assets/screenshots/02-launch-panel.png" alt="Launch panel (Ctrl+T) listing terminals, shells, editor, and spreadsheet" width="1440" height="600" loading="lazy" decoding="async">
+            </div>
+            <figcaption><strong>Launch panel</strong><span><kbd>Ctrl+T</kbd> — one entry per detected shell, plus editor and spreadsheet.</span></figcaption>
+          </figure>
+
+          <figure class="shot shot--palette">
+            <div class="shot-frame">
+              <img src="assets/screenshots/03-command-palette.png" alt="Command palette (Ctrl+Shift+P) listing available actions" width="1120" height="620" loading="lazy" decoding="async">
+            </div>
+            <figcaption><strong>Command palette</strong><span><kbd>Ctrl+Shift+P</kbd> — search commands and tabs; run without the mouse.</span></figcaption>
+          </figure>
+
+          <figure class="shot shot--terminal">
+            <div class="shot-frame">
+              <img src="assets/screenshots/04-terminal.png" alt="Terminal pane showing shell output and prompt" width="672" height="770" loading="lazy" decoding="async">
+            </div>
+            <figcaption><strong>Terminal</strong><span>xterm.js output with search, links and themes.</span></figcaption>
+          </figure>
+
+          <figure class="shot shot--editor">
+            <div class="shot-frame">
+              <img src="assets/screenshots/05-editor.png" alt="Editor pane with code and syntax highlighting" width="924" height="540" loading="lazy" decoding="async">
+            </div>
+            <figcaption><strong>Editor</strong><span>Monaco, syntax highlighting and an optional minimap.</span></figcaption>
+          </figure>
+
+          <figure class="shot shot--sheet">
+            <div class="shot-frame">
+              <img src="assets/screenshots/06-spreadsheet.png" alt="Spreadsheet pane with a grid and formatting toolbar" width="924" height="470" loading="lazy" decoding="async">
+            </div>
+            <figcaption><strong>Spreadsheet</strong><span>A FortuneSheet grid for quick calculations.</span></figcaption>
+          </figure>
+
+          <figure class="shot shot--settings">
+            <div class="shot-frame">
+              <img src="assets/screenshots/07-settings.png" alt="Settings dialog with appearance, shells, and shortcut options" width="960" height="740" loading="lazy" decoding="async">
+            </div>
+            <figcaption><strong>Settings</strong><span>Appearance, shells, custom profiles, layout presets and shortcut remapping.</span></figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================ Shortcuts =========================== -->
+    <section class="section shortcuts" id="shortcuts" aria-labelledby="shortcuts-title">
+      <div class="wrap shortcuts-grid">
+        <div class="shortcuts-copy">
+          <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>Shortcuts</p>
+          <h2 id="shortcuts-title">Keyboard shortcuts</h2>
+          <p>These are the defaults. Every shortcut, including the global console toggle, can be rebound in Settings. The console toggle is a global hotkey and works while other apps are focused.</p>
+          <p class="callout"><span class="callout-mark" aria-hidden="true"></span><span><kbd>Alt+`</kbd> is registered as a global hotkey. If your window manager or desktop already uses it, remap the console toggle in Settings.</span></p>
+          <p class="shortcuts-note">While the launch panel has focus, single unmodified keys work: <kbd>T</kbd> new terminal, <kbd>E</kbd> new editor, <kbd>S</kbd> new spreadsheet, <kbd>D</kbd> split, <kbd>O</kbd> settings, <kbd>P</kbd> command palette.</p>
+        </div>
+
+        <div class="shortcuts-table-wrap">
+          <table class="shortcuts-table">
+            <caption class="visually-hidden">Default FlexTerm keyboard shortcuts</caption>
+            <thead>
+              <tr>
+                <th scope="col">Action</th>
+                <th scope="col">Default</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><th scope="row">Toggle quake console (global)</th><td><kbd>Alt+`</kbd></td></tr>
+              <tr><th scope="row">Toggle launch panel</th><td><kbd>Ctrl+T</kbd></td></tr>
+              <tr><th scope="row">Open command palette</th><td><kbd>Ctrl+Shift+P</kbd></td></tr>
+              <tr><th scope="row">Open settings</th><td><kbd>Ctrl+,</kbd></td></tr>
+              <tr><th scope="row">Split terminal</th><td><kbd>Ctrl+Shift+D</kbd></td></tr>
+              <tr><th scope="row">Terminal search</th><td><kbd>Ctrl+F</kbd></td></tr>
+              <tr><th scope="row">Close tab</th><td><kbd>Ctrl+W</kbd></td></tr>
+              <tr><th scope="row">Focus next component</th><td><kbd>Alt+→</kbd></td></tr>
+              <tr><th scope="row">Focus previous component</th><td><kbd>Alt+←</kbd></td></tr>
+              <tr><th scope="row">Next tab</th><td><kbd>Ctrl+Tab</kbd></td></tr>
+              <tr><th scope="row">Previous tab</th><td><kbd>Ctrl+Shift+Tab</kbd></td></tr>
+              <tr><th scope="row">Copy selection</th><td><kbd>Ctrl+Shift+C</kbd></td></tr>
+              <tr><th scope="row">Paste</th><td><kbd>Ctrl+V</kbd></td></tr>
+              <tr><th scope="row">Increase console height</th><td><kbd>Ctrl+Alt+↓</kbd></td></tr>
+              <tr><th scope="row">Decrease console height</th><td><kbd>Ctrl+Alt+↑</kbd></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================ Platforms ========================== -->
+    <section class="section platforms" id="platforms" aria-labelledby="platforms-title">
+      <div class="wrap">
+        <header class="section-head">
+          <p class="eyebrow"><span class="eyebrow-dot eyebrow-dot--blue" aria-hidden="true"></span>Platforms &amp; install</p>
+          <h2 id="platforms-title">Windows and Linux</h2>
+          <p class="section-lede">There are no GitHub releases yet. Build FlexTerm on the platform you will run it on; the supported targets are below.</p>
+        </header>
+
+        <div class="platforms-grid">
+          <ul class="platform-list" role="list">
+            <li class="platform">
+              <span class="platform-name">Windows x64</span>
+              <span class="platform-status platform-status--yes"><span class="status-dot" aria-hidden="true"></span>Supported</span>
+              <span class="platform-note">NSIS installer, built with <code>npm run build</code>.</span>
+            </li>
+            <li class="platform">
+              <span class="platform-name">Linux (X11)</span>
+              <span class="platform-status platform-status--yes"><span class="status-dot" aria-hidden="true"></span>Supported</span>
+              <span class="platform-note"><code>.deb</code> and AppImage bundles. Linux bundles built by CI require glibc ≥ 2.39.</span>
+            </li>
+            <li class="platform">
+              <span class="platform-name">Linux (Wayland)</span>
+              <span class="platform-status platform-status--no">Not supported</span>
+              <span class="platform-note">FlexTerm refuses to start in a Wayland session; use an X11 session.</span>
+            </li>
+            <li class="platform">
+              <span class="platform-name">macOS</span>
+              <span class="platform-status platform-status--no">Not supported</span>
+              <span class="platform-note">Windows and Linux only.</span>
+            </li>
+          </ul>
+
+          <div class="build">
+            <p class="build-meta"><span>Requirements</span> Node.js 24 and npm · Rust 1.95 or newer</p>
+<pre class="codeblock" tabindex="0" aria-label="Build commands from the repository root"><code>npm ci
+npm run dev              # development build with hot reload
+npm run build            # full release build + .deb/AppImage or NSIS
+npm run build:unpackaged # release binary without bundling</code></pre>
+            <p>Linux build dependencies, packaging and install notes live in <a href="https://github.com/chm-dev/FlexTerm/blob/main/docs/linux.md">docs/linux.md</a>; the CI matrix and artifacts are in <a href="https://github.com/chm-dev/FlexTerm/blob/main/docs/ci.md">docs/ci.md</a>.</p>
+            <p>CI runs the same test and build commands on Windows and Linux and uploads installers as workflow artifacts. It is currently red at the Rust dependency-audit step (<a href="https://github.com/chm-dev/FlexTerm/issues/83">issue #83</a>), so treat workflow artifacts as build output, not releases — see <a href="https://github.com/chm-dev/FlexTerm/blob/main/docs/ci.md">docs/ci.md</a> for the current status.</p>
+            <div class="build-actions">
+              <a class="btn btn-secondary" href="https://github.com/chm-dev/FlexTerm#install">Read the build steps</a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-top">
+      <div class="footer-brand">
+        <a class="brand" href="#top">
+          <img class="brand-lockup" src="assets/brand/flexterm-lockup-dark.svg" alt="FlexTerm" width="200" height="50">
+          <span class="visually-hidden"> — back to top</span>
+        </a>
+        <p>A quake-style console for terminals, an editor and spreadsheets, tiled side by side.</p>
+        <p class="footer-license">MIT License · © 2026 chm-dev</p>
+      </div>
+
+      <nav class="footer-nav" aria-label="Footer">
+        <div class="footer-col">
+          <h2>Project</h2>
+          <ul role="list">
+            <li><a href="https://github.com/chm-dev/FlexTerm">GitHub repository</a></li>
+            <li><a href="https://github.com/chm-dev/FlexTerm#readme">README</a></li>
+            <li><a href="LICENSE">MIT License</a></li>
+            <li><a href="https://github.com/users/chm-dev/projects/3">Project board</a></li>
+          </ul>
+        </div>
+        <div class="footer-col">
+          <h2>Documentation</h2>
+          <ul role="list">
+            <li><a href="https://github.com/chm-dev/FlexTerm/blob/main/docs/linux.md">Linux packaging</a></li>
+            <li><a href="https://github.com/chm-dev/FlexTerm/blob/main/docs/ci.md">CI and artifacts</a></li>
+            <li><a href="https://github.com/chm-dev/FlexTerm/blob/main/docs/icons/design-language.md">Design language</a></li>
+            <li><a href="https://github.com/chm-dev/FlexTerm#default-shortcuts">README shortcuts</a></li>
+          </ul>
+        </div>
+      </nav>
+    </div>
+
+    <div class="wrap footer-credits">
+      <h2>Credits</h2>
+      <p>Type in <strong>Geist</strong> and <strong>Geist Mono</strong> under the <a href="https://fonts.google.com/specimen/Geist">SIL Open Font License 1.1</a>. Built with <a href="https://github.com/xtermjs/xterm.js">xterm.js</a>, <a href="https://github.com/microsoft/monaco-editor">Monaco Editor</a>, <a href="https://github.com/tauri-apps/tauri">Tauri</a>, <a href="https://github.com/facebook/react">React</a> and <a href="https://lucide.dev">Lucide</a> icons, plus FortuneSheet and FlexLayout. Brand kit: <a href="https://github.com/chm-dev/FlexTerm/blob/main/docs/icons/design-language.md">Folded Prompt</a>.</p>
+    </div>
+
+    <div class="wrap footer-bottom">
+      <p>Static page · no analytics, no cookies, no external requests.</p>
+      <a href="#top">Back to top <span aria-hidden="true">↑</span></a>
+    </div>
+  </footer>
+
+  <button class="workspace-dock" id="workspace-dock" type="button" aria-expanded="false" aria-controls="demo-overlay" aria-label="Open the quake console">
+    <span class="dock-icon" aria-hidden="true">
+      <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M3.5 6 8 10.5 12.5 6"/></svg>
+    </span>
+    <span class="dock-label" aria-hidden="true">Console</span>
+  </button>
+
+  <script src="assets/demo/demo.js" defer></script>
+  <script src="assets/js/site.js" defer></script>
+</body>
+</html>

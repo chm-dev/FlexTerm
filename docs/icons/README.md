@@ -13,8 +13,9 @@ and web exports are the usable kit; rejected and alternative material is in
 - **Words and values:** [design language](design-language.md) · [tokens.css](tokens.css) · [tokens.json](tokens.json)
 - **Web icons:** [favicon](exports/favicon.ico), [PWA icons](exports/icon-192.png), [OG image](exports/og-image.png), [manifest](exports/site.webmanifest)
 
-The kit is committed to `main`; nothing is wired into the Tauri app icons
-or a top-level README yet.
+The top-level README and the static landing page (S14, branch
+`session/s14-readme-pages`) use the kit and lockups; the Tauri/OS icon set
+remains a follow-up.
 
 ## The final identity
 
@@ -157,9 +158,10 @@ Local evidence: [app.scss](../../src/scss/app.scss#L24-L35),
 
 1. Generate the Tauri/OS icon set from
    [flexterm-icon.svg](flexterm-icon.svg) and replace the old cyan icon.
-2. Build the top-level README and the landing page using
+2. ~~Build the top-level README (#18) and the static landing page (#22) using
    [design-language.md](design-language.md), the lockups and
-   [exports/](exports/).
+   [exports/](exports/)~~ — done in S14 (#86), handed over on branch
+   `session/s14-readme-pages`, awaiting user acceptance.
 3. Resolve the FlexTerm name collision before public distribution.
 
 Issue #17 is closed and its project item is Done.
