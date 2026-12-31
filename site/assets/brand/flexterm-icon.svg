@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-labelledby="title desc">
+  <title id="title">FlexTerm icon</title>
+  <desc id="desc">A lifted ink terminal page with a fine lime-to-blue rim, a folded top-right corner, a light prompt and a blue cursor.</desc>
+  <defs>
+    <clipPath id="page-clip">
+      <path d="M144 56 H344 L464 176 V368 A104 104 0 0 1 360 472 H152 A104 104 0 0 1 48 368 V152 A104 104 0 0 1 144 56 Z"/>
+    </clipPath>
+    <linearGradient id="rim-gradient" x1="48" y1="56" x2="464" y2="472" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#C9F45A" stop-opacity="0.62"/>
+      <stop offset="0.5" stop-color="#EDEDF0" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#7AA2FF" stop-opacity="0.78"/>
+    </linearGradient>
+  </defs>
+  <path d="M144 56 H344 L464 176 V368 A104 104 0 0 1 360 472 H152 A104 104 0 0 1 48 368 V152 A104 104 0 0 1 144 56 Z" fill="#151517"/>
+  <g clip-path="url(#page-clip)">
+    <path d="M144 56 H344 L464 176 V368 A104 104 0 0 1 360 472 H152 A104 104 0 0 1 48 368 V152 A104 104 0 0 1 144 56 Z" fill="none" stroke="url(#rim-gradient)" stroke-width="24"/>
+  </g>
+  <path d="M344 56 L464 176 H384 A40 40 0 0 1 344 136 Z" fill="#C9F45A"/>
+  <path d="M120 172 L244 256 L120 340" fill="none" stroke="#EDEDF0" stroke-width="62" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="274" y="308" width="106" height="64" rx="26" fill="#7AA2FF"/>
+</svg>
