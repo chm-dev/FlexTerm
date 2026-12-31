@@ -42,7 +42,8 @@
   <a class="skip-link" href="#main">Skip to main content</a>
 
   <!-- Slide-down quake console. Fixed to the top of the viewport; retracted and
-       inert until the button, the Console dock or the Screenshots-triggered scroll opens it. -->
+       inert until the button, the Console dock or a downward scroll past the
+       Screenshots heading opens it. -->
   <div class="quake-overlay" id="demo-overlay" role="dialog" aria-modal="false" aria-label="FlexTerm quake console demo" tabindex="-1" data-open="false" aria-hidden="true" inert>
     <div class="quake-overlay-frame" id="demo-app"></div>
   </div>
@@ -135,7 +136,7 @@
                 <span class="visually-hidden"> — FlexTerm quake console demo</span>
               </span>
             </button>
-            <p class="quake-hint" id="demo-hint">The app's global <kbd>Alt+`</kbd> hotkey shows or hides the console; the button and the Console dock on the right are page-only stand-ins. On wide screens, the demo opens automatically when the Screenshots heading reaches about 42% of the viewport height, and closes when the In motion section reaches the bottom of the overlay.</p>
+            <p class="quake-hint" id="demo-hint">The app's global <kbd>Alt+`</kbd> hotkey shows or hides the console; the button and the Console dock on the right are page-only stand-ins. On wide screens, the demo opens on a downward scroll once the Screenshots heading reaches about 42% of the viewport height, closes when you scroll back up, and hides again once the Shortcuts section reaches the bottom of the overlay.</p>
           </div>
           <p class="quake-mobile-note">The interactive demo needs a wider screen. <a href="#shortcuts">Shortcuts</a> are listed below; the console is shown at the top of this page.</p>
           <noscript><p class="quake-noscript">JavaScript is off, so the interactive quake console cannot open. <a href="#shortcuts">Shortcuts</a> are listed in the shortcuts section.</p></noscript>
@@ -148,53 +149,80 @@
       <div class="wrap">
         <header class="section-head">
           <h2 id="features-title">Features</h2>
-          <p class="section-lede">FlexTerm runs only as a quake console; there is no normal-window mode. Below are the workspace, its components, launching and settings.</p>
+          <p class="section-lede">FlexTerm runs only as a quake console; there is no normal-window mode.</p>
         </header>
 
         <ul class="feature-grid" role="list">
-          <li class="feature feature--workspace">
+          <li class="feature">
             <h3 class="feature-title"><span class="feature-dot feature-dot--lime" aria-hidden="true"></span>Quake console</h3>
-            <ul class="feature-list" role="list">
-              <li><strong>Quake console only.</strong> FlexTerm runs only as a quake console: the global <kbd>Alt+`</kbd> hotkey shows or hides it, and it drops from the top of the screen. There is no normal-window mode; <kbd>Ctrl+Alt+↓</kbd> / <kbd>Ctrl+Alt+↑</kbd> resize it.</li>
-              <li><strong>Tiled layout.</strong> Drag terminals, editors and spreadsheets into split panes, or split with <kbd>Ctrl+Shift+D</kbd>. Cycle tabs with <kbd>Ctrl+Tab</kbd> / <kbd>Ctrl+Shift+Tab</kbd>; move between panes with <kbd>Alt+←</kbd> / <kbd>Alt+→</kbd>.</li>
-            </ul>
+            <p class="feature-text">Drop-down console, the default and only mode; drag tabs and launcher cards to tile the workspace.</p>
           </li>
-          <li class="feature feature--terminals">
+          <li class="feature">
             <h3 class="feature-title"><span class="feature-dot feature-dot--blue" aria-hidden="true"></span>Terminal</h3>
-            <ul class="feature-list" role="list">
-              <li><strong>Terminal emulation.</strong> xterm.js with WebGL rendering in release builds, search (<kbd>Ctrl+F</kbd>), clickable web links and colour themes.</li>
-              <li><strong>Shells and history.</strong> Detected per platform: Command Prompt, PowerShell, Windows PowerShell and WSL on Windows; bash, zsh, fish and sh on Linux. Scrollback can be saved and restored later.</li>
-            </ul>
+            <p class="feature-text">Terminal sessions in the tiled workspace.</p>
           </li>
-          <li class="feature feature--editor">
+          <li class="feature">
             <h3 class="feature-title"><span class="feature-dot feature-dot--amber" aria-hidden="true"></span>Editor</h3>
-            <ul class="feature-list" role="list">
-              <li><strong>Monaco Editor.</strong> Syntax highlighting and an optional minimap.</li>
-              <li><strong>In the layout.</strong> Tile an editor beside a terminal or spreadsheet; it is another pane in the same layout.</li>
-            </ul>
+            <p class="feature-text">Code and text editing in the tiled workspace.</p>
           </li>
-          <li class="feature feature--spreadsheet">
+          <li class="feature">
             <h3 class="feature-title"><span class="feature-dot feature-dot--violet" aria-hidden="true"></span>Spreadsheet</h3>
-            <ul class="feature-list" role="list">
-              <li><strong>FortuneSheet.</strong> A spreadsheet grid for quick calculations inside the workspace.</li>
-              <li><strong>Launching.</strong> Open a spreadsheet from the launch panel and drag it into a split.</li>
-            </ul>
+            <p class="feature-text">A spreadsheet grid for quick calculations.</p>
           </li>
-          <li class="feature feature--launch">
+          <li class="feature">
             <h3 class="feature-title"><span class="feature-dot feature-dot--blue" aria-hidden="true"></span>Launch panel</h3>
-            <ul class="feature-list" role="list">
-              <li><strong>Launch panel.</strong> <kbd>Ctrl+T</kbd> opens a panel for terminals (one entry per detected shell), editors and spreadsheets. With the panel focused, <kbd>T</kbd>, <kbd>E</kbd>, <kbd>S</kbd>, <kbd>D</kbd>, <kbd>O</kbd> and <kbd>P</kbd> select terminal, editor, spreadsheet, split, settings and palette.</li>
-              <li><strong>Command palette.</strong> <kbd>Ctrl+Shift+P</kbd> runs actions without the mouse.</li>
-            </ul>
+            <p class="feature-text">Launches terminals, editors and spreadsheets into the tiled workspace.</p>
           </li>
-          <li class="feature feature--settings">
+          <li class="feature">
             <h3 class="feature-title"><span class="feature-dot feature-dot--paper" aria-hidden="true"></span>Settings</h3>
-            <ul class="feature-list" role="list">
-              <li><strong>Appearance and shells.</strong> Themes, font size, console edge/height, and which shells are enabled or the default.</li>
-              <li><strong>Profiles, layouts and shortcuts.</strong> Add custom shell profiles, save and apply named layout presets, optionally name terminal tabs from their current folder, and remap any shortcut.</li>
-            </ul>
+            <p class="feature-text">Themes, fonts, shells, layouts and shortcuts.</p>
           </li>
         </ul>
+      </div>
+    </section>
+
+    <!-- ============================ In motion ========================== -->
+    <section class="section motion" id="motion" aria-labelledby="motion-title">
+      <div class="wrap">
+        <header class="section-head">
+          <p class="eyebrow"><span class="eyebrow-dot eyebrow-dot--blue" aria-hidden="true"></span>In motion</p>
+          <h2 id="motion-title">Drag a launcher card to split a pane.</h2>
+          <p class="section-lede">A 9.5-second silent recording from the app: the top-bar Launch panel is open and the Spreadsheet card is dragged to the bottom edge of the Editor tabset. On drop, Editor stays above a new Spreadsheet pane on the right; Terminal stays on the left.</p>
+        </header>
+
+        <div class="motion-grid">
+          <figure class="motion-figure">
+            <div class="shot-frame motion-frame">
+              <video class="motion-video" id="motion-video" width="1600" height="1000" autoplay loop muted playsinline preload="metadata" poster="assets/media/drag-drop-poster.png" aria-label="Silent screen recording: the Spreadsheet launcher card is dragged from the top-bar Launch panel to the bottom edge of the Editor tabset, splitting it so Editor sits above a new Spreadsheet pane while Terminal stays on the left." aria-describedby="motion-caption">
+                <source src="assets/media/drag-drop.mp4" type="video/mp4">
+                <source src="assets/media/drag-drop.webm" type="video/webm">
+                <a href="assets/media/drag-drop.gif">Watch the clip as a GIF</a>.
+              </video>
+            </div>
+            <figcaption id="motion-caption"><strong>Launcher drag.</strong> <span>The Spreadsheet card is dragged from the top-bar Launch panel to the bottom edge of the Editor tabset. On drop, Editor is above Spreadsheet on the right and Terminal stays on the left.</span></figcaption>
+          </figure>
+
+          <div class="motion-side">
+            <div class="motion-controls">
+              <button class="btn btn-secondary motion-toggle" id="motion-toggle" type="button" aria-controls="motion-video" aria-describedby="motion-caption">Pause clip</button>
+              <span class="motion-meta">Silent · 9.5 seconds · loops</span>
+            </div>
+            <ul class="motion-points" role="list">
+              <li>
+                <h3>Drag from Launch, drop to split</h3>
+                <p>Drag Terminal, Editor, Spreadsheet or a shell chip from the top-bar Launch panel onto a pane edge; it opens as a new split pane there.</p>
+              </li>
+              <li>
+                <h3>Tabs, gutters and splits</h3>
+                <p>Drag tabs to rearrange them, drag the gutters between panes to resize them, or split a terminal with <kbd>Ctrl+Shift+D</kbd>.</p>
+              </li>
+              <li>
+                <h3>Move without the mouse</h3>
+                <p><kbd>Ctrl+Tab</kbd> and <kbd>Ctrl+Shift+Tab</kbd> cycle tabs; <kbd>Alt+←</kbd> and <kbd>Alt+→</kbd> move focus between panes.</p>
+              </li>
+            </ul>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -249,51 +277,6 @@
             </div>
             <figcaption><strong>Settings</strong><span>Appearance, shells, custom profiles, layout presets and shortcut remapping.</span></figcaption>
           </figure>
-        </div>
-      </div>
-    </section>
-
-    <!-- ============================ In motion ========================== -->
-    <section class="section motion" id="motion" aria-labelledby="motion-title">
-      <div class="wrap">
-        <header class="section-head">
-          <p class="eyebrow"><span class="eyebrow-dot eyebrow-dot--blue" aria-hidden="true"></span>In motion</p>
-          <h2 id="motion-title">Drag a launcher card to split a pane.</h2>
-          <p class="section-lede">A 9.5-second silent recording from the app: the top-bar Launch panel is open and the Spreadsheet card is dragged to the bottom edge of the Editor tabset. On drop, Editor stays above a new Spreadsheet pane on the right; Terminal stays on the left.</p>
-        </header>
-
-        <div class="motion-grid">
-          <figure class="motion-figure">
-            <div class="shot-frame motion-frame">
-              <video class="motion-video" id="motion-video" width="1600" height="1000" autoplay loop muted playsinline preload="metadata" poster="assets/media/drag-drop-poster.png" aria-label="Silent screen recording: the Spreadsheet launcher card is dragged from the top-bar Launch panel to the bottom edge of the Editor tabset, splitting it so Editor sits above a new Spreadsheet pane while Terminal stays on the left." aria-describedby="motion-caption">
-                <source src="assets/media/drag-drop.mp4" type="video/mp4">
-                <source src="assets/media/drag-drop.webm" type="video/webm">
-                <a href="assets/media/drag-drop.gif">Watch the clip as a GIF</a>.
-              </video>
-            </div>
-            <figcaption id="motion-caption"><strong>Launcher drag.</strong> <span>The Spreadsheet card is dragged from the top-bar Launch panel to the bottom edge of the Editor tabset. On drop, Editor is above Spreadsheet on the right and Terminal stays on the left.</span></figcaption>
-          </figure>
-
-          <div class="motion-side">
-            <div class="motion-controls">
-              <button class="btn btn-secondary motion-toggle" id="motion-toggle" type="button" aria-controls="motion-video" aria-describedby="motion-caption">Pause clip</button>
-              <span class="motion-meta">Silent · 9.5 seconds · loops</span>
-            </div>
-            <ul class="motion-points" role="list">
-              <li>
-                <h3>Drag from Launch, drop to split</h3>
-                <p>Drag Terminal, Editor, Spreadsheet or a shell chip from the top-bar Launch panel onto a pane edge; it opens as a new split pane there.</p>
-              </li>
-              <li>
-                <h3>Tabs, gutters and splits</h3>
-                <p>Drag tabs to rearrange them, drag the gutters between panes to resize them, or split a terminal with <kbd>Ctrl+Shift+D</kbd>.</p>
-              </li>
-              <li>
-                <h3>Move without the mouse</h3>
-                <p><kbd>Ctrl+Tab</kbd> and <kbd>Ctrl+Shift+Tab</kbd> cycle tabs; <kbd>Alt+←</kbd> and <kbd>Alt+→</kbd> move focus between panes.</p>
-              </li>
-            </ul>
-          </div>
         </div>
       </div>
     </section>

@@ -1,10 +1,12 @@
 /* FlexTerm landing page behaviour.
    1. In-motion clip: pause/play and lazy, motion-sensitive autoplay.
    2. Quake console demo: the big button and right-edge Console dock manually
-      drop/retract the fixed overlay. Auto-open happens once the Screenshots
-      heading has been visible and its top reaches 42% of the viewport;
-      auto-hide happens when the In motion section top reaches the overlay
-      bottom + 24px. No keyboard shortcut is registered on the page. */
+      drop/retract the fixed overlay. Auto-open happens only on a downward
+      scroll, once the Screenshots heading has been visible and its top
+      reaches 42% of the viewport; an auto-opened overlay retracts on an
+      upward scroll, and auto-hide happens when the Shortcuts section top
+      reaches the overlay bottom + 24px. No keyboard shortcut is registered
+      on the page. */
 (function () {
   "use strict";
 
@@ -80,18 +82,21 @@
 
   // ------------------------------------------------------------------------
   // Slide-down quake console.
-  // Auto-open: the Screenshots heading has been visible, then its top reaches
-  // 42% of the viewport height (after at least 24px of scrolling). Heroes and
-  // the demo section never auto-open. Auto-hide: the In motion section top
-  // reaches the overlay's own bottom edge plus 24px. A manual close disarms
-  // auto-open until the Screenshots heading is back below that line plus 48px.
+  // Auto-open: the Screenshots heading has been visible, its top reaches 42%
+  // of the viewport height on a downward scroll (after at least 24px of
+  // scrolling), and the heading is still on screen. Hero, demo, Features and
+  // In motion never auto-open on their own. An auto-opened overlay retracts
+  // on an upward scroll (6px hysteresis) and auto-hides when the Shortcuts
+  // section top reaches the overlay's own bottom edge plus 24px. Re-arm only
+  // once the Screenshots heading is back below the 42% line plus 48px (a deep
+  // link that lands past the heading therefore stays closed).
   // ------------------------------------------------------------------------
   var overlay = document.getElementById("demo-overlay");
   var trigger = document.getElementById("demo-trigger");
   var dock = document.getElementById("workspace-dock");
   var triggerLabel = document.getElementById("demo-trigger-label");
   var screenshotsTitle = document.getElementById("screenshots-title");
-  var motionSection = document.getElementById("motion");
+  var shortcutsSection = document.getElementById("shortcuts");
   if (!overlay || !trigger || !dock || !triggerLabel) return;
 
   var dockLabel = dock.querySelector(".dock-label");
@@ -101,15 +106,48 @@
   var REARM_GAP = 48;
   var HIDE_GAP = 24;
   var MIN_SCROLL = 24;
+  var DIR_HYSTERESIS = 6;
+
+  var hashTarget = null;
+  if (window.location.hash.length > 1) {
+    try {
+      hashTarget = document.getElementById(decodeURIComponent(window.location.hash.slice(1)));
+    } catch (error) {
+      hashTarget = null;
+    }
+  }
 
   var state = {
     open: false,
     mode: null, // "auto" | "manual" | null
-    autoArmed: true,
+    autoArmed: false,
     headerSeen: false,
+    hashLanding: !!hashTarget,
     lastOpener: null,
-    scheduled: false
+    scheduled: false,
+    scrolled: false,
+    lastY: window.scrollY,
+    dir: null, // "down" | "up" | null
+    dirPx: 0
   };
+  var hashTimer = 0;
+
+  // A fragment link scrolls (smoothly) to its target after load. Suppress
+  // auto-open until that landing has settled, then arm from where it ended:
+  // a deep link past the heading stays closed until the heading is seen again.
+  function scheduleHashSettle() {
+    if (!state.hashLanding) return;
+    window.clearTimeout(hashTimer);
+    hashTimer = window.setTimeout(function () {
+      state.hashLanding = false;
+      state.lastY = window.scrollY;
+      state.dir = null;
+      state.dirPx = 0;
+      state.scrolled = false;
+      var rearmLine = window.innerHeight * OPEN_AT + REARM_GAP;
+      state.autoArmed = !!(screenshotsTitle && screenshotsTitle.getBoundingClientRect().top > rearmLine);
+    }, 150);
+  }
 
   function isEditable(target) {
     if (!(target instanceof Element)) return false;
@@ -164,14 +202,10 @@
     overlay.setAttribute("aria-hidden", "true");
     setExpanded(false);
     window.dispatchEvent(new CustomEvent("demo-overlay-closed"));
-    if (source === "user") {
-      // Closing while already above the trigger line leaves auto-open armed;
-      // closing at/near it requires scrolling back above it to re-arm.
-      var rearmLine = window.innerHeight * OPEN_AT + REARM_GAP;
-      state.autoArmed = !!(screenshotsTitle && screenshotsTitle.getBoundingClientRect().top > rearmLine);
-    } else if (source !== "auto") {
-      state.autoArmed = false;
-    }
+    // Re-arm only when the heading is back below the trigger line plus the
+    // gap; a close inside the zone waits for an upward pass before reopening.
+    var rearmLine = window.innerHeight * OPEN_AT + REARM_GAP;
+    state.autoArmed = !!(screenshotsTitle && screenshotsTitle.getBoundingClientRect().top > rearmLine);
 
     var target = focusTarget;
     if (!target && source === "auto" && focusWasInside) {
@@ -211,29 +245,57 @@
 
   function updateAuto() {
     state.scheduled = false;
-    if (!wideQuery.matches || !screenshotsTitle || !motionSection) return;
+    if (!wideQuery.matches || !screenshotsTitle || !shortcutsSection) return;
+
+    var y = window.scrollY;
+    var delta = y - state.lastY;
+    state.lastY = y;
+    if (delta > 0) {
+      if (state.dir === "down") {
+        state.dirPx = 0;
+      } else {
+        state.dirPx = Math.max(0, state.dirPx) + delta;
+        if (state.dirPx >= DIR_HYSTERESIS) {
+          state.dir = "down";
+          state.dirPx = 0;
+        }
+      }
+    } else if (delta < 0) {
+      if (state.dir === "up") {
+        state.dirPx = 0;
+      } else {
+        state.dirPx = Math.min(0, state.dirPx) + delta;
+        if (state.dirPx <= -DIR_HYSTERESIS) {
+          state.dir = "up";
+          state.dirPx = 0;
+        }
+      }
+    }
 
     var viewportHeight = window.innerHeight;
     var titleRect = screenshotsTitle.getBoundingClientRect();
     var openLine = viewportHeight * OPEN_AT;
-    var motionTop = motionSection.getBoundingClientRect().top;
+    var shortcutsTop = shortcutsSection.getBoundingClientRect().top;
     var overlayHeight = overlay.offsetHeight || viewportHeight * 0.68;
+    var scrolled = state.scrolled;
+    state.scrolled = false;
 
     // A deep link below the heading must not auto-open; the heading has to
-    // have been on screen first.
+    // have been on screen first, and the fragment landing has to settle.
     if (titleRect.top < viewportHeight && titleRect.bottom > 0) state.headerSeen = true;
 
     if (!state.open) {
-      if (titleRect.top > openLine + REARM_GAP) state.autoArmed = true;
-      var inZone = titleRect.top <= openLine;
-      var beforeMotion = motionTop > overlayHeight + HIDE_GAP;
-      if (state.autoArmed && state.headerSeen && inZone && beforeMotion && window.scrollY > MIN_SCROLL) {
+      if (!state.hashLanding && titleRect.top > openLine + REARM_GAP) state.autoArmed = true;
+      var inZone = titleRect.top <= openLine && titleRect.bottom > 0;
+      var beforeShortcuts = shortcutsTop > overlayHeight + HIDE_GAP;
+      if (scrolled && !state.hashLanding && state.dir === "down" && state.autoArmed &&
+          state.headerSeen && inZone && beforeShortcuts && y > MIN_SCROLL) {
         openOverlay("auto");
       }
       return;
     }
 
-    if (state.mode === "auto" && motionTop <= overlayHeight + HIDE_GAP) {
+    if (state.mode === "auto" && (state.dir === "up" || shortcutsTop <= overlayHeight + HIDE_GAP)) {
       closeOverlay("auto");
     }
   }
@@ -244,7 +306,11 @@
     window.requestAnimationFrame(updateAuto);
   }
 
-  window.addEventListener("scroll", scheduleAuto, { passive: true });
+  window.addEventListener("scroll", function () {
+    state.scrolled = true;
+    if (state.hashLanding) scheduleHashSettle();
+    scheduleAuto();
+  }, { passive: true });
   window.addEventListener("resize", function () {
     if (!wideQuery.matches && state.open) closeOverlay("resize");
     scheduleAuto();
@@ -266,5 +332,6 @@
   overlay.setAttribute("data-open", "false");
   overlay.setAttribute("aria-hidden", "true");
   overlay.setAttribute("inert", "");
+  if (state.hashLanding) scheduleHashSettle();
   scheduleAuto();
 })();

@@ -10,21 +10,25 @@ console, exclusively and by default** — a drop-down workspace that appears
 from the top of the screen. Quake is the default and only mode; there is no
 normal-window mode. The root README carries the same positioning. Keep this in
 the hero (eyebrow, lede and the lime-ruled “Quake console only” callout), the
-demo section, the dock/overlay labels, the first feature group, metadata and
+demo section, the dock/overlay labels, the first feature card, metadata and
 the footer. Prose says “quake-style console”; labels say “Quake
 console”/“Console”; the old mode framing must not reappear.
 
-**Tone (user requirement, 2026-12-31, round 3):** copy is short, plain and
+**Tone (user requirement, 2026-12-31, rounds 3–4):** copy is short, plain and
 technical, written from the user's perspective; no marketing or sales
 language, hype or slogans. The round-2 slogans are gone (e.g. “Everything
 lives…”, “Yours to configure”, “Monaco, beside the prompt”, “A console, not a
 window”, “Real terminal emulation”, “Every shortcut, remappable.”, “Pull the
 quake console down…”). Keep the Features heading as the plain “Features” (no
 eyebrow), plain card titles (Quake console / Terminal / Editor / Spreadsheet /
-Launch panel / Settings) and exactly two concise bullets per group.
+Launch panel / Settings) and **one short, high-level sentence per card**.
+Round 4 removed all keyboard shortcuts and library/stack details from Features
+(no shortcut keys, no xterm.js / WebGL / Monaco / FortuneSheet / shell lists):
+the cards describe each component in user-level terms, and the Quake console
+card carries the default-and-only mode and the drag-to-tile statement.
 “The product is the visual.” is a user-chosen scroll landmark and must stay
 exactly as the Screenshots heading. Keep the technical facts (Alt+`, Ctrl+T,
-shells, WebGL in release builds, etc.).
+shells, WebGL in release builds, etc.) on the rest of the page.
 
 ## Preview
 
@@ -41,10 +45,10 @@ or third-party request.
 
 | Path | Contents |
 |---|---|
-| `index.html` | The page: hero, quake-console demo section with the static TRY IT annotation, features (six groups × two bullets), screenshots, motion clip, shortcuts, platforms, footer; also the empty `#demo-overlay` shell and the right-edge Console dock button |
+| `index.html` | The page: hero, quake-console demo section with the static TRY IT annotation, features (six component cards, one sentence each), motion clip, screenshots, shortcuts, platforms, footer; also the empty `#demo-overlay` shell and the right-edge Console dock button |
 | `assets/css/tokens.css` | Unmodified copy of `docs/icons/tokens.css` (the brand tokens) |
-| `assets/css/site.css` | Page layout/components, overlay + dock, feature bullets, font faces, responsive and reduced-motion rules |
-| `assets/js/site.js` | Motion clip playback and the overlay controller (open/close, right dock, scroll auto-open/auto-hide, focus/ARIA) |
+| `assets/css/site.css` | Page layout/components, overlay + dock, feature cards, font faces, responsive and reduced-motion rules |
+| `assets/js/site.js` | Motion clip playback and the overlay controller (open/close, right dock, direction-aware scroll auto-open/auto-close/auto-hide, focus/ARIA) |
 | `assets/demo/demo.js` · `demo.css` | **Generated** self-contained bundle for the interactive FlexLayout console (React 18 + flexlayout-react 0.7.15); committed so the site runs with plain static files |
 | `assets/demo/THIRD-PARTY-NOTICES.txt` | MIT license texts for the bundled React/ReactDOM and flexlayout-react |
 | `demo/src/demo.jsx` · `demo.css` · `demo/build.mjs` | Build sources for the demo bundle (not loaded by the page) |
@@ -80,7 +84,7 @@ upgrade those dependencies.
 - **Positioning and tone:** FlexTerm is a quake-style console, by default and
   only. The hero says so in the eyebrow, lede and the lime-ruled callout
   (“Quake console only. Default and only mode — there is no normal-window
-  mode”); the Features heading is simply “Features” and the first group is
+  mode”); the Features heading is simply “Features” and the first card is
   “Quake console”; the demo heading is “Quake console demo” under the
   “Interactive demo” eyebrow. The big button (“Open the console”) and the
   Console dock are on-page stand-ins for the app's global `Alt+\`` hotkey, not
@@ -118,34 +122,53 @@ upgrade those dependencies.
   tree. It is not a button/link, sits above the button without covering its
   label, and hides with the demo below 960px.
 - **Auto open/hide thresholds (wide screens, ≥960px):**
-  - the hero, demo section and Features never auto-open on their own;
-  - open when `#screenshots-title` has been on screen and its top has moved up
-    to **42% of the viewport height** (after at least 24px of scrolling);
-  - a deep link that lands below the Screenshots heading stays closed until the
-    heading has been visible (the heading-seen flag gates auto-open);
-  - auto-hide when the `#motion` (In motion) section top reaches the overlay's
-    bottom edge + 24px, so the next section is visible as the overlay would
-    cover it;
+  - the hero, demo, Features and In motion sections never auto-open on their
+    own;
+  - the console opens **only on a downward scroll** (scrollY increased), after
+    `#screenshots-title` has been on screen and its top reaches **42% of the
+    viewport height**; the heading must still be on screen and scrollY must be
+    past 24px. Scrolling up, anchor jumps upward and deep links never open it;
+  - direction tracking has a 6px hysteresis: the direction flips only after
+    6px of movement against it, so a 5px reverse wiggle neither opens nor
+    closes;
+  - an **auto-opened** console closes on an upward scroll (6px cumulative up)
+    and does not reopen while the page is still scrolling up;
+  - auto-hide on downward scroll when `#shortcuts` (the section after
+    Screenshots) top reaches the overlay's bottom edge + 24px, so the next
+    section is visible as the overlay would cover it;
+  - re-arm: after any close, auto-open stays disarmed until
+    `#screenshots-title` is back below the 42% line + a 48px gap (heading top
+    > 426px at 900px viewport) and the user scrolls down again; scrolling up
+    through the trigger zone stays closed;
+  - a deep link (`#screenshots`, `#shortcuts`, …) loads closed; the initial
+    fragment scroll is suppressed until it settles, and the heading then has to
+    pass the 42% + 48px re-arm line before a downward pass can open;
   - a manual open (big button / Console dock) stays open until closed or
-    toggled and is never auto-hidden;
+    toggled; it is never auto-hidden and is not closed by scrolling up (manual
+    intent outranks the scroll hint: the scroll rules only manage an
+    auto-revealed overlay, so an explicit open/close stays predictable);
   - a manual close disarms auto-open until `#screenshots-title` is back below
     the 42% line + a 48px gap; closing while already above that line leaves
     auto-open armed;
   - auto-open never moves focus into the overlay.
-  **Approximate 1440×900 values (browser-dependent):** in Chromium,
-  `#screenshots-title` document top was 2331px, `#motion` document top 4431px
-  and the overlay 612px tall → auto-open at **scrollY ≈ 1953px** (heading top
-  378px = 42% of 900) and auto-hide at **scrollY ≈ 3795px** (motion top 636px
-  = 612 + 24). Task-19 QA measured **≈ 1955px open / ≈ 3816px hide** in
-  Firefox/Selenium, where the document tops and overlay height differ slightly.
-  Treat these numbers as approximate: the trigger is the viewport-share (42%)
-  and overlay-edge (+24px) rules, not fixed scroll pixels. Re-measure with the
-  target browser after copy, font-loading or overlay-height changes. The
-  heading first enters the viewport at Chromium scrollY ≈ 1431px (fully visible
-  by ≈1468px), so the demo opens about 522px after the heading first appears.
-  Re-arm line: heading top 426px (42% + 48); scrolling back to a Chromium
-  scrollY below ≈1905px re-arms. The demo hint in the page quotes the 42%
-  trigger and the In motion hide trigger in plain words.
+  **Measured 1440×900 values (Chromium headless, round 4; browser-dependent):**
+  `#screenshots-title` document top 3059px, `#shortcuts` document top 5159px
+  and the overlay 612px tall → auto-open at **scrollY = 2681px** (heading top
+  378px = 42% of 900) and auto-hide at **scrollY = 4523px** (shortcuts top
+  636px = 612 + 24). The re-arm line is heading top 426px (42% + 48), i.e.
+  scrollY 2633px: scrolling up to below 2633px re-arms, and the next downward
+  pass opens again at 2681px. The heading first enters the viewport at scrollY
+  2159px (fully visible by 2196px), so the demo opens 522px after the heading
+  first appears. With `window.scrollTo` steps, open is at 2681 and hide at
+  4523 (shortcuts top 636px). Firefox 162 headless (1440×900 viewport,
+  Marionette) measured `#screenshots-title` document top 3066px and
+  `#shortcuts` 5185px, i.e. open at scrollY 2688 and hide at 4549; the
+  difference from Chromium is font/layout metrics, so re-measure per browser.
+  Treat these numbers as approximate: the rules are the viewport share (42%),
+  the overlay edge (+24px) and the 48px re-arm gap, not fixed pixels.
+  Re-measure with the target browser after copy, font-loading or
+  overlay-height changes. The demo hint in the page quotes the downward-only
+  open, scroll-up close and Shortcuts hide triggers in plain words.
 - **No page keyboard shortcut:** the page does not listen for `Alt+\`` or
   `Ctrl+T`; those remain app shortcuts and are only shown as keycaps/copy.
   The page's own controls are real `<button>`s. When retracted, the overlay is
@@ -174,12 +197,16 @@ upgrade those dependencies.
   and the card is not dropped into a tab strip. If `docs/media/drag-drop.*` is
   replaced again, re-copy all four files and update the In-motion heading,
   lede, video `aria-label`, figcaption, bullets and this README.
-- **Features:** the plain `Features` heading (no eyebrow) and six groups in
-  order — Quake console, Terminal, Editor, Spreadsheet, Launch panel, Settings —
-  each a plain `<h3>` title (coloured dot, no slogan/kicker) plus **exactly two**
-  concise bullets with bold lead-ins; facts are condensed from the README. The
-  first group leads with the default-and-only quake-console fact. The full
-  shortcut table (15 rows) stays outside the demo.
+- **Features (round 4):** the plain `Features` heading (no eyebrow), a one-line
+  positioning lede (“FlexTerm runs only as a quake console; there is no
+  normal-window mode.”) and six component cards in order — Quake console,
+  Terminal, Editor, Spreadsheet, Launch panel, Settings — each a plain `<h3>`
+  title (coloured dot, no slogan/kicker) plus **one short, high-level
+  sentence**. No keyboard shortcuts and no library/stack names appear in this
+  section: the Quake console card states the default-and-only mode and that
+  tabs and launcher cards are dragged to tile the workspace; the other cards
+  describe the component in user-level terms. The full shortcut table (15
+  rows) stays outside the demo.
 
 ## QA checklist
 
@@ -188,16 +215,22 @@ Run the preview server, then check:
 1. Asset requests all return 200 and stay on the local origin (DevTools →
    Network); no external fonts/scripts/images/analytics. `manifest`,
    `og-image.png`, favicons, fonts, demo bundle and media poster should load.
-2. Auto-open/demo: scroll through hero, demo and Features — the overlay must
-   stay closed. With the Screenshots heading visible, keep scrolling until its
-   top reaches 42% of the viewport height: the overlay opens without stealing
-   focus (at 1440×900 approximately scrollY 1953 in Chromium / 1955 in
-   Firefox). Keep scrolling until the In motion section top reaches the overlay
-   bottom + 24px: an auto-opened overlay closes (at 1440×900 approximately
-   scrollY 3795 in Chromium / 3816 in Firefox). These scroll numbers are
-   browser-dependent approximations; see the thresholds note above. Deep links
-   below the heading stay closed. A manual
-   close inside the zone stays closed until scrolling back above 42% + 48px.
+2. Auto-open/demo: scroll down through hero, demo, Features and In motion —
+   the overlay must stay closed. With the Screenshots heading visible, keep
+   scrolling down until its top reaches 42% of the viewport height: the
+   overlay opens without stealing focus (1440×900, Chromium headless:
+   scrollY 2681, heading top 378). Scroll up: an auto-opened overlay closes
+   (6px cumulative up; 5px keeps it open) and stays closed while scrolling up,
+   including through the trigger zone. Scroll up past the re-arm line
+   (heading top > 426px, scrollY < 2633) and back down: it reopens only at
+   scrollY 2681 on the downward pass. Keep scrolling down until Shortcuts top
+   reaches the overlay bottom + 24px: it hides (1440×900: scrollY 4523,
+   shortcuts top 636). These scroll numbers are browser-dependent
+   approximations; see the thresholds note above. Deep links (#screenshots,
+   #shortcuts) load closed and the initial fragment scroll does not open; the
+   heading must be re-armed from below 42% + 48px first. A manual close inside
+   the zone stays closed until scrolling back above 42% + 48px. A manual open
+   from the button/dock stays open through scrolling and Shortcuts.
    The big “Open the console” button and the Console dock always toggle it;
    Esc and Close return focus. TRY IT is static text + an aria-hidden arrow
    above the button, not clickable, with no overlap on the button label.
@@ -216,8 +249,11 @@ Run the preview server, then check:
    the edge), overlay controls and launch cards; all internal anchors resolve.
    Hero says “Quake console only — Default and only mode — there is no
    normal-window mode”; the Features heading is “Features”; Screenshots heading
-   is exactly “The product is the visual.”; six feature groups in order with
-   exactly two bullets each and no kicker/slogan headings.
+   is exactly “The product is the visual.”; six feature cards in order (Quake
+   console, Terminal, Editor, Spreadsheet, Launch panel, Settings) each with
+   one short sentence, no keyboard shortcuts and no library/stack names; DOM
+   section order is hero → demo → Features → In motion → Screenshots →
+   Shortcuts → Platforms.
 5. Metadata title/description/OG/Twitter/favicons/manifest/theme-color intact
    and plain/technical; they carry the quake console, default-and-only
    positioning; links point at the GitHub repo/README/docs and contain no
@@ -231,17 +267,23 @@ Run the preview server, then check:
 6. In-motion: the clip shows a launcher card dragged from the top-bar Launch
    panel to the Editor tabset's bottom edge and split; the heading, lede, video
    `aria-label`, figcaption and bullets describe a launcher drag/split, not a
-   tab drag or a tab-strip drop. Media copies hash-match `docs/media/`.
+   tab drag or a tab-strip drop. Media copies hash-match `docs/media/`. The
+   section sits between Features and Screenshots (before Screenshots).
 
-Checked with headless Firefox renders (hero/TRY IT, Features, Screenshots,
-footer and mobile) and a raw CDP/Chromium audit (interaction, launcher,
-drag/split/resize, new auto thresholds, TRY IT rect/roles, dock rect, focus,
-overflow at 1440/1280/1024/960/768/375, reduced motion, copy audit, network).
-The launcher→split clip's frames were inspected (two-pane start, launch panel,
-bottom-half split preview, three-pane result) and the four media copies
-hash-match `docs/media/` at ea62dc0. The Vivaldi build used for CDP defaults to
-form-controls-only Tab order, so skip-link and link focus were verified by
-focus behaviour/semantics rather than a simulated Tab press; Vivaldi's
+Checked (round 4) with a raw CDP/Chromium (Vivaldi 8.3, Chrome 156) audit:
+direction-aware open/close (downward 2681, upward hysteresis, re-arm 2633,
+Shortcuts hide 4523, deep links, anchor jumps, real wheel scrolling), manual
+button/dock/Esc focus, aria/inert, feature six-card/sentence checks, section
+order, overflow at 1440/1280/1024/960/768/375, reduced motion and network
+requests; plus headless Firefox 162 (Marionette, 1440×900 viewport) renders
+for hero/TRY IT, Features, In motion, Screenshots, the auto-open overlay and
+footer, and a single-column mobile render at Firefox's 500px minimum width
+(375px overflow/visibility verified via CDP). The launcher→split clip's frames
+were inspected (two-pane start, launch panel, bottom-half split preview,
+three-pane result) and the four media copies hash-match `docs/media/` at
+ea62dc0. The Vivaldi build used for CDP defaults to form-controls-only Tab
+order, so skip-link and link focus were verified by focus
+behaviour/semantics rather than a simulated Tab press; Vivaldi's
 `captureBeyondViewport` screenshots also tile incorrectly on fixed/transformed
 layers, so visual sign-off uses Firefox renders.
 
