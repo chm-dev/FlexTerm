@@ -24,9 +24,11 @@ moved In progress → In review; no merge, close, or Done yet.
 
 Verification: QA (task-6, independent) passed with no blocking defects —
 `npm test -- --run` 42 files / 612 tests green; README/site links and image
-paths checked; lead re-verified commits and the drag-drop clip. No full Tauri
-build (docs/site-only change) and no app launch. No wiki update — board is
-the source of truth.
+paths checked; lead re-verified commits and the drag-drop clip. The dev app
+was launched under an isolated XDG config for the retaken screenshots and
+drag-drop clip (stopped afterwards; no app code changed); no full Tauri
+build for this docs/site-only change. No wiki update — board is the source
+of truth.
 
 Decisions: static site committed in this repo only; hosting, Pages
 extraction/deploy and absolute OG URLs deferred until after acceptance.
