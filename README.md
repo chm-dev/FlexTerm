@@ -9,7 +9,7 @@
 <p align="center"><em>A quake-style drop-down console with drag-and-drop layout — terminals, an editor, and spreadsheets tiled side by side.</em></p>
 
 <p align="center">
-  <img src="docs/screenshots/01-workspace.png" alt="FlexTerm workspace: a terminal, a code editor, and a spreadsheet tiled together in one window" width="960">
+  <img src="docs/screenshots/01-workspace.png" alt="FlexTerm workspace: a terminal, a code editor, and a spreadsheet tiled together in one drop-down console" width="960">
 </p>
 
 FlexTerm is a quake-style console, not an ordinary window: it stays hidden out of the way and drops down from the top of the screen with a global hotkey. Quake is the default and only mode — there is no normal-window alternative. Built on [Tauri](https://github.com/tauri-apps/tauri) and React, it tiles terminals, a code editor, and spreadsheets into a drag-and-drop workspace.
@@ -64,9 +64,9 @@ FlexTerm is a quake-style console, not an ordinary window: it stays hidden out o
 
 ### Drag-and-drop layout
 
-![Dragging the Terminal tab into the editor pane to retile the workspace](docs/media/drag-drop.gif)
+![Dragging the Spreadsheet card from the top-bar launcher onto the bottom edge of the editor pane to split the tabset](docs/media/drag-drop.gif)
 
-Dragging a tab onto another pane retiles the layout: here the Terminal tab is dropped into the editor pane, leaving a two-pane workspace — terminal and editor tabs above the spreadsheet. [Watch the full-quality clip](docs/media/drag-drop.mp4) (also available as [WebM](docs/media/drag-drop.webm)).
+Launch from the top-bar launcher and drop a card onto a pane's edge to split the tabset: here the Spreadsheet card is dragged from the launcher to the bottom edge of the editor pane, and the drop leaves a three-pane layout — Terminal on the left, Editor above Spreadsheet on the right. [Watch the full-quality clip](docs/media/drag-drop.mp4) (also available as [WebM](docs/media/drag-drop.webm)).
 
 ## Platforms
 
