@@ -43,6 +43,7 @@ or third-party request.
 | `assets/media/` | `drag-drop.{mp4,webm,gif}` + poster from `docs/media/`, unmodified |
 | `assets/fonts/` | Geist + Geist Mono variable woff2 (Latin, Latin Extended) and their OFL license files |
 | `favicon.ico`, `favicon-16/32/48.png`, `apple-touch-icon.png`, `icon-192/512.png`, `icon-maskable-512.png`, `og-image.png` | Web exports copied from `docs/icons/exports/` at the site root so the manifest and `<link>` tags resolve at any base path |
+| `LICENSE` | Root MIT license, copied byte-identically; the footer “MIT License” link points here locally |
 | `site.webmanifest` | Copied from the kit with relative `start_url`, `scope`, and icon paths |
 
 ### Rebuilding the demo bundle
@@ -160,8 +161,10 @@ Run the preview server, then check:
    launch cards; all internal anchors resolve.
 5. Metadata title/description/OG/Twitter/favicons/manifest/theme-color intact
    and carry the quake-style console, default-and-only positioning; links point
-   at the GitHub repo/README/docs and contain no Download CTA. `grep -ri
-   "quake[ ]mode" site/` should find nothing.
+   at the GitHub repo/README/docs and contain no Download CTA. The footer
+   “MIT License” link is the local `LICENSE` file, returns 200 and
+   hash-matches the root `LICENSE`. `grep -ri "quake[ ]mode" site/` should find
+   nothing.
 6. In-motion: the clip shows a launcher card dragged from the top-bar Launch
    panel to the Editor tabset's bottom edge and split; the heading, lede, video
    `aria-label`, figcaption and bullets describe a launcher drag/split, not a
@@ -185,10 +188,13 @@ renders.
 - **Hosting is deferred.** No GitHub Pages workflow, custom domain, canonical
   URL or `og:url` was added. `og:image`/`twitter:image` are relative for now;
   make them absolute (and add `og:url`) once the final host URL exists.
-- Links to `README.md`, `LICENSE`, `#readme`, `#install`, `#default-shortcuts`
-  and the project README anchors assume `session/s14-readme-pages` merges to
-  `main` (`README.md` and `LICENSE` are new on that branch). `docs/linux.md`,
-  `docs/ci.md` and `docs/icons/design-language.md` exist on `main` today.
+- Links to `README.md`, `#readme`, `#install`, `#default-shortcuts` and the
+  project README anchors assume `session/s14-readme-pages` merges to `main`
+  (`README.md` is new on that branch). `LICENSE` is bundled at the site root
+  (byte-identical copy of the root `LICENSE`) and the footer “MIT License”
+  link points to `LICENSE` locally, so it works before merge and under any base
+  path. `docs/linux.md`, `docs/ci.md` and `docs/icons/design-language.md` exist
+  on `main` today.
 - The Platform strip carries the current CI status from the README: CI is red
   at the Rust dependency-audit step (#83). Update or remove that sentence when
   the issue clears; re-check this page whenever the README changes.
