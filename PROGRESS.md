@@ -5,6 +5,97 @@ done, key decisions, and outcomes. Consult on demand when you need the why or
 the proof — do **not** read this at session start; read `HANDOFF.md` first.
 
 ---
+## 2026-12-31 — S14 rework: drop-down FlexLayout console demo, quake positioning, new launcher→split clip; re-handed over, awaiting user acceptance
+
+User review 2026-12-31 rejected the first S14 handover's inline demo and deep
+feature copy. Rework continued on `session/s14-readme-pages` (the first
+handover at `acead1b` was not accepted; branch stays unmerged).
+
+- **Demo:** replaced the inline static stage with a fixed top quake-console
+  overlay that slides down from the top; the demo section + big Alt+` /
+  “Open the console” button remain and trigger it. The overlay mounts a real
+  flexlayout-react 0.7.15 + React 18 workspace (self-contained esbuild bundle
+  under `site/assets/demo/`, sources in `site/demo/`), with static
+  Terminal/Editor/Spreadsheet panes, tab drag/move, drag-to-split, splitter
+  resize, close and reset layout, plus a top-bar Launch panel
+  (Terminal/Editor/Spreadsheet cards + shell chips) supporting click-add and
+  drag-card-to-split. No page Alt+`/Ctrl+T shortcut; on-page buttons only.
+  Right-side fixed bottom-right Console dock toggles the demo at any scroll
+  position. Auto-open when `#demo` top reaches 62% of viewport (after ≥24 px
+  scroll); auto-hide when `#features` top reaches the overlay bottom +24 px;
+  re-arm at 62% +48 px. Manual opens stay, manual close disarms; reduced
+  motion is instant; mobile <960 px hides trigger/overlay/dock.
+- **Quake-console positioning:** the user asked to make clear FlexTerm is a
+  quake-style console exclusively and by default. Site and README now say so
+  (hero eyebrow/lede/callout “Quake console only… no normal-window
+  alternative”, first feature group “Quake console — A console, not a
+  window”, demo/dock/overlay labels “Console”, title/meta/OG updated); no
+  optional “Quake mode” wording remains.
+- **Features:** six groups rewritten as 2–4 bold-led bullets with 1–2
+  sentence descriptions; facts condensed from README; deep internals removed.
+- **New clip:** `docs/media/drag-drop.*` replaced (`ea62dc0`): 9.53 s silent
+  1600×1000 H.264/VP9 + GIF/poster; shows 2-pane Terminal|Editor → top-bar
+  Launch panel open → Spreadsheet card dragged to the Editor tabset's bottom
+  edge → split preview → final 3-pane layout (Terminal left, Editor above
+  Spreadsheet on the right). Not a tab drag. README/GIF caption and site
+  In-motion copy synced; media copies hash-identical.
+- **LICENSE:** the site now bundles `site/LICENSE` (byte-identical to root)
+  and the footer links to it locally, fixing the 404 from the main-only blob
+  URL.
+- **Site integrity:** self-contained bundle/third-party notices; 31/31 local
+  references 200; no external resource tags; anchors/links clean.
+
+Commits this rework (oldest → newest): `97fd041` site demo/dock/features,
+`85a5e47` quake-console positioning, `0ecc528` site README alignment,
+`046ccae` root README quake positioning, `ea62dc0` new launcher→split clip,
+`17a33ff` README clip caption/console alt, `24bf342` site clip sync,
+`d95fc52` site/LICENSE, plus this handover docs commit. Earlier round-1
+commits `783b647`…`acead1b` remain. Board #86/#18/#22 went In review →
+In progress (rework comments on #22/#18/#86) → In review; no merge/close/
+Done.
+
+Verification: lead QA (task-13, after the glimmer QA worker did not start)
+**PASS** after `d95fc52` — all external links 200; README local targets
+exist; 40 site local refs + 3 manifest icons 200; new clip frames verified
+(launcher panel → card drag → split preview → final split) and privacy-clean;
+CDP checks: button/dock/Esc/focus, auto-open/auto-hide/re-arm/manual stays,
+launcher open + click-add + launcher drag to split (tabsets 3→4), tab close
+and Reset, Alt+` no-op, reduced-motion instant, mobile <960 hidden and no
+overflow, widths 1440/1280/1024/960/768/375 with no page horizontal overflow;
+`npm test -- --run` = 42 files / 612 tests green. No full Tauri build
+(docs/site-only). Known notes: the new clip's Spreadsheet pane is empty;
+FlexLayout tab/splitter internals are pointer-driven; absolute OG/`og:url`
+and README GitHub links remain merge/host-dependent; the prior 960 px
+pre-scroll issue is gone.
+
+Worker performance report (round 2):
+- **s14-glimmer-readme** (tasks 11, 15, 12; task-13 attempt) — grade **B**:
+  accurate board comments, README quake-console positioning and clip
+  caption/alt; its first task-11 verification turn stalled ~30 min before
+  acting; QA was reassigned to the lead when it did not claim in time. No
+  rework in its delivered output.
+- **s14-glimmer-shots** (task-9 attempt; earlier tasks 2/4/6) — grade **F**
+  for the rework attempt: stalled unclaimed ~35 min with no recording and
+  was replaced; earlier stills/clip/QA work (round 1) remained solid (grade
+  B in the prior entry). Stood down cleanly when contacted.
+- **s14-glimmer-clip2** (task 9) — grade **A**: fresh replacement recorded a
+  clean, privacy-clean launcher-card → Editor-bottom-edge split clip,
+  verified the final tabset nesting and reported precisely; empty new
+  spreadsheet accepted by the lead.
+- **s14-deepseek-site** (tasks 3, 10, 16) — grade **A for rework**: polished
+  drop-down FlexLayout console/dock/features, accurate quake-console
+  default/only copy, clip sync and self-contained LICENSE fix; thorough
+  headless checks; no rework needed on its round-2 output.
+- **lead/handover integration:** glimmer workers stalled again at handover
+  (clip2 later failed with a provider 503), so the lead integrated the final
+  HANDOFF/PROGRESS entry and push after independent QA; this was the only
+  lead-authored integration beyond verification.
+
+Lesson: a fresh small-context glimmer replacement unblocked the stalled
+critical path; lead-level re-verification caught the one dead LICENSE link
+before handover.
+
+---
 ## 2026-12-31 — S14 handover: README + static landing page (#18 #22, parent #86); handed over, awaiting user acceptance
 
 Branch `session/s14-readme-pages` (base `main` at `5d82be6`, prep commits
