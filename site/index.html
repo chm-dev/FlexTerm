@@ -35,10 +35,17 @@
   <link rel="preload" href="assets/fonts/geist-mono-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="assets/css/tokens.css">
   <link rel="stylesheet" href="assets/css/site.css">
-  <noscript><style>.quake-trigger-wrap { display: none !important; }</style></noscript>
+  <link rel="stylesheet" href="assets/demo/demo.css">
+  <noscript><style>.quake-trigger-wrap, .workspace-dock { display: none !important; }</style></noscript>
 </head>
 <body id="top">
   <a class="skip-link" href="#main">Skip to main content</a>
+
+  <!-- Slide-down quake workspace. Fixed to the top of the viewport; retracted and
+       inert until the big button, the right dock or the scroll position opens it. -->
+  <div class="quake-overlay" id="demo-overlay" role="dialog" aria-modal="false" aria-label="FlexTerm demo workspace" tabindex="-1" data-open="false" aria-hidden="true" inert>
+    <div class="quake-overlay-frame" id="demo-app"></div>
+  </div>
 
   <header class="site-header">
     <div class="wrap header-inner">
@@ -105,13 +112,13 @@
       <div class="wrap">
         <div class="quake-intro">
           <div class="quake-copy">
-            <p class="eyebrow"><span class="eyebrow-dot eyebrow-dot--blue" aria-hidden="true"></span>Quake mode · static demo</p>
+            <p class="eyebrow"><span class="eyebrow-dot eyebrow-dot--blue" aria-hidden="true"></span>Quake mode · interactive demo</p>
             <h2 id="demo-title">Pull the workspace down from anywhere.</h2>
-            <p>The quake hotkey shows or hides FlexTerm while you work in other apps. This demo is a static reproduction of the workspace — a terminal and an editor, built from real HTML text — so you can see the idea without installing anything.</p>
+            <p>In the app, a global <kbd>Alt+`</kbd> hotkey drops the window over whatever else you are doing. Here the same workspace is a working FlexLayout demo: drag tabs, split panes, resize the gutters and launch components from the top bar.</p>
           </div>
 
           <div class="quake-trigger-wrap">
-            <button class="key-trigger" id="demo-trigger" type="button" aria-expanded="false" aria-controls="demo-stage" aria-describedby="demo-hint">
+            <button class="key-trigger" id="demo-trigger" type="button" aria-expanded="false" aria-controls="demo-overlay" aria-describedby="demo-hint">
               <span class="key-trigger-kbd" aria-hidden="true">
                 <kbd class="keycap keycap-mod">Alt</kbd>
                 <span class="key-plus">+</span>
@@ -119,108 +126,14 @@
               </span>
               <span class="key-trigger-text">
                 <span class="key-trigger-title" id="demo-trigger-label">Open the demo</span>
-                <span class="key-trigger-sub" aria-hidden="true">Static reproduction · no app required</span>
-                <span class="visually-hidden"> — FlexTerm static demo</span>
+                <span class="key-trigger-sub" aria-hidden="true">Working FlexLayout workspace · no app required</span>
+                <span class="visually-hidden"> — FlexTerm demo workspace</span>
               </span>
             </button>
-            <p class="quake-hint" id="demo-hint">Click, or press <kbd>Alt+`</kbd> anywhere on this page. A window manager may keep the hotkey for itself — the button always works.</p>
+            <p class="quake-hint" id="demo-hint">The app toggles with its global <kbd>Alt+`</kbd> hotkey; on this page use this button or the dock on the right. On wide screens, scrolling into this section drops the demo in automatically, and scrolling past it retracts it.</p>
           </div>
-          <p class="quake-mobile-note">The interactive demo is hidden on smaller screens. The <a href="#shortcuts">shortcut list</a> below covers the same ground, and the workspace is shown at the top of this page.</p>
+          <p class="quake-mobile-note">The interactive workspace needs a wider screen. The <a href="#shortcuts">shortcut list</a> below covers the same ground, and the workspace is shown at the top of this page.</p>
           <noscript><p class="quake-noscript">JavaScript is off, so the interactive demo cannot open. Every shortcut is listed in the <a href="#shortcuts">shortcuts section</a>.</p></noscript>
-        </div>
-
-        <div class="demo-stage" id="demo-stage" role="region" aria-label="FlexTerm static demo" tabindex="-1" hidden>
-          <div class="demo-window">
-            <div class="demo-fold" aria-hidden="true"></div>
-
-            <div class="demo-bar">
-              <div class="demo-tabs">
-                <span class="demo-tab demo-tab--active"><span class="tab-dot tab-dot--terminal" aria-hidden="true"></span>Terminal</span>
-                <span class="demo-tab"><span class="tab-dot tab-dot--editor" aria-hidden="true"></span>app.ts</span>
-                <span class="demo-tab"><span class="tab-dot tab-dot--sheet" aria-hidden="true"></span>Milestones</span>
-              </div>
-              <div class="demo-bar-end">
-                <span class="demo-badge">Static demo</span>
-                <button class="demo-close" id="demo-close" type="button" aria-label="Close the static demo">
-                  <span>Close</span>
-                  <kbd aria-hidden="true">Esc</kbd>
-                </button>
-              </div>
-            </div>
-
-            <div class="demo-panes">
-              <div class="demo-pane demo-pane--terminal">
-                <div class="demo-pane-label"><span class="tab-dot tab-dot--terminal" aria-hidden="true"></span>Terminal — bash</div>
-<pre class="term" tabindex="0" aria-label="Sample terminal session"><span class="t-prompt">flexterm-demo $</span> ./run-demo.sh
-  <span class="t-dim">compiling</span>  src/app.ts        <span class="t-ok">ok</span>
-  <span class="t-dim">compiling</span>  src/checklist.ts  <span class="t-ok">ok</span>
-  <span class="t-dim">bundling</span>   1.4 kB            <span class="t-ok">ok</span>
-<span class="t-ok">build complete in 0.42s</span>
-
-<span class="t-prompt">flexterm-demo $</span> test
-  <span class="t-ok">PASS</span>  nextMilestone picks the active milestone
-  <span class="t-ok">PASS</span>  greet includes the next milestone title
-  <span class="t-ok">PASS</span>  progress counts done milestones
-
-<span class="t-ok">3 passed</span>, 0 failed  <span class="t-dim">(0.18s)</span>
-
-<span class="t-prompt">flexterm-demo $</span> status
-  <span class="t-blue">terminal</span>  flexterm-demo   <span class="t-dim">idle</span>
-  <span class="t-amber">editor</span>    src/app.ts      <span class="t-dim">saved</span>
-  <span class="t-violet">sheet</span>     Milestones      5 rows
-<span class="t-prompt">flexterm-demo $</span> <span class="t-cursor" aria-hidden="true">▊</span></pre>
-              </div>
-
-              <div class="demo-pane demo-pane--editor">
-                <div class="demo-pane-label"><span class="tab-dot tab-dot--editor" aria-hidden="true"></span>Editor — app.ts</div>
-<pre class="code" tabindex="0" aria-label="Sample TypeScript file app.ts"><span class="ln" aria-hidden="true">1</span><span class="c">// Launch checklist — demo project</span>
-<span class="ln" aria-hidden="true">2</span><span class="c">// A small TypeScript demo service.</span>
-<span class="ln" aria-hidden="true">3</span>
-<span class="ln" aria-hidden="true">4</span><span class="k">interface</span> Milestone {
-<span class="ln" aria-hidden="true">5</span>  id: <span class="t">string</span>;
-<span class="ln" aria-hidden="true">6</span>  title: <span class="t">string</span>;
-<span class="ln" aria-hidden="true">7</span>  status: <span class="s">"done"</span> | <span class="s">"active"</span> | <span class="s">"next"</span>;
-<span class="ln" aria-hidden="true">8</span>}
-<span class="ln" aria-hidden="true">9</span>
-<span class="ln" aria-hidden="true">10</span><span class="k">const</span> milestones: Milestone[] = [
-<span class="ln" aria-hidden="true">11</span>  { id: <span class="s">"M1"</span>, title: <span class="s">"Workspace"</span>, status: <span class="s">"done"</span> },
-<span class="ln" aria-hidden="true">12</span>  { id: <span class="s">"M2"</span>, title: <span class="s">"Launch panel"</span>, status: <span class="s">"active"</span> },
-<span class="ln" aria-hidden="true">13</span>];
-<span class="ln" aria-hidden="true">14</span>
-<span class="ln" aria-hidden="true">15</span><span class="k">export</span> <span class="k">function</span> nextMilestone(list: Milestone[]) {
-<span class="ln" aria-hidden="true">16</span>  <span class="k">return</span> list.find((m) =&gt; m.status === <span class="s">"active"</span>);
-<span class="ln" aria-hidden="true">17</span>}
-<span class="ln" aria-hidden="true">18</span>
-<span class="ln" aria-hidden="true">19</span><span class="k">export</span> <span class="k">function</span> greet(name: <span class="t">string</span>): <span class="t">string</span> {
-<span class="ln" aria-hidden="true">20</span>  <span class="k">const</span> next = nextMilestone(milestones);
-<span class="ln" aria-hidden="true">21</span>  <span class="k">return</span> <span class="s">`Hello, ${name} — next up: ${next?.title}`</span>;
-<span class="ln" aria-hidden="true">22</span>}</pre>
-              </div>
-            </div>
-
-            <div class="demo-foot">
-              <span><kbd>Ctrl+T</kbd> Launch panel</span>
-              <span><kbd>Ctrl+Shift+P</kbd> Command palette</span>
-              <span><kbd>Ctrl+F</kbd> Terminal search</span>
-              <span><kbd>Esc</kbd> Close demo</span>
-            </div>
-          </div>
-
-          <div class="demo-notes">
-            <div>
-              <h3>Terminal</h3>
-              <p>Real emulation with xterm.js — WebGL rendering in release builds, search, clickable links and colour themes. Shells are detected per platform: bash, zsh, fish and sh on Linux; Command Prompt, PowerShell, Windows PowerShell and WSL on Windows.</p>
-            </div>
-            <div>
-              <h3>Editor</h3>
-              <p>Monaco with syntax highlighting and an optional minimap. Tile it next to a terminal and keep the file you are editing in view.</p>
-            </div>
-            <div>
-              <h3>Spreadsheet</h3>
-              <p>A full FortuneSheet surface for quick calculations alongside your terminals. Start one from the launch panel and drag it into place.</p>
-            </div>
-          </div>
-          <p class="demo-footnote">Static reproduction, not the running app. Press <kbd>Esc</kbd> or <kbd>Alt+`</kbd> to close; focus returns to the demo button.</p>
         </div>
       </div>
     </section>
@@ -235,35 +148,58 @@
         </header>
 
         <ul class="feature-grid" role="list">
-          <li class="feature">
+          <li class="feature feature--workspace">
             <p class="feature-kicker"><span class="feature-dot feature-dot--lime" aria-hidden="true"></span>Workspace</p>
             <h3>Tiled by dragging</h3>
-            <p>Arrange terminals, editors and spreadsheets in any split layout. Split a pane with <kbd>Ctrl+Shift+D</kbd> or drag a launcher button to place it; cycle tabs with <kbd>Ctrl+Tab</kbd> and move between panes with <kbd>Alt+←</kbd> / <kbd>Alt+→</kbd>.</p>
+            <ul class="feature-list" role="list">
+              <li><strong>Drag-and-drop tiling.</strong> Arrange terminals, editors and spreadsheets in any split layout; split a pane with <kbd>Ctrl+Shift+D</kbd> or drag a launcher button to place it.</li>
+              <li><strong>Tabs and focus.</strong> Cycle tabs with <kbd>Ctrl+Tab</kbd> / <kbd>Ctrl+Shift+Tab</kbd> and move between panes with <kbd>Alt+←</kbd> / <kbd>Alt+→</kbd>.</li>
+              <li><strong>Quake mode.</strong> Show or hide the window from anywhere with the global <kbd>Alt+`</kbd> hotkey and resize it with <kbd>Ctrl+Alt+↓</kbd> / <kbd>Ctrl+Alt+↑</kbd>.</li>
+            </ul>
           </li>
-          <li class="feature">
+          <li class="feature feature--terminals">
             <p class="feature-kicker"><span class="feature-dot feature-dot--blue" aria-hidden="true"></span>Terminals</p>
             <h3>Real terminal emulation</h3>
-            <p>xterm.js with WebGL rendering in release builds, search with <kbd>Ctrl+F</kbd>, clickable web links and colour themes. Multiple shells are detected per platform — bash, zsh, fish and sh on Linux; Command Prompt, PowerShell, Windows PowerShell and WSL on Windows. Optional scrollback history restores a terminal's output later.</p>
+            <ul class="feature-list" role="list">
+              <li><strong>Real emulation.</strong> xterm.js with WebGL rendering in release builds, search (<kbd>Ctrl+F</kbd>), clickable web links and colour themes.</li>
+              <li><strong>Shells, detected per platform.</strong> Command Prompt, PowerShell, Windows PowerShell and WSL on Windows; bash, zsh, fish and sh on Linux.</li>
+              <li><strong>Scrollback history.</strong> Optionally save a terminal's output and restore it later.</li>
+            </ul>
           </li>
-          <li class="feature">
+          <li class="feature feature--editor">
             <p class="feature-kicker"><span class="feature-dot feature-dot--amber" aria-hidden="true"></span>Editor</p>
             <h3>Monaco, beside the prompt</h3>
-            <p>Monaco Editor with syntax highlighting and an optional minimap. Tile it next to a terminal and keep the source file you are editing in view.</p>
+            <ul class="feature-list" role="list">
+              <li><strong>Monaco Editor.</strong> Syntax highlighting and an optional minimap.</li>
+              <li><strong>Next to the prompt.</strong> Tile an editor beside a terminal and keep the source file you are working on in view.</li>
+            </ul>
           </li>
-          <li class="feature">
+          <li class="feature feature--spreadsheet">
             <p class="feature-kicker"><span class="feature-dot feature-dot--violet" aria-hidden="true"></span>Spreadsheet</p>
             <h3>A full spreadsheet surface</h3>
-            <p>A complete FortuneSheet surface for quick calculations alongside your terminals — open it from the launch panel or a launcher button and place it in the layout.</p>
+            <ul class="feature-list" role="list">
+              <li><strong>FortuneSheet grid.</strong> A full spreadsheet surface for quick calculations alongside your terminals.</li>
+              <li><strong>Part of the layout.</strong> Open it from the launch panel, then drag it into place like any other pane.</li>
+            </ul>
           </li>
-          <li class="feature">
+          <li class="feature feature--launch">
             <p class="feature-kicker"><span class="feature-dot feature-dot--blue" aria-hidden="true"></span>Launching &amp; commands</p>
             <h3>Launch panel and command palette</h3>
-            <p><kbd>Ctrl+T</kbd> opens a floating launch panel for starting terminals (one entry per detected shell), editors and spreadsheets. <kbd>Ctrl+Shift+P</kbd> runs actions without reaching for the mouse. While the launch panel has focus, single unmodified keys work too: <kbd>T</kbd>, <kbd>E</kbd>, <kbd>S</kbd>, <kbd>D</kbd>, <kbd>O</kbd> and <kbd>P</kbd>.</p>
+            <ul class="feature-list" role="list">
+              <li><strong>Launch panel.</strong> <kbd>Ctrl+T</kbd> opens a floating panel for terminals (one entry per detected shell), editors and spreadsheets.</li>
+              <li><strong>Command palette.</strong> <kbd>Ctrl+Shift+P</kbd> runs actions without reaching for the mouse.</li>
+              <li><strong>Single-key choices.</strong> While the launch panel has focus, unmodified keys work: <kbd>T</kbd> terminal, <kbd>E</kbd> editor, <kbd>S</kbd> spreadsheet, <kbd>D</kbd> split, <kbd>O</kbd> settings, <kbd>P</kbd> palette.</li>
+            </ul>
           </li>
-          <li class="feature">
+          <li class="feature feature--settings">
             <p class="feature-kicker"><span class="feature-dot feature-dot--paper" aria-hidden="true"></span>Settings</p>
             <h3>Yours to configure</h3>
-            <p>Themes, font size and quake edge/height. Enable or disable individual shells and pick a default. Add custom shell profiles, save and apply named layout presets, name terminal tabs dynamically from their current folder — and remap any shortcut in the table below.</p>
+            <ul class="feature-list" role="list">
+              <li><strong>Appearance.</strong> Themes, font size and quake edge/height.</li>
+              <li><strong>Shells and profiles.</strong> Enable or disable shells, choose a default, and add custom shell profiles.</li>
+              <li><strong>Layouts and tabs.</strong> Save and apply named layout presets, and optionally name terminal tabs from their current folder.</li>
+              <li><strong>Shortcuts.</strong> Remap any shortcut in the table below.</li>
+            </ul>
           </li>
         </ul>
       </div>
@@ -505,6 +441,14 @@ npm run build:unpackaged # release binary without bundling</code></pre>
     </div>
   </footer>
 
+  <button class="workspace-dock" id="workspace-dock" type="button" aria-expanded="false" aria-controls="demo-overlay" aria-label="Open the demo workspace">
+    <span class="dock-icon" aria-hidden="true">
+      <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M3.5 6 8 10.5 12.5 6"/></svg>
+    </span>
+    <span class="dock-label" aria-hidden="true">Workspace</span>
+  </button>
+
+  <script src="assets/demo/demo.js" defer></script>
   <script src="assets/js/site.js" defer></script>
 </body>
 </html>

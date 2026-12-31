@@ -1,7 +1,9 @@
-/* FlexTerm landing page — static demo toggle.
-   The demo is progressive enhancement: the button always works, and Alt+`
-   is a convenience mirroring the app's quake hotkey. Alt+` is only listened
-   for on wide viewports, where the demo exists. */
+/* FlexTerm landing page behaviour.
+   1. In-motion clip: pause/play and lazy, motion-sensitive autoplay.
+   2. Quake demo: the big button and right-side dock drop a fixed workspace
+      overlay from the top; scrolling into the demo section does the same and
+      scrolling past it retracts an auto-opened overlay. No keyboard shortcut
+      is registered on the page. */
 (function () {
   "use strict";
 
@@ -75,20 +77,36 @@
     });
   })();
 
+  // ------------------------------------------------------------------------
+  // Slide-down quake workspace.
+  // Auto-open: demo section top reaches 62% of the viewport height, after at
+  // least 24px of scrolling. Auto-hide: the Features section top reaches the
+  // overlay's own bottom edge plus 24px. A manual close disarms auto-open
+  // until the demo section is back below that line plus a 48px gap.
+  // ------------------------------------------------------------------------
+  var overlay = document.getElementById("demo-overlay");
   var trigger = document.getElementById("demo-trigger");
-  var stage = document.getElementById("demo-stage");
-  var closeButton = document.getElementById("demo-close");
-  var label = document.getElementById("demo-trigger-label");
-  if (!trigger || !stage || !closeButton || !label) return;
+  var dock = document.getElementById("workspace-dock");
+  var triggerLabel = document.getElementById("demo-trigger-label");
+  var demoSection = document.getElementById("demo");
+  var featuresSection = document.getElementById("features");
+  if (!overlay || !trigger || !dock || !triggerLabel) return;
 
-  var narrowQuery = window.matchMedia("(max-width: 959px)");
-  var reduceQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
-  var closedLabel = "Open the demo";
-  var openLabel = "Close the demo";
+  var dockLabel = dock.querySelector(".dock-label");
+  var wideQuery = window.matchMedia("(min-width: 960px)");
 
-  function isOpen() {
-    return trigger.getAttribute("aria-expanded") === "true";
-  }
+  var OPEN_AT = 0.62;
+  var REARM_GAP = 48;
+  var HIDE_GAP = 24;
+  var MIN_SCROLL = 24;
+
+  var state = {
+    open: false,
+    mode: null, // "auto" | "manual" | null
+    autoArmed: true,
+    lastOpener: null,
+    scheduled: false
+  };
 
   function isEditable(target) {
     if (!(target instanceof Element)) return false;
@@ -97,81 +115,149 @@
     return target.isContentEditable || !!target.closest('[contenteditable="true"]');
   }
 
-  function openDemo() {
-    if (narrowQuery.matches) return;
-    stage.hidden = false;
-    trigger.setAttribute("aria-expanded", "true");
-    label.textContent = openLabel;
+  function setExpanded(expanded) {
+    trigger.setAttribute("aria-expanded", expanded ? "true" : "false");
+    triggerLabel.textContent = expanded ? "Close the demo" : "Open the demo";
+    dock.setAttribute("aria-expanded", expanded ? "true" : "false");
+    dock.setAttribute("aria-label", expanded ? "Close the demo workspace" : "Open the demo workspace");
+    if (dockLabel) dockLabel.textContent = expanded ? "Close" : "Workspace";
+  }
 
-    // Move the reading position into the revealed region; the stage is
-    // non-interactive, so it is a landing anchor rather than a focus trap.
-    stage.focus({ preventScroll: true });
-
-    var header = document.querySelector(".site-header");
-    var headerHeight = header ? header.offsetHeight : 0;
-    var rect = stage.getBoundingClientRect();
-    var viewport = window.innerHeight;
-    var wellPlaced = rect.top >= headerHeight + 8 && rect.top <= viewport - 160;
-    if (!wellPlaced) {
-      stage.scrollIntoView({
-        block: "start",
-        behavior: reduceQuery.matches ? "auto" : "smooth"
-      });
+  function focusIfPossible(element) {
+    if (!element || typeof element.focus !== "function") return;
+    if (element.getClientRects().length === 0) return;
+    try {
+      element.focus({ preventScroll: true });
+    } catch (error) {
+      element.focus();
     }
   }
 
-  function closeDemo(restoreFocus) {
-    if (!isOpen() && stage.hidden) return;
-    stage.hidden = true;
-    trigger.setAttribute("aria-expanded", "false");
-    label.textContent = closedLabel;
-    if (restoreFocus !== false && !narrowQuery.matches) {
-      trigger.focus();
+  function openOverlay(source, opener) {
+    if (state.open || !wideQuery.matches) return;
+    state.open = true;
+    state.mode = source;
+    if (source === "manual" && opener) state.lastOpener = opener;
+    overlay.removeAttribute("inert");
+    overlay.setAttribute("aria-hidden", "false");
+    overlay.setAttribute("data-open", "true");
+    setExpanded(true);
+
+    if (source === "manual") {
+      // Leave the focus alone for scroll-triggered opens.
+      var closeButton = overlay.querySelector("[data-demo-close]");
+      focusIfPossible(closeButton || overlay);
     }
   }
 
-  function toggleDemo() {
-    if (isOpen()) {
-      closeDemo();
-    } else {
-      openDemo();
+  function closeOverlay(source, focusTarget) {
+    if (!state.open) return;
+    var focusWasInside = overlay.contains(document.activeElement);
+    var opener = state.lastOpener;
+    state.open = false;
+    state.mode = null;
+    overlay.setAttribute("data-open", "false");
+    overlay.setAttribute("inert", "");
+    overlay.setAttribute("aria-hidden", "true");
+    setExpanded(false);
+    window.dispatchEvent(new CustomEvent("demo-overlay-closed"));
+    if (source === "user") {
+      // Closing while already above the trigger line leaves auto-open armed;
+      // closing in/near the demo section requires scrolling back above it.
+      var openLine = window.innerHeight * OPEN_AT + REARM_GAP;
+      state.autoArmed = !!(demoSection && demoSection.getBoundingClientRect().top > openLine);
+    } else if (source !== "auto") {
+      state.autoArmed = false;
     }
+
+    var target = focusTarget;
+    if (!target && source === "auto" && focusWasInside) {
+      target = opener || trigger;
+    }
+    if (target) focusIfPossible(target);
+    state.lastOpener = null;
   }
 
-  trigger.addEventListener("click", toggleDemo);
-  closeButton.addEventListener("click", function () {
-    closeDemo();
+  trigger.addEventListener("click", function () {
+    if (state.open) closeOverlay("user", trigger);
+    else openOverlay("manual", trigger);
+  });
+
+  dock.addEventListener("click", function () {
+    if (state.open) closeOverlay("user", dock);
+    else openOverlay("manual", dock);
+  });
+
+  // The React demo renders its own Close button with data-demo-close.
+  overlay.addEventListener("click", function (event) {
+    var node = event.target;
+    var closer = node && node.closest ? node.closest("[data-demo-close]") : null;
+    if (!closer) return;
+    var target = state.lastOpener || (overlay.contains(document.activeElement) ? trigger : null);
+    closeOverlay("user", target || trigger);
   });
 
   document.addEventListener("keydown", function (event) {
-    if (event.key === "Escape" && isOpen()) {
-      if (isEditable(event.target)) return;
-      event.preventDefault();
-      closeDemo();
+    if (event.key !== "Escape" || !state.open) return;
+    if (isEditable(event.target)) return;
+    event.preventDefault();
+    var inside = overlay.contains(document.activeElement);
+    var target = state.lastOpener || (inside ? trigger : null);
+    closeOverlay("user", target || (inside ? trigger : null));
+  });
+
+  function updateAuto() {
+    state.scheduled = false;
+    if (!wideQuery.matches || !demoSection || !featuresSection) return;
+
+    var viewportHeight = window.innerHeight;
+    var openLine = viewportHeight * OPEN_AT;
+    var sectionTop = demoSection.getBoundingClientRect().top;
+    var featuresTop = featuresSection.getBoundingClientRect().top;
+    var overlayHeight = overlay.offsetHeight || viewportHeight * 0.68;
+
+    if (!state.open) {
+      if (sectionTop > openLine + REARM_GAP) state.autoArmed = true;
+      var inZone = sectionTop <= openLine;
+      var pastDemo = featuresTop <= overlayHeight + HIDE_GAP;
+      if (state.autoArmed && inZone && !pastDemo && window.scrollY > MIN_SCROLL) {
+        openOverlay("auto");
+      }
       return;
     }
 
-    // Alt+` (physical Backquote key, plus the character on layouts where it
-    // differs). Never fire while typing, and never on narrow viewports.
-    var isBackquote = event.code === "Backquote" || event.key === "`" || event.key === "~";
-    if (!isBackquote || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    if (isEditable(event.target) || narrowQuery.matches) return;
-    event.preventDefault();
-    toggleDemo();
-  });
+    if (state.mode === "auto" && featuresTop <= overlayHeight + HIDE_GAP) {
+      closeOverlay("auto");
+    }
+  }
 
-  // If the viewport shrinks past the breakpoint while open, hide the stage.
-  var onViewportChange = function () {
-    if (narrowQuery.matches && isOpen()) closeDemo(false);
-  };
-  if (typeof narrowQuery.addEventListener === "function") {
-    narrowQuery.addEventListener("change", onViewportChange);
-  } else if (typeof narrowQuery.addListener === "function") {
-    narrowQuery.addListener(onViewportChange);
+  function scheduleAuto() {
+    if (state.scheduled) return;
+    state.scheduled = true;
+    window.requestAnimationFrame(updateAuto);
+  }
+
+  window.addEventListener("scroll", scheduleAuto, { passive: true });
+  window.addEventListener("resize", function () {
+    if (!wideQuery.matches && state.open) closeOverlay("resize");
+    scheduleAuto();
+  });
+  if (typeof wideQuery.addEventListener === "function") {
+    wideQuery.addEventListener("change", function () {
+      if (!wideQuery.matches && state.open) closeOverlay("resize");
+      scheduleAuto();
+    });
+  } else if (typeof wideQuery.addListener === "function") {
+    wideQuery.addListener(function () {
+      if (!wideQuery.matches && state.open) closeOverlay("resize");
+      scheduleAuto();
+    });
   }
 
   // Keep the initial state consistent with the markup.
-  trigger.setAttribute("aria-expanded", "false");
-  stage.hidden = true;
-  label.textContent = closedLabel;
+  setExpanded(false);
+  overlay.setAttribute("data-open", "false");
+  overlay.setAttribute("aria-hidden", "true");
+  overlay.setAttribute("inert", "");
+  scheduleAuto();
 })();
