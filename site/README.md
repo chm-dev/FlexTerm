@@ -41,6 +41,15 @@ Any static file server works. Asset and link paths are relative so the folder
 can be served from a subpath; there is no service worker, analytics, cookie,
 or third-party request.
 
+## Hosting
+
+Published to GitHub Pages at <https://chm-dev.github.io/FlexTerm/> by
+`.github/workflows/pages.yml` on pushes to `main` that change `site/` (or
+manually with `workflow_dispatch`). The workflow copies the runtime files to
+`_site` and leaves this README and the `demo/` build sources out of the
+artifact. Canonical, OG and Twitter URLs point at the Pages URL; update them
+if a custom domain replaces the default host.
+
 ## Layout
 
 | Path | Contents |
@@ -289,9 +298,6 @@ layers, so visual sign-off uses Firefox renders.
 
 ## Deferred / handoff notes
 
-- **Hosting is deferred.** No GitHub Pages workflow, custom domain, canonical
-  URL or `og:url` was added. `og:image`/`twitter:image` are relative for now;
-  make them absolute (and add `og:url`) once the final host URL exists.
 - Links to `README.md`, `#readme`, `#install`, `#default-shortcuts` and the
   project README anchors assume `session/s14-readme-pages` merges to `main`
   (`README.md` is new on that branch). `LICENSE` is bundled at the site root
