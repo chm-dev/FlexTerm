@@ -121,12 +121,15 @@ upgrade those dependencies.
 - **Motion clip:** `preload="metadata"`, poster, muted, loop, playsinline;
   script removes `autoplay` as a no-JS fallback and plays only while the clip
   is in view on wide, non-reduced-motion contexts. A visible Pause/Play button
-  is always available. The current caption describes the current
-  `docs/media` recording (the Terminal tab dragged into the editor's tab strip;
-  the layout retiles into a tabbed pane above the spreadsheet). If
-  `docs/media/drag-drop.*` is replaced with the launcher-card → split-tabset
-  recording, copy all four files and update the In-motion heading, lede, video
-  `aria-label`, figcaption, bullet copy and this README.
+  is always available. The clip (`docs/media` commit ea62dc0, copied
+  byte-identically into `assets/media/`) starts on the two-pane Terminal |
+  Editor workspace, opens the top-bar Launch panel, drags the Spreadsheet card
+  to the bottom edge of the Editor tabset (bottom-half split preview), and
+  drops to a three-pane layout: Terminal left, Editor above Spreadsheet on the
+  right. The caption calls this a launcher drag/split — it is not a tab drag
+  and the card is not dropped into a tab strip. If `docs/media/drag-drop.*` is
+  replaced again, re-copy all four files and update the In-motion heading,
+  lede, video `aria-label`, figcaption, bullets and this README.
 - **Features:** six groups, each a short heading plus 2–4 bullet points with
   bold lead-ins and 1–2 sentence descriptions; facts are condensed from the
   README. The first group leads with the default-and-only quake-console fact;
@@ -159,12 +162,19 @@ Run the preview server, then check:
    and carry the quake-style console, default-and-only positioning; links point
    at the GitHub repo/README/docs and contain no Download CTA. `grep -ri
    "quake[ ]mode" site/` should find nothing.
+6. In-motion: the clip shows a launcher card dragged from the top-bar Launch
+   panel to the Editor tabset's bottom edge and split; the heading, lede, video
+   `aria-label`, figcaption and bullets describe a launcher drag/split, not a
+   tab drag or a tab-strip drop. Media copies hash-match `docs/media/`.
 
 Checked with headless Firefox renders (1440×1200 desktop, 390×900 mobile, the
 opened overlay and the Features section) and a raw CDP/Chromium audit
 (interaction, launcher, drag/split/resize, auto thresholds, focus, overflow,
 ARIA, network); the launcher panel itself was inspected in a Chromium capture.
-The Vivaldi build used for CDP defaults to form-controls-only Tab order, so
+The launcher→split clip's frames were inspected (two-pane start, launch panel,
+bottom-half split preview, three-pane result) and the four media copies
+hash-match `docs/media/` at ea62dc0. The Vivaldi build used for CDP defaults to
+form-controls-only Tab order, so
 skip-link and link focus were verified by focus behaviour/semantics rather than
 a simulated Tab press; Vivaldi's `captureBeyondViewport` screenshots also tile
 incorrectly on fixed/transformed layers, so visual sign-off uses Firefox
@@ -182,11 +192,11 @@ renders.
 - The Platform strip carries the current CI status from the README: CI is red
   at the Rust dependency-audit step (#83). Update or remove that sentence when
   the issue clears; re-check this page whenever the README changes.
-- **In-motion media:** `site/assets/media/` mirrors the current `docs/media/`
-  recording. The replacement launcher→split clip is still being rerecorded;
-  when its sync go-ahead arrives, re-copy the four files and update the
-  caption/alt/heading as described above (and keep README.md in sync). Do not
-  pair the old tab-drag caption with a new clip.
+- **In-motion media:** `site/assets/media/` mirrors `docs/media/` at commit
+  ea62dc0 (the launcher card dragged from the top-bar panel to the Editor
+  tabset's bottom edge to split it). After any media change, verify
+  byte-identical hashes and update the heading, caption, alt and this README
+  together; never pair a tab-drag caption with this clip.
 - FlexLayout's tab/close/splitter UI is pointer-driven (library tabs are divs);
   all demo-level controls (Launcher, cards, shell chips, Reset, Close, dock,
   big button) are real buttons. Keyboard users can add panes and reset the
