@@ -500,6 +500,20 @@ h1 {
 .key-trigger:active { transform: translateY(1px); }
 .key-trigger[aria-expanded="true"] { border-color: var(--ft-accent); }
 
+/* Tada-style wobble with a short active sequence and a quiet pause. */
+@keyframes open-console-tada {
+  0%, 40%, 100% { transform: scale(1) rotate(0deg); }
+  5%, 10% { transform: scale(0.94) rotate(-4deg); }
+  15%, 25%, 35% { transform: scale(1.08) rotate(4deg); }
+  20%, 30% { transform: scale(1.08) rotate(-4deg); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .key-trigger[aria-expanded="false"] {
+    transform-origin: center;
+    animation: open-console-tada 5s ease-in-out infinite;
+  }
+}
+
 .key-trigger-kbd {
   display: inline-flex;
   align-items: center;
@@ -666,7 +680,10 @@ h1 {
 /* --------------------------------------------------------------------------
    Sections
    -------------------------------------------------------------------------- */
-.section { padding-block: clamp(48px, 6vw, 92px); }
+.section {
+  padding-block: clamp(48px, 6vw, 92px);
+  background: var(--ft-canvas);
+}
 
 .section-head { max-width: 760px; margin-bottom: clamp(32px, 5vw, 56px); }
 .section-head h2 { margin-top: 10px; }
@@ -716,7 +733,7 @@ h1 {
 
 /* Showcase */
 .showcase {
-  background: var(--ft-ink-1);
+  background: var(--ft-canvas);
   border-block: 1px solid var(--ft-hairline);
 }
 
@@ -755,6 +772,7 @@ h1 {
 .shot figcaption kbd { padding: 1px 5px; font-size: 0.78em; }
 
 /* In motion */
+.motion { background: var(--ft-ink-1); }
 .motion-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.42fr) minmax(0, 0.78fr);
