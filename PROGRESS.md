@@ -5,6 +5,50 @@ done, key decisions, and outcomes. Consult on demand when you need the why or
 the proof — do **not** read this at session start; read `HANDOFF.md` first.
 
 ---
+## 2026-12-31 — S14 accepted and merged; landing page deployed to GitHub Pages
+
+User accepted round 4, pushed one final CSS correction (`4cb0eb5`: quake
+demo section ink background and bottom hairline, reduced section
+padding), and asked to retain it, merge to `main`, and orchestrate a
+GitHub Pages deployment.
+
+- **Merge (`35fc8b8`):** `session/s14-readme-pages` merged into `main`
+  with `--no-ff` (`Merge branch 'session/s14-readme-pages' (#86)`),
+  retaining `4cb0eb5`. #86/#18/#22 were auto-closed by the merge and are
+  Done on the board; a deployment note was added to #86. The branch was
+  deleted locally and on `origin`.
+- **Hosting:** enabled GitHub Pages with Actions as source
+  (`build_type=workflow`, HTTPS enforced) via the REST API. Added
+  `.github/workflows/pages.yml` (`350f333`): `main` pushes touching
+  `site/**` or the workflow, plus `workflow_dispatch`; `contents: read`,
+  `pages: write`, `id-token: write`; `github-pages` environment;
+  checkout@v7, configure-pages@v6, stage `site/` into `_site` excluding
+  `site/README.md` and `site/demo/`, upload-pages-artifact@v5, then
+  deploy-pages@v5. Canonical, `og:url`, `og:image` and `twitter:image`
+  now use absolute `https://chm-dev.github.io/FlexTerm/...` URLs;
+  runtime asset links remain relative. `site/README.md` hosts the
+  hosting note, and the repository Website field points at the site.
+- **Deploy:** workflow run `52982150670` green; the site returns 200 for
+  `/FlexTerm/`, index, CSS/JS, fonts, screenshots, media, manifest,
+  `og-image.png` and `LICENSE`; the excluded README and demo sources
+  return 404. Live runtime files hash-match `site/`, including the
+  user's `4cb0eb5` CSS. No custom domain.
+- **Verification:** `npm test -- --run` = 42 files / 612 tests green on
+  `main`. Fresh `pages-qa-glimmer` QA **PASS** on the live site via
+  headless Chromium/CDP: page byte-identical to `site/index.html` at
+  `350f333`; all runtime assets 200 (including four woff2 fonts and
+  all 13 images); excluded README/demo sources 404; canonical, `og:url`,
+  `og:image`, `twitter:image` correct; 25/25 initial requests with 0
+  failures and 0 console messages; section order plus 6 one-sentence
+  feature cards; dock and big button open the overlay with 3 tabs;
+  downward auto-open at scrollY=2700 and close on upward scroll; no
+  horizontal overflow at 1440 (1425/1425) or emulated 375px, where the
+  demo trigger/overlay and dock are hidden. QA screenshots:
+  `/tmp/pages-qa-desktop.png`, `/tmp/pages-qa-desktop-overlay.png`,
+  `/tmp/pages-qa-desktop-autoopen.png`, `/tmp/pages-qa-narrow.png`.
+  No app code changed; no full Tauri build (S14 was docs/site-only).
+
+---
 ## 2026-12-31 — S14 round 4: direction-aware auto open/close, six one-sentence component features, In motion before Screenshots, README LLM-built note + badges; handed over, awaiting user acceptance
 
 User round-4 feedback 2026-12-31 on the round-3 landing page: the
