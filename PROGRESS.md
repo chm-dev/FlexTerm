@@ -5,6 +5,102 @@ done, key decisions, and outcomes. Consult on demand when you need the why or
 the proof — do **not** read this at session start; read `HANDOFF.md` first.
 
 ---
+## 2026-12-31 — S14 round 4: direction-aware auto open/close, six one-sentence component features, In motion before Screenshots, README LLM-built note + badges; handed over, awaiting user acceptance
+
+User round-4 feedback 2026-12-31 on the round-3 landing page: the
+terminal auto-opened at the right place but did not close when
+scrolling back up; the Features section was still too verbose; and
+the In motion section should come before Screenshots. Latest
+clarification: the previous component-based feature points/layout
+were fine — keep the six component groups in order/layout, one short
+high-level sentence each, dropping hotkeys info and deep stack
+details, and include tiled-by-dragging. Layout/order and quake
+default/only clarity were to be kept. Work continued on
+`session/s14-readme-pages` after the round-3 handover `fdc1c78`;
+fresh round-4 workers only (old workers not reused, per user
+instruction); branch stays unmerged.
+
+- **Direction-aware auto-open/close (site, `c528fe2`):** auto-open
+  fires only on a downward scroll, once the “The product is the
+  visual.” Screenshots heading (`#screenshots-title`) has been on
+  screen and its top reaches 42% of the viewport height (after ≥24 px
+  of scrolling, 6 px direction hysteresis). An auto-opened console
+  retracts on an upward scroll and never auto-opens on an upward
+  pass; auto-hide retracts it when the Shortcuts (`#shortcuts`)
+  section top reaches the overlay bottom +24 px. Manual opens
+  (big button / Console dock) stay open; manual close disarms until
+  the heading is back below the 42% line +48 px. Hero, demo, Features
+  and In motion never auto-open. Measured at 1440×900
+  (Firefox/Selenium): first open y=2688, titleTop 377; auto-hide
+  y=4599 (overlay 612 px, Shortcuts doc top 5185); closes on the
+  first 10 px scroll up (y=2690) and stays closed to the top, then
+  reopens only on the downward pass (y=2699). Threshold values are
+  browser-dependent.
+- **Features (site, `c528fe2`):** six component groups in the
+  previous order/layout — Quake console, Terminal, Editor,
+  Spreadsheet, Launch panel, Settings — each exactly one short,
+  high-level sentence (no hotkeys info, no deep stack details such
+  as xterm.js/WebGL/Monaco/FortuneSheet/shell lists). Lead-in
+  “runs only as a quake console; no normal-window mode.” kept. An
+  intermediate four-long-bullet attempt was superseded by the latest
+  clarification. **Section order:** Hero → demo → Features →
+  **In motion** → **Screenshots** → Shortcuts → Platforms.
+  TRY IT lime tag/arrow, right-edge centered Console dock, plain
+  technical copy and quake default/only clarity retained.
+- **README (`44c1328`, `010cccc`):** LLM-built blockquote under the
+  hero screenshot — 90% of the app created using self-hosted LLM
+  models (70% Muse Glimmer 1.5, 20% Qwen4 35B) and 10% DeepSeek
+  v4.1 (1017 and 1214) via hosted API. Five centered shields.io
+  badges immediately below the lockup, before the italic pitch:
+  License MIT (→ `LICENSE`), platforms, Tauri 2, React 18,
+  LLM-built 90% self-hosted. No CI/build/release/download badge.
+- **User-owned README badge edits (retained, `ed5386e`, `85826d8`):**
+  platform badge label shortened to `Win_x64`; LLM badge restyled
+  to `Local_LLM-built` with `labelColor=C9F45A` (Tauri `logoColor`
+  fixed from a raw `#` fragment to `C9F45A`, stray `ede` line
+  removed) — the user explicitly said these were their changes and
+  to commit them.
+
+Commits: `44c1328`, `010cccc`, `c528fe2` (task-22 site),
+`ed5386e`, `85826d8`, plus this handover docs commit. Board
+#86/#18/#22 went In review → In progress (round-4 feedback comment
+on #22, task-23) → In review; no merge, close, or Done.
+
+Verification: QA (task-24) **PASS** at `85826d8` — headless Firefox
+162 + Selenium at true 1440×900: no auto-open through hero/demo/
+Features/In motion; first open y=2688 (titleTop 377); auto-hide
+y=4599; close on first 10 px scroll up, stays closed upward,
+reopens only on downward pass; manual stays (y=500/4500/back up),
+Esc returns focus to the trigger, dock open/close, no focus steal
+on auto-open; deep links `#shortcuts`/`#screenshots`/`#features`
+stay closed; six features × exactly one sentence, no hotkeys/deep
+stack; order as above; README blockquote/badges (5 × 200
+image/svg+xml, alt texts, no CI/release badge) and local links
+intact; TRY IT tag/arrow rects above the button, hidden <960 px;
+dock right=1440, centerY=450; demo renders FlexLayout (3 tabs);
+zero external resource loads; 42 local site refs and 15 external
+links all 200; no horizontal overflow 1440–500 (375 via the ≤959 px
+behaviour — Firefox headless minimum window 500 px); `npm test --
+--run` = 42 files / 612 tests green. No full Tauri build
+(docs/site-only); no app code changes.
+
+Worker performance report (round 4):
+- **s14-deepseek-site-r4** (task-22) — grade **A**: direction-aware
+  auto open/close, concise six-component features, section reorder,
+  thorough checks; QA passed first pass.
+- **s14-glimmer-docs4** (tasks 23, 26, 27, 28, 29, 24, 25) — grade
+  **A**: fast round-4 board/comments, README LLM note/badges, clean
+  handling of the user's badge edits (removed stray `ede`, fixed
+  raw `#`, retained `Local_LLM-built` label), thorough QA PASS,
+  accurate handover/push.
+- Old workers were not reused per user instruction (round-3 workers
+  `s14-glimmer-readme` stopped by user; `s14-glimmer-shots`/`clip2`/
+  `docs3` and `s14-deepseek-site` idle); no round-4 output from them.
+
+Lesson: fresh round-4 workers plus user-owned README badge edits
+converged cleanly; QA confirmed direction-aware auto behaviour and
+six one-sentence component features first pass.
+
 ## 2026-12-31 — S14 round 3: auto-open moved lower, features to two bullets, plain technical copy, TRY IT label, right-edge Console dock; handed over, awaiting user acceptance
 
 User round-3 feedback 2026-12-31 on the reworked landing page: the
