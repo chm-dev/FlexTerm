@@ -6,21 +6,21 @@
   </picture>
 </p>
 
-<p align="center"><em>A flexible terminal emulator with drag-and-drop layout — terminals, an editor, and spreadsheets tiled side by side.</em></p>
+<p align="center"><em>A quake-style drop-down console with drag-and-drop layout — terminals, an editor, and spreadsheets tiled side by side.</em></p>
 
 <p align="center">
   <img src="docs/screenshots/01-workspace.png" alt="FlexTerm workspace: a terminal, a code editor, and a spreadsheet tiled together in one window" width="960">
 </p>
 
-FlexTerm is a desktop terminal built on [Tauri](https://github.com/tauri-apps/tauri) and React. Instead of one terminal at a time, you tile terminals, a code editor, and spreadsheets into a workspace you arrange by dragging — and summon the whole thing with a global hotkey, like a drop-down console.
+FlexTerm is a quake-style console, not an ordinary window: it stays hidden out of the way and drops down from the top of the screen with a global hotkey. Quake is the default and only mode — there is no normal-window alternative. Built on [Tauri](https://github.com/tauri-apps/tauri) and React, it tiles terminals, a code editor, and spreadsheets into a drag-and-drop workspace.
 
 ## Features
 
 ### Workspace
 
+- **Quake console** — the default and only way FlexTerm appears: hidden out of the way until summoned, dropping down from the top of the screen. Toggle it from anywhere with the global ``Alt+` `` hotkey, and resize it with `Ctrl+Alt+↓` / `Ctrl+Alt+↑`.
 - **Drag-and-drop tiling** — arrange terminals, editors, and spreadsheets in any split layout; split a pane with `Ctrl+Shift+D` or drag a launcher button to place it.
 - **Tabs and focus** — cycle tabs with `Ctrl+Tab` / `Ctrl+Shift+Tab` and move between panes with `Alt+←` / `Alt+→`.
-- **Quake mode** — show or hide the window from anywhere with the global ``Alt+` `` hotkey, and resize it with `Ctrl+Alt+↓` / `Ctrl+Alt+↑`.
 
 ### Terminals
 
@@ -43,7 +43,7 @@ FlexTerm is a desktop terminal built on [Tauri](https://github.com/tauri-apps/ta
 
 ### Settings
 
-- Themes, font size, and quake edge/height.
+- Themes, font size, and console edge/height.
 - Enable or disable individual shells, pick a default shell.
 - Add custom shell profiles, save and apply named layout presets, and optionally name terminal tabs dynamically from their current folder.
 - Remap any shortcut in the table below — the defaults are not fixed.
@@ -109,11 +109,11 @@ CI runs the same test and build commands on Windows and Linux and uploads the re
 
 ## Default shortcuts
 
-All shortcuts — including the global quake toggle — are rebindable in Settings. The quake toggle is a global hotkey and works while other apps are focused.
+All shortcuts — including the global quake-console toggle — are rebindable in Settings. The quake-console toggle is a global hotkey and works while other apps are focused.
 
 | Action | Default |
 |---|---|
-| Toggle quake window (global) | ``Alt+` `` |
+| Toggle quake console (global) | ``Alt+` `` |
 | Toggle launch panel | `Ctrl+T` |
 | Open command palette | `Ctrl+Shift+P` |
 | Open settings | `Ctrl+,` |
