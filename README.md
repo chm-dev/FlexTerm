@@ -12,6 +12,8 @@
   <img src="docs/screenshots/01-workspace.png" alt="FlexTerm workspace: a terminal, a code editor, and a spreadsheet tiled together in one drop-down console" width="960">
 </p>
 
+> **LLM-built:** 90% of the app was created using self-hosted LLM models (70% Muse Glimmer 1.5, 20% Qwen4 35B) and 10% DeepSeek v4.1 (1017 and 1214).
+
 FlexTerm is a quake-style console, not an ordinary window: it stays hidden out of the way and drops down from the top of the screen with a global hotkey. Quake is the default and only mode — there is no normal-window alternative. Built on [Tauri](https://github.com/tauri-apps/tauri) and React, it tiles terminals, a code editor, and spreadsheets into a drag-and-drop workspace.
 
 ## Features
