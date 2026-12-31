@@ -54,10 +54,10 @@ if a custom domain replaces the default host.
 
 | Path | Contents |
 |---|---|
-| `index.html` | The page: hero, quake-console demo section with the static TRY IT annotation, features (six component cards, one sentence each), motion clip, screenshots, shortcuts, platforms, footer; also the empty `#demo-overlay` shell and the right-edge Console dock button |
+| `index.html` | The page: hero, two quake-console demo sections (the second before Shortcuts) with static TRY IT annotations, features (six component cards, one sentence each), motion clip, screenshots, shortcuts, platforms, footer; also the empty `#demo-overlay` shell and the right-edge Console dock button |
 | `assets/css/tokens.css` | Unmodified copy of `docs/icons/tokens.css` (the brand tokens) |
 | `assets/css/site.css` | Page layout/components, overlay + dock, feature cards, font faces, responsive and reduced-motion rules |
-| `assets/js/site.js` | Motion clip playback and the overlay controller (open/close, right dock, direction-aware scroll auto-open/auto-close/auto-hide, focus/ARIA) |
+| `assets/js/site.js` | Motion clip playback and the manual-only overlay controller (both demo buttons/dock open-close, focus/ARIA; no scroll handling) |
 | `assets/demo/demo.js` · `demo.css` | **Generated** self-contained bundle for the interactive FlexLayout console (React 18 + flexlayout-react 0.7.15); committed so the site runs with plain static files |
 | `assets/demo/THIRD-PARTY-NOTICES.txt` | MIT license texts for the bundled React/ReactDOM and flexlayout-react |
 | `demo/src/demo.jsx` · `demo.css` · `demo/build.mjs` | Build sources for the demo bundle (not loaded by the page) |
@@ -130,54 +130,22 @@ upgrade those dependencies.
   `pointer-events: none` and no animation; the text stays in the accessibility
   tree. It is not a button/link, sits above the button without covering its
   label, and hides with the demo below 960px.
-- **Auto open/hide thresholds (wide screens, ≥960px):**
-  - the hero, demo, Features and In motion sections never auto-open on their
-    own;
-  - the console opens **only on a downward scroll** (scrollY increased), after
-    `#screenshots-title` has been on screen and its top reaches **42% of the
-    viewport height**; the heading must still be on screen and scrollY must be
-    past 24px. Scrolling up, anchor jumps upward and deep links never open it;
-  - direction tracking has a 6px hysteresis: the direction flips only after
-    6px of movement against it, so a 5px reverse wiggle neither opens nor
-    closes;
-  - an **auto-opened** console closes on an upward scroll (6px cumulative up)
-    and does not reopen while the page is still scrolling up;
-  - auto-hide on downward scroll when `#shortcuts` (the section after
-    Screenshots) top reaches the overlay's bottom edge + 24px, so the next
-    section is visible as the overlay would cover it;
-  - re-arm: after any close, auto-open stays disarmed until
-    `#screenshots-title` is back below the 42% line + a 48px gap (heading top
-    > 426px at 900px viewport) and the user scrolls down again; scrolling up
-    through the trigger zone stays closed;
-  - a deep link (`#screenshots`, `#shortcuts`, …) loads closed; the initial
-    fragment scroll is suppressed until it settles, and the heading then has to
-    pass the 42% + 48px re-arm line before a downward pass can open;
-  - a manual open (big button / Console dock) stays open until closed or
-    toggled; it is never auto-hidden and is not closed by scrolling up (manual
-    intent outranks the scroll hint: the scroll rules only manage an
-    auto-revealed overlay, so an explicit open/close stays predictable);
-  - a manual close disarms auto-open until `#screenshots-title` is back below
-    the 42% line + a 48px gap; closing while already above that line leaves
-    auto-open armed;
-  - auto-open never moves focus into the overlay.
-  **Measured 1440×900 values (Chromium headless, round 4; browser-dependent):**
-  `#screenshots-title` document top 3059px, `#shortcuts` document top 5159px
-  and the overlay 612px tall → auto-open at **scrollY = 2681px** (heading top
-  378px = 42% of 900) and auto-hide at **scrollY = 4523px** (shortcuts top
-  636px = 612 + 24). The re-arm line is heading top 426px (42% + 48), i.e.
-  scrollY 2633px: scrolling up to below 2633px re-arms, and the next downward
-  pass opens again at 2681px. The heading first enters the viewport at scrollY
-  2159px (fully visible by 2196px), so the demo opens 522px after the heading
-  first appears. With `window.scrollTo` steps, open is at 2681 and hide at
-  4523 (shortcuts top 636px). Firefox 162 headless (1440×900 viewport,
-  Marionette) measured `#screenshots-title` document top 3066px and
-  `#shortcuts` 5185px, i.e. open at scrollY 2688 and hide at 4549; the
-  difference from Chromium is font/layout metrics, so re-measure per browser.
-  Treat these numbers as approximate: the rules are the viewport share (42%),
-  the overlay edge (+24px) and the 48px re-arm gap, not fixed pixels.
-  Re-measure with the target browser after copy, font-loading or
-  overlay-height changes. The demo hint in the page quotes the downward-only
-  open, scroll-up close and Shortcuts hide triggers in plain words.
+- **Manual console controls:** the console opens only from the big button or
+  the Console dock. Scrolling, anchor jumps and deep links never open, close or
+  hide it. A manual open stays open until the button, dock, Close or Esc is
+  used; it does not steal focus during page scrolling.
+- **Repeated demo and backgrounds:** a second identical demo appears immediately
+  before Keyboard shortcuts. Both buttons control the same overlay with separate
+  IDs. Main section backgrounds alternate between the canvas and ink-1 shades,
+  including the repeated demo and its neighbors.
+- **Open Console tada:** while the console is closed and motion is allowed, the
+  big button performs a pronounced scale-and-rotation wobble patterned after
+  [animate.css `tada`](https://github.com/animate-css/animate.css/blob/main/animate.css).
+  It repeats every five seconds with a short quiet pause, stops as soon as the
+  console opens, and is disabled by reduced-motion preferences.
+- **Terminal header:** the Launch button is centered in the opened console's
+  top bar, aligned with the launch panel. The header and Launch button have a
+  restrained lime glow; Reset layout and Close remain at the right edge.
 - **No page keyboard shortcut:** the page does not listen for `Alt+\`` or
   `Ctrl+T`; those remain app shortcuts and are only shown as keycaps/copy.
   The page's own controls are real `<button>`s. When retracted, the overlay is
@@ -224,24 +192,15 @@ Run the preview server, then check:
 1. Asset requests all return 200 and stay on the local origin (DevTools →
    Network); no external fonts/scripts/images/analytics. `manifest`,
    `og-image.png`, favicons, fonts, demo bundle and media poster should load.
-2. Auto-open/demo: scroll down through hero, demo, Features and In motion —
-   the overlay must stay closed. With the Screenshots heading visible, keep
-   scrolling down until its top reaches 42% of the viewport height: the
-   overlay opens without stealing focus (1440×900, Chromium headless:
-   scrollY 2681, heading top 378). Scroll up: an auto-opened overlay closes
-   (6px cumulative up; 5px keeps it open) and stays closed while scrolling up,
-   including through the trigger zone. Scroll up past the re-arm line
-   (heading top > 426px, scrollY < 2633) and back down: it reopens only at
-   scrollY 2681 on the downward pass. Keep scrolling down until Shortcuts top
-   reaches the overlay bottom + 24px: it hides (1440×900: scrollY 4523,
-   shortcuts top 636). These scroll numbers are browser-dependent
-   approximations; see the thresholds note above. Deep links (#screenshots,
-   #shortcuts) load closed and the initial fragment scroll does not open; the
-   heading must be re-armed from below 42% + 48px first. A manual close inside
-   the zone stays closed until scrolling back above 42% + 48px. A manual open
-   from the button/dock stays open through scrolling and Shortcuts.
-   The big “Open the console” button and the Console dock always toggle it;
-   Esc and Close return focus. TRY IT is static text + an aria-hidden arrow
+2. Manual demo: scroll through the page in both directions with the console
+   closed; it must remain closed. Open it with the big button or Console dock,
+   then scroll and confirm that it stays open until explicitly closed. The
+   closed button has a tada-style wobble every five seconds and no animation
+   while open or under reduced motion. Esc and Close return focus.
+   The opened header has a centered Launch button with a subtle glow; Reset
+   layout and Close remain at the right edge.
+   The big “Open the console” button and the Console dock always toggle it.
+   TRY IT is static text + an aria-hidden arrow
    above the button, not clickable, with no overlap on the button label.
    Clicking Launch shows Terminal/Editor/Spreadsheet cards and Bash/Zsh/Fish/Sh
    chips; clicking adds a tab; dragging a card to a pane edge splits; tab drag,
@@ -262,7 +221,7 @@ Run the preview server, then check:
    console, Terminal, Editor, Spreadsheet, Launch panel, Settings) each with
    one short sentence, no keyboard shortcuts and no library/stack names; DOM
    section order is hero → demo → Features → In motion → Screenshots →
-   Shortcuts → Platforms.
+   demo (repeat) → Shortcuts → Platforms, with alternating section backgrounds.
 5. Metadata title/description/OG/Twitter/favicons/manifest/theme-color intact
    and plain/technical; they carry the quake console, default-and-only
    positioning; links point at the GitHub repo/README/docs and contain no
@@ -279,22 +238,11 @@ Run the preview server, then check:
    tab drag or a tab-strip drop. Media copies hash-match `docs/media/`. The
    section sits between Features and Screenshots (before Screenshots).
 
-Checked (round 4) with a raw CDP/Chromium (Vivaldi 8.3, Chrome 156) audit:
-direction-aware open/close (downward 2681, upward hysteresis, re-arm 2633,
-Shortcuts hide 4523, deep links, anchor jumps, real wheel scrolling), manual
-button/dock/Esc focus, aria/inert, feature six-card/sentence checks, section
-order, overflow at 1440/1280/1024/960/768/375, reduced motion and network
-requests; plus headless Firefox 162 (Marionette, 1440×900 viewport) renders
-for hero/TRY IT, Features, In motion, Screenshots, the auto-open overlay and
-footer, and a single-column mobile render at Firefox's 500px minimum width
-(375px overflow/visibility verified via CDP). The launcher→split clip's frames
-were inspected (two-pane start, launch panel, bottom-half split preview,
-three-pane result) and the four media copies hash-match `docs/media/` at
-ea62dc0. The Vivaldi build used for CDP defaults to form-controls-only Tab
-order, so skip-link and link focus were verified by focus
-behaviour/semantics rather than a simulated Tab press; Vivaldi's
-`captureBeyondViewport` screenshots also tile incorrectly on fixed/transformed
-layers, so visual sign-off uses Firefox renders.
+Firefox 162 Marionette verification passed for scroll-invariant manual
+controls, animation start/stop behavior, Escape/Close focus, narrow layouts,
+centered Launch geometry, both repeated-demo trigger paths, and alternating
+section backgrounds. Re-check these browser-dependent details after changing
+the demo styles or controller.
 
 ## Deferred / handoff notes
 

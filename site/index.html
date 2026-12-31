@@ -44,8 +44,8 @@
   <a class="skip-link" href="#main">Skip to main content</a>
 
   <!-- Slide-down quake console. Fixed to the top of the viewport; retracted and
-       inert until the button, the Console dock or a downward scroll past the
-       Screenshots heading opens it. -->
+       inert until the button or the Console dock opens it. Scrolling never
+       changes its state. -->
   <div class="quake-overlay" id="demo-overlay" role="dialog" aria-modal="false" aria-label="FlexTerm quake console demo" tabindex="-1" data-open="false" aria-hidden="true" inert>
     <div class="quake-overlay-frame" id="demo-app"></div>
   </div>
@@ -138,7 +138,7 @@
                 <span class="visually-hidden"> — FlexTerm quake console demo</span>
               </span>
             </button>
-            <p class="quake-hint" id="demo-hint">The app's global <kbd>Alt+`</kbd> hotkey shows or hides the console; the button and the Console dock on the right are page-only stand-ins. On wide screens, the demo opens on a downward scroll once the Screenshots heading reaches about 42% of the viewport height, closes when you scroll back up, and hides again once the Shortcuts section reaches the bottom of the overlay.</p>
+            <p class="quake-hint" id="demo-hint">The app's global <kbd>Alt+`</kbd> hotkey shows or hides the console; the button and the Console dock on the right are page-only stand-ins. Use either control to open or close the demo; scrolling never changes its state.</p>
           </div>
           <p class="quake-mobile-note">The interactive demo needs a wider screen. <a href="#shortcuts">Shortcuts</a> are listed below; the console is shown at the top of this page.</p>
           <noscript><p class="quake-noscript">JavaScript is off, so the interactive quake console cannot open. <a href="#shortcuts">Shortcuts</a> are listed in the shortcuts section.</p></noscript>
@@ -279,6 +279,41 @@
             </div>
             <figcaption><strong>Settings</strong><span>Appearance, shells, custom profiles, layout presets and shortcut remapping.</span></figcaption>
           </figure>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======================= Quake demo (repeat) ======================= -->
+    <section class="quake" id="demo-repeat" aria-labelledby="demo-repeat-title">
+      <div class="wrap">
+        <div class="quake-intro">
+          <div class="quake-copy">
+            <p class="eyebrow"><span class="eyebrow-dot eyebrow-dot--blue" aria-hidden="true"></span>Interactive demo</p>
+            <h2 id="demo-repeat-title">Quake console demo</h2>
+            <p>In the app, the global <kbd>Alt+`</kbd> hotkey shows or hides the console. This page is a FlexLayout demo: a drop-down overlay with static Terminal, Editor and Spreadsheet content. Drag tabs, split panes, resize the gutters, or use Launch in the top bar.</p>
+          </div>
+
+          <div class="quake-trigger-wrap">
+            <p class="try-it">
+              <span class="try-it-tag">TRY IT</span>
+              <svg class="try-it-arrow" viewBox="0 0 72 36" width="72" height="36" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 5c22-2 42 5 58 22"/><path d="M50 25l13 3-3-13"/></svg>
+            </p>
+            <button class="key-trigger" id="demo-trigger-repeat" type="button" aria-expanded="false" aria-controls="demo-overlay" aria-describedby="demo-hint-repeat">
+              <span class="key-trigger-kbd" aria-hidden="true">
+                <kbd class="keycap keycap-mod">Alt</kbd>
+                <span class="key-plus">+</span>
+                <kbd class="keycap keycap-grave">`</kbd>
+              </span>
+              <span class="key-trigger-text">
+                <span class="key-trigger-title" id="demo-trigger-repeat-label">Open the console</span>
+                <span class="key-trigger-sub" aria-hidden="true">Static FlexLayout reproduction · no app required</span>
+                <span class="visually-hidden"> — FlexTerm quake console demo</span>
+              </span>
+            </button>
+            <p class="quake-hint" id="demo-hint-repeat">The app's global <kbd>Alt+`</kbd> hotkey shows or hides the console; the button and the Console dock on the right are page-only stand-ins. Use either control to open or close the demo; scrolling never changes its state.</p>
+          </div>
+          <p class="quake-mobile-note">The interactive demo needs a wider screen. <a href="#shortcuts">Shortcuts</a> are listed below; the console is shown at the top of this page.</p>
+          <noscript><p class="quake-noscript">JavaScript is off, so the interactive quake console cannot open. <a href="#shortcuts">Shortcuts</a> are listed in the shortcuts section.</p></noscript>
         </div>
       </div>
     </section>

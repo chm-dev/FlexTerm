@@ -5,6 +5,58 @@ done, key decisions, and outcomes. Consult on demand when you need the why or
 the proof — do **not** read this at session start; read `HANDOFF.md` first.
 
 ---
+## 2026-12-31 — Repeated Demo before Keyboard shortcuts with alternating backgrounds
+
+- Added a second functional Demo section immediately before Shortcuts, with
+  unique IDs and a shared manual-only overlay controller for both buttons.
+- Made section backgrounds explicitly alternate canvas/ink-1 throughout the
+  main page, including Motion, Screenshots, the repeated Demo, Shortcuts and
+  Platforms. Updated `site/index.html`, `site/assets/css/site.css`,
+  `site/assets/js/site.js`, `site/README.md` and `HANDOFF.md`.
+- Verification: `npm test -- --run` passed 42 files / 612 tests on the final
+  rerun; `npm run build` passed and produced the Linux `.deb` and AppImage.
+  Firefox 162 Marionette verified both trigger paths and focus restoration,
+  section order, computed background colors, scroll invariance and narrow
+  layouts. The user accepted the handover and requested commit, merge, and
+  GitHub Pages deployment.
+
+---
+## 2026-12-31 — Open Console tada animation; more pronounced and frequent
+
+- Replaced the heartBeat-style scale pulse with a tada-style scale-and-rotation
+  wobble patterned after [animate.css `tada`](https://github.com/animate-css/animate.css/blob/main/animate.css).
+  The repeat is now five seconds, with a short active sequence and quiet pause;
+  it still stops while open and under reduced motion. No commit or push was made.
+
+---
+## 2026-12-31 — Open Console heartbeat aligned with animate.css heartBeat
+
+- Replaced the glow-only pulse with a restrained scale-based double beat
+  patterned after [animate.css `heartBeat`](https://github.com/animate-css/animate.css/blob/main/animate.css).
+  The eight-second cycle and long quiet pause are retained; the animation still
+  stops while open and under reduced motion. No commit or push was made.
+
+---
+## 2026-12-31 — Manual landing dropdown, Open Console heartbeat, centered glowing header; uncommitted
+
+- Reverted the previous split-view experiment to the initial `main` state and
+  renamed the dedicated branch to `experiment/landing-manual-heartbeat`.
+- Removed all scroll-driven console behavior. The landing-page console now
+  opens and closes only through the big button, Console dock, Close or Esc;
+  scrolling never changes its state.
+- Added two subtle Open Console glow beats at the start of each eight-second
+  cycle, stopping while open and under reduced motion. Centered the opened
+  terminal's Launch button and added restrained header/button glow; rebuilt
+  the generated static demo CSS.
+- Updated `site/index.html`, `site/assets/css/site.css`,
+  `site/assets/js/site.js`, `site/demo/src/demo.css`,
+  `site/assets/demo/demo.css`, `site/README.md` and `HANDOFF.md`.
+- Verification: `npm test -- --run` passed 42 files / 612 tests; `npm run build`
+  passed and produced the Linux `.deb` and AppImage. Firefox 162 Marionette
+  checks passed for scroll invariance, manual controls, heartbeat start/stop,
+  focus, narrow layouts and centered Launch geometry. No commit or push made.
+
+---
 ## 2026-12-31 — #83 merged; GitHub Actions green on both OSes
 
 - Committed as `329dcef`, merged into `main` as `0d10a3c`, and pushed;
