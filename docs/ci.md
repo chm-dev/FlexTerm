@@ -5,11 +5,11 @@ commands on Windows and Linux and uploads the resulting installers as
 workflow artifacts. Packaging details for the Linux bundles live in
 [docs/linux.md](linux.md).
 
-> **Status (2026-12-31):** the #83 RustSec audit failure is fixed in the
-> local handover by updating `zbus`/`zbus_macros` to 5.19.2 and
-> `zvariant` to 5.15.2 (with `zvariant_utils` 4.2.1). The audit, tests,
-> and full Tauri build pass locally; four existing non-failing audit
-> warnings remain. CI validation on `main` is pending merge.
+> **Status (2026-12-31):** #83 is merged in `0d10a3c`. GitHub Actions run
+> `53037243344` passed on both `ubuntu-24.04` and `windows-latest`, including
+> the Rust dependency audit and bundle builds. The lockfile uses
+> `zbus`/`zbus_macros` 5.19.2, `zvariant` 5.15.2, and `zvariant_utils` 4.2.1;
+> four existing non-failing audit warnings remain.
 
 ## Triggers and permissions
 

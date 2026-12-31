@@ -5,6 +5,17 @@ done, key decisions, and outcomes. Consult on demand when you need the why or
 the proof — do **not** read this at session start; read `HANDOFF.md` first.
 
 ---
+## 2026-12-31 — #83 merged; GitHub Actions green on both OSes
+
+- Committed as `329dcef`, merged into `main` as `0d10a3c`, and pushed;
+  the fix branch was deleted. The merge closed #83, and the board item is
+  Done.
+- GitHub Actions run `53037243344` passed on `ubuntu-24.04` and
+  `windows-latest`, including the Rust dependency audit, tests, and bundle
+  builds. The report-only npm audit emitted its expected exit-code-1
+  annotations for known no-fix DOMPurify/uuid findings; the run exited 0.
+
+---
 ## 2026-12-31 — #83 CI audit fixed; CI restricted to main; handover accepted
 
 - Branch `fix/ci-audit-main`; no commit made. The failed run
