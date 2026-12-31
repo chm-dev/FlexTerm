@@ -423,8 +423,10 @@ h1 {
    Quake demo section
    -------------------------------------------------------------------------- */
 .quake {
+  background: var(--ft-ink-1);
   padding-block: clamp(64px, 8vw, 104px);
   border-top: 1px solid var(--ft-hairline);
+  border-bottom: 1px solid var(--ft-hairline);
 }
 
 .quake-intro {
@@ -664,7 +666,7 @@ h1 {
 /* --------------------------------------------------------------------------
    Sections
    -------------------------------------------------------------------------- */
-.section { padding-block: clamp(64px, 8vw, 112px); }
+.section { padding-block: clamp(48px, 6vw, 92px); }
 
 .section-head { max-width: 760px; margin-bottom: clamp(32px, 5vw, 56px); }
 .section-head h2 { margin-top: 10px; }
