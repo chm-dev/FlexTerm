@@ -5,6 +5,80 @@ done, key decisions, and outcomes. Consult on demand when you need the why or
 the proof — do **not** read this at session start; read `HANDOFF.md` first.
 
 ---
+## 2026-12-31 — S14 round 3: auto-open moved lower, features to two bullets, plain technical copy, TRY IT label, right-edge Console dock; handed over, awaiting user acceptance
+
+User round-3 feedback 2026-12-31 on the reworked landing page: the
+auto-open scroll trigger was too early; feature descriptions were whole
+sections rather than a couple of bullets; and the site language was too
+marketing/sales-driven. Layout/order were liked and kept; quake-console
+default/only positioning was to be retained. Rework continued on
+`session/s14-readme-pages` after the `fff4947` handover; branch stays
+unmerged.
+
+- **Auto-open/hide:** auto-open no longer fires on the demo section. The
+  console now opens only after the “The product is the visual.” Screenshots
+  heading (`#screenshots-title`) has been on screen and its top reaches 42%
+  of the viewport height (after ≥24 px of scrolling); hero/demo/Features
+  never auto-open. Auto-hide retracts an auto-opened console when the
+  `#motion` (In motion) section top reaches the overlay bottom +24 px.
+  Manual opens (big button / Console dock) stay open; a manual close
+  disarms auto-open until the heading is back below the 42% line +48 px.
+  Measured at 1440×900: Chromium ≈1953 / ≈3795 (doc tops 2331 / 4431,
+  overlay 612 px, heading first seen ≈1431); Firefox/Selenium ≈1955 /
+  ≈3816 (doc tops 2333 / 4452) — threshold values are browser-dependent,
+  the 42% / overlay-bottom+24 formulas are what the code implements.
+  `site/README.md` and the demo hint quote the triggers in plain words.
+- **Features:** six groups, same order and layout, each now exactly two
+  concise bullets (no long paragraphs/sections). Facts still condensed
+  from the README; no “Quake mode” optional framing.
+- **Copy/tone:** hero, section ledes, feature bullets, demo hint,
+  shortcuts, platforms and footer rewritten to short, plain, technical,
+  developer-oriented copy — no marketing/sales fluff. The exact heading
+  “The product is the visual.” was kept; quake-console default/only
+  clarity retained.
+- **TRY IT:** a static, contrasting lime “TRY IT” tag with a decorative
+  arrow (`aria-hidden`, `pointer-events: none`, not interactive) now
+  points down-right at the big “Open the console” button, without covering
+  its label. Hidden with the demo at <960 px.
+- **Console dock:** moved from bottom-right to flush against the right
+  viewport border (`right: 0`), vertically centered (`top: 50%`,
+  translateY(-50%)), still above the overlay and hidden <960 px.
+  `site/LICENSE` and all prior rework work are intact.
+
+Commits: `e57386e` (task-17 site rework), `b0d0cb6` (comment/README-only
+threshold follow-up), plus this handover docs commit. Board #86/#18/#22
+went In review → In progress (round-3 feedback comment on #22, task-18)
+→ In review; no merge, close, or Done.
+
+Verification: QA (task-19) **PASS** at `e57386e` — headless Firefox
+162 + Selenium: no auto-open through hero/demo/features; opens at the
+42% Screenshots-heading line; auto-hide at the In motion / overlay-bottom+24
+line; manual stays, disarm/re-arm, Esc/Close focus return, no focus steal
+on auto-open; TRY IT tag/arrow rects with a 6 px gap above the button;
+dock `[1400, 400.6, 40×98.8]`, right=1440, centerY=450 at 1440×900 and at
+every scroll position tested; six feature groups × exactly two bullets;
+copy audit clean; 16 external links 200; no horizontal overflow
+1440–500 (375 verified previously by lead CDP); mobile <960 hides
+demo/dock; reduced motion checked statically plus DeepSeek dynamic
+checks; `npm test -- --run` = 42 files / 612 tests green. No full Tauri
+build (docs/site-only); no app code changes.
+
+Worker performance report (round 3):
+- **s14-deepseek-site** (tasks 17, 21) — grade **A**: precise
+  auto-open/copy/TRY IT/dock rework, thorough local checks; QA passed on
+  first pass; quick non-behavioral comment/README follow-up.
+- **s14-glimmer-docs3** (tasks 18, 19, 20) — grade **A**: fast round-3
+  board/comment setup, thorough QA report (PASS), and final
+  handover/push; fresh replacement worker, no rework.
+- **s14-glimmer-readme** — stopped by the user before round-3; not reused
+  per user instruction; no round-3 output.
+- **s14-glimmer-shots** — idle this round; no action.
+
+Lesson: replacing the stopped README glimmer with a fresh docs worker
+kept round-3 verification/handover on track; the site changes passed QA
+first pass.
+
+---
 ## 2026-12-31 — S14 rework: drop-down FlexLayout console demo, quake positioning, new launcher→split clip; re-handed over, awaiting user acceptance
 
 User review 2026-12-31 rejected the first S14 handover's inline demo and deep
