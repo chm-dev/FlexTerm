@@ -6,13 +6,21 @@
   </picture>
 </p>
 
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-0B0B0C?style=flat-square&logo=opensourceinitiative&logoColor=white" alt="License: MIT"></a>
+  <img src="https://img.shields.io/badge/platforms-Windows_x64_%7C_Linux_X11-0B0B0C?style=flat-square" alt="Platforms: Windows x64 and Linux X11">
+  <img src="https://img.shields.io/badge/Tauri-2-0B0B0C?style=flat-square&logo=tauri&logoColor=C9F45A" alt="Built with Tauri 2">
+  <img src="https://img.shields.io/badge/React-18-0B0B0C?style=flat-square&logo=react&logoColor=7AA2FF" alt="Built with React 18">
+  <img src="https://img.shields.io/badge/LLM-built-90%25_self-hosted-0B0B0C?style=flat-square" alt="LLM-built: 90% self-hosted">
+</p>
+
 <p align="center"><em>A quake-style drop-down console with drag-and-drop layout — terminals, an editor, and spreadsheets tiled side by side.</em></p>
 
 <p align="center">
   <img src="docs/screenshots/01-workspace.png" alt="FlexTerm workspace: a terminal, a code editor, and a spreadsheet tiled together in one drop-down console" width="960">
 </p>
 
-> **LLM-built:** 90% of the app was created using self-hosted LLM models (70% Muse Glimmer 1.5, 20% Qwen4 35B) and 10% DeepSeek v4.1 (1017 and 1214).
+> **LLM-built:** 90% of the app was created using self-hosted LLM models (70% Muse Glimmer 1.5, 20% Qwen4 35B) and 10% DeepSeek v4.1 (1017 and 1214) via hosted API.
 
 FlexTerm is a quake-style console, not an ordinary window: it stays hidden out of the way and drops down from the top of the screen with a global hotkey. Quake is the default and only mode — there is no normal-window alternative. Built on [Tauri](https://github.com/tauri-apps/tauri) and React, it tiles terminals, a code editor, and spreadsheets into a drag-and-drop workspace.
 
