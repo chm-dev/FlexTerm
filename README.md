@@ -11,7 +11,7 @@
   <img src="https://img.shields.io/badge/platforms-Win_x64_%7C_Linux_X11-0B0B0C?style=flat-square" alt="Platforms: Windows x64 and Linux X11">
   <img src="https://img.shields.io/badge/Tauri-2-0B0B0C?style=flat-square&logo=tauri&logoColor=C9F45A" alt="Built with Tauri 2">
   <img src="https://img.shields.io/badge/React-18-0B0B0C?style=flat-square&logo=react&logoColor=7AA2FF" alt="Built with React 18">
-  <img src="https://img.shields.io/badge/LLM-built-90%25_self-hosted-0B0B0C?style=flat-square" alt="LLM-built: 90% self-hosted">
+  <img src="https://img.shields.io/badge/Local_LLM-built-0B0B0C?style=flat-square&labelColor=C9F45A" alt="LLM-built: 90% self-hosted">
 </p>
 
 <p align="center"><em>A quake-style drop-down console with drag-and-drop layout — terminals, an editor, and spreadsheets tiled side by side.</em></p>
