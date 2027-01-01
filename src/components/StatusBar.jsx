@@ -1,12 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, Copy, FolderOpen, Globe, Map, MoreHorizontal, Save } from 'lucide-react';
+import Dropdown from './Dropdown.jsx';
 import '../scss/status-bar.scss';
 import { isExplorerOpenablePath, openCurrentPathLabel, parentDirectoryPath, revealFileLabel } from '../platform/explorerPath';
 import { formatDisplayPath } from '../platform/displayPath';
 import { statusBarDirtyFor, statusBarMetadataView } from '../platform/statusBar';
 import { cwdFromOneShot, isCwdEventForActiveTerminal } from '../platform/cwdTracking';
 import { isMetadataEventForActiveTerminal, metadataFromOneShot } from '../platform/metadataTracking';
-import { focusFirstMenuItem, handleMenuKeyDown } from '../platform/menuKeyboard';
+import { useMenuKeyboard } from '../hooks/useMenuKeyboard';
 import { editorLanguageOptions } from '../platform/editorLanguage';
 import {
   effectiveSaveHistory,
@@ -33,6 +34,10 @@ const LANGUAGE_LABELS = {
 const languageLabel = (id) =>
   LANGUAGE_LABELS[id] ?? id.charAt(0).toUpperCase() + id.slice(1);
 const EDITOR_LANGUAGES = editorLanguageOptions();
+const LANGUAGE_MENU_ITEM_HEIGHT = 30;
+const LANGUAGE_MENU_FILTER_HEIGHT = 34;
+// Popup padding (5px x2) + the option list's own 4px ring gutter.
+const LANGUAGE_MENU_PADDING = 18;
 
 // Focused component's path: terminal cwd (pushed, plus one-shot initial
 // read), editor `config.filePath` synchronously, else empty. Dirty dot is
@@ -56,7 +61,6 @@ const StatusBar = ({
   const [contextMenu, setContextMenu] = useState(null);
   const contextMenuRef = useRef(null);
   const contextMenuReturnFocusRef = useRef(null);
-  const contextMenuShouldFocusRef = useRef(false);
   const contextMenuClosingRef = useRef(false);
   const [editorMenu, setEditorMenu] = useState(null);
   const editorMenuRef = useRef(null);
@@ -64,7 +68,6 @@ const StatusBar = ({
   const editorMenuEditorIdRef = useRef(null);
   const editorMenuControllerRef = useRef(null);
   const editorMenuTypeRef = useRef(null);
-  const editorMenuShouldFocusRef = useRef(false);
 
   // Subscribe once; only the focused terminal's events update the bar.
   // `listen` may resolve after unmount — apply unlisten immediately then.
@@ -128,7 +131,6 @@ const StatusBar = ({
       editorMenuEditorIdRef.current = null;
       editorMenuControllerRef.current = null;
       editorMenuTypeRef.current = null;
-      editorMenuShouldFocusRef.current = false;
       editorMenuToggleRef.current = null;
       const node = model?.getActiveTabset?.()?.getSelectedNode?.();
       const component = node?.getComponent?.();
@@ -214,6 +216,10 @@ const StatusBar = ({
   const languageOptions = EDITOR_LANGUAGES.includes(currentLanguage)
     ? EDITOR_LANGUAGES
     : [currentLanguage, ...EDITOR_LANGUAGES];
+  const dropdownOptions = languageOptions.map((lang) => ({
+    value: lang,
+    label: languageLabel(lang),
+  }));
   const editorMenuOpen = Boolean(
     editorMenu && editorControls
     && editorMenu.editorId === activeEditorId
@@ -275,18 +281,22 @@ const StatusBar = ({
     editorMenuEditorIdRef.current = null;
     editorMenuControllerRef.current = null;
     editorMenuTypeRef.current = null;
-    editorMenuShouldFocusRef.current = false;
     const toggle = editorMenuToggleRef.current;
     editorMenuToggleRef.current = null;
     if (!restoreFocus) return;
     if (toggle?.isConnected && typeof toggle.focus === 'function') toggle.focus();
   };
 
-  useEffect(() => {
-    if (!editorMenuOpen || !editorMenuShouldFocusRef.current) return;
-    editorMenuShouldFocusRef.current = false;
-    focusFirstMenuItem(editorMenuRef.current);
-  }, [editorMenuOpen, editorMenu]);
+  useMenuKeyboard({
+    open: editorFileMenuOpen,
+    containerRef: editorMenuRef,
+    onClose: () => closeEditorMenu(true),
+  });
+  useMenuKeyboard({
+    open: Boolean(contextMenu),
+    containerRef: contextMenuRef,
+    onClose: () => closeContextMenu(true),
+  });
 
   useEffect(() => {
     if (!editorMenuOpen) return undefined;
@@ -298,16 +308,11 @@ const StatusBar = ({
       closeEditorMenu();
     };
     const closeOnContextMenu = () => closeEditorMenu();
-    const closeOnEscape = (event) => {
-      if (event.key === 'Escape') closeEditorMenu(true);
-    };
     document.addEventListener('mousedown', closeOnOutside, true);
     document.addEventListener('contextmenu', closeOnContextMenu, true);
-    document.addEventListener('keydown', closeOnEscape, true);
     return () => {
       document.removeEventListener('mousedown', closeOnOutside, true);
       document.removeEventListener('contextmenu', closeOnContextMenu, true);
-      document.removeEventListener('keydown', closeOnEscape, true);
     };
     // The close callback reads only refs and the current toggle.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -332,7 +337,10 @@ const StatusBar = ({
       closeEditorMenu();
       return;
     }
-    closeEditorMenu();
+    // Activation hands focus to the editor the action acts on; leaving it on
+    // the menu button would drop it to the body when the menu unmounts.
+    closeEditorMenu(!controls.focus);
+    controls.focus?.();
     controls[action]?.(...args);
   };
 
@@ -342,7 +350,8 @@ const StatusBar = ({
       closeEditorMenu();
       return;
     }
-    closeEditorMenu(true);
+    closeEditorMenu(!controls.focus);
+    controls.focus?.();
     controls.changeLanguage?.(nextLanguage);
   };
 
@@ -357,7 +366,6 @@ const StatusBar = ({
       contextMenuReturnFocusRef.current =
         document.activeElement instanceof HTMLElement ? document.activeElement : null;
     }
-    contextMenuShouldFocusRef.current = true;
     contextMenuClosingRef.current = false;
     const menuWidth = 216;
     const menuHeight = 48;
@@ -407,25 +415,22 @@ const StatusBar = ({
     const rect = event.currentTarget.getBoundingClientRect();
     const menuWidth = 216;
     const menuHeight = type === 'language'
-      ? Math.min(360, languageOptions.length * 30 + 14, Math.max(0, rect.top - 11))
+      ? Math.min(
+        360,
+        languageOptions.length * LANGUAGE_MENU_ITEM_HEIGHT + LANGUAGE_MENU_FILTER_HEIGHT + LANGUAGE_MENU_PADDING,
+        Math.max(0, rect.top - 11),
+      )
       : (editorControls?.filePath ? 5 : 4) * 30 + 14;
     const x = Math.max(4, Math.min(rect.left, window.innerWidth - menuWidth - 4));
     const y = Math.max(4, rect.top - menuHeight - 7);
     editorMenuEditorIdRef.current = activeEditorId;
     editorMenuControllerRef.current = editorControls;
     editorMenuTypeRef.current = type;
-    editorMenuShouldFocusRef.current = true;
     editorMenuToggleRef.current = event.currentTarget;
     setEditorMenu({
       type, x, y, maxHeight: menuHeight, editorId: activeEditorId, controller: editorControls,
     });
   };
-
-  useEffect(() => {
-    if (!contextMenu || !contextMenuShouldFocusRef.current) return;
-    contextMenuShouldFocusRef.current = false;
-    focusFirstMenuItem(contextMenuRef.current);
-  }, [contextMenu]);
 
   // Capture-phase close lets another terminal or Monaco menu handle its own
   // right-click after this menu closes.
@@ -436,16 +441,11 @@ const StatusBar = ({
       closeContextMenu();
     };
     const closeOnContextMenu = () => closeContextMenu();
-    const closeOnEscape = (event) => {
-      if (event.key === 'Escape') closeContextMenu(true);
-    };
     document.addEventListener('mousedown', closeOnOutside, true);
     document.addEventListener('contextmenu', closeOnContextMenu, true);
-    document.addEventListener('keydown', closeOnEscape, true);
     return () => {
       document.removeEventListener('mousedown', closeOnOutside, true);
       document.removeEventListener('contextmenu', closeOnContextMenu, true);
-      document.removeEventListener('keydown', closeOnEscape, true);
     };
   }, [contextMenu]);
 
@@ -582,10 +582,6 @@ const StatusBar = ({
           className="terminal-context-menu status-bar__context-menu"
           style={{ left: contextMenu.x, top: contextMenu.y }}
           role="menu"
-          onKeyDown={(event) => handleMenuKeyDown(event, {
-            container: contextMenuRef.current,
-            onClose: () => closeContextMenu(true),
-          })}
         >
           <button
             type="button"
@@ -605,10 +601,6 @@ const StatusBar = ({
           role="menu"
           aria-label="File actions"
           data-placement="top"
-          onKeyDown={(event) => handleMenuKeyDown(event, {
-            container: editorMenuRef.current,
-            onClose: () => closeEditorMenu(true),
-          })}
         >
           <button
             type="button"
@@ -665,44 +657,31 @@ const StatusBar = ({
           </button>
         </div>
       )}
-      {editorLanguageMenuOpen && (
-        <div
-          ref={editorMenuRef}
-          className="terminal-context-menu status-bar__editor-menu status-bar__language-menu status-bar__editor-menu--up"
-          style={{
-            left: editorMenu.x,
-            top: editorMenu.y,
-            maxHeight: editorMenu.maxHeight,
-          }}
-          role="menu"
-          aria-label="Language"
-          data-placement="top"
-          onKeyDown={(event) => handleMenuKeyDown(event, {
-            container: editorMenuRef.current,
-            onClose: () => closeEditorMenu(true),
-          })}
-        >
-          {languageOptions.map((lang) => {
-            const isCurrent = lang === currentLanguage;
-            return (
-              <button
-                key={lang}
-                type="button"
-                role="menuitem"
-                className={`terminal-context-menu-item status-bar__language-menu-item${isCurrent ? ' is-current' : ''}`}
-                aria-current={isCurrent ? 'true' : undefined}
-                data-language={lang}
-                onClick={() => changeEditorLanguage(lang)}
-              >
-                <span>{languageLabel(lang)}</span>
-                {isCurrent && (
-                  <span className="status-bar__language-current" aria-hidden="true">✓</span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-      )}
+      <Dropdown
+        open={editorLanguageMenuOpen}
+        options={dropdownOptions}
+        selectedValue={currentLanguage}
+        onSelect={(value) => changeEditorLanguage(value)}
+        onClose={() => closeEditorMenu()}
+        menuRef={editorMenuRef}
+        returnFocusRef={editorMenuToggleRef}
+        className="terminal-context-menu status-bar__editor-menu status-bar__language-menu status-bar__editor-menu--up"
+        style={{
+          left: editorMenu?.x,
+          top: editorMenu?.y,
+          maxHeight: editorMenu?.maxHeight,
+        }}
+        ariaLabel="Language"
+        placement="top"
+        filterable
+        filterLabel="Filter languages"
+        filterPlaceholder="Filter languages…"
+        emptyLabel="No matching languages"
+        optionClassName="terminal-context-menu-item status-bar__language-menu-item"
+        dataAttribute="data-language"
+        selectedClassName="status-bar__language-current"
+        closeOnSelect={false}
+      />
     </footer>
   );
 };

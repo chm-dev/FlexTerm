@@ -369,6 +369,9 @@ describe('TerminalComponent context-menu keyboard navigation', () => {
     expect(document.activeElement).toBe(menuItem(container, 'Search in terminal'));
     fireEvent.keyDown(document.activeElement, { key: 'Home' });
     expect(document.activeElement).toBe(menuItem(container, 'Split'));
+    expect(fireEvent.keyDown(document.activeElement, { key: 'ArrowRight' })).toBe(false);
+    expect(fireEvent.keyDown(document.activeElement, { key: 'ArrowLeft' })).toBe(false);
+    expect(document.activeElement).toBe(menuItem(container, 'Split'));
     fireEvent.keyDown(document.activeElement, { key: 'End' });
     expect(document.activeElement).toBe(menuItem(container, 'Close tab'));
     fireEvent.keyDown(document.activeElement, { key: 'ArrowDown' });
@@ -390,6 +393,23 @@ describe('TerminalComponent context-menu keyboard navigation', () => {
     await flush();
     expect(document.activeElement).toBe(menuItem(container, 'Search in terminal'));
     expect(menuItem(container, openCurrentPathLabel())?.disabled).toBe(false);
+  });
+
+  it('activating an item keeps focus on the terminal side, not on the body', async () => {
+    const sentinel = document.createElement('button');
+    sentinel.textContent = 'sentinel';
+    document.body.appendChild(sentinel);
+    sentinel.focus();
+    try {
+      const { container } = renderTerminal('t-menu-activate');
+      openContextMenu(container);
+      fireEvent.click(menuItem(container, 'Clear terminal'));
+      expect(container.querySelector('.terminal-context-menu')).toBeNull();
+      expect(document.activeElement).toBe(sentinel);
+    } finally {
+      sentinel.remove();
+    }
+    await flush();
   });
 
   it('Escape closes and restores focus to the previously focused element', async () => {

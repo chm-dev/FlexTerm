@@ -851,6 +851,14 @@ select:focus-visible {
       cursor: default;
       opacity: 0.6;
     }
+
+    // WebKitGTK keeps `:focus-visible` unmatched when a mouse-opened menu
+    // focuses its first item from script, so the one menu indicator must hang
+    // off `:focus`; only menu keyboard code ever focuses these items.
+    &:focus {
+      outline: 1px solid var(--accent-2-border);
+      outline-offset: 2px;
+    }
   }
 
   .terminal-context-menu-separator {

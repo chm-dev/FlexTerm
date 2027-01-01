@@ -609,6 +609,8 @@ const EditorComponent = ({
     reveal: handleRevealFile,
     toggleMinimap: handleMinimapToggle,
     changeLanguage: handleLanguageChange,
+    // Status-bar menus hand focus back to the editor they act on.
+    focus: () => editorRef.current?.focus(),
   };
   if (!statusBarControllerRef.current) {
     statusBarControllerRef.current = {
@@ -621,6 +623,7 @@ const EditorComponent = ({
       reveal: () => statusBarActionsRef.current.reveal?.(),
       toggleMinimap: () => statusBarActionsRef.current.toggleMinimap?.(),
       changeLanguage: (nextLanguage) => statusBarActionsRef.current.changeLanguage?.(nextLanguage),
+      focus: () => statusBarActionsRef.current.focus?.(),
     };
   }
 

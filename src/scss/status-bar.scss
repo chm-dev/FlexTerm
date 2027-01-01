@@ -189,7 +189,9 @@
       color: var(--text-primary);
     }
 
-    &:focus-visible {
+    // Menu openers get focus back from script when their menu closes, and
+    // `:focus-visible` does not match that focus — the ring has to hang off `:focus`.
+    &:focus {
       outline: 1px solid var(--accent-2-border);
       outline-offset: -1px;
     }
@@ -232,7 +234,8 @@
       color: var(--text-primary);
     }
 
-    &:focus-visible {
+    // Same as the file-actions toggle: script focus on close needs `:focus`.
+    &:focus {
       outline: 1px solid var(--accent-2-border);
       outline-offset: 1px;
     }
@@ -252,11 +255,6 @@
 
   &__editor-menu {
     font-family: var(--font-ui);
-  }
-
-  &__language-menu {
-    overflow-y: auto;
-    overscroll-behavior: contain;
   }
 
   &__language-menu-item.is-current {

@@ -15,7 +15,7 @@ import { contextMenuHistoryLabel, effectiveSaveHistory, shouldLoadHistory, shoul
 import { isExplorerOpenablePath, openCurrentPathLabel } from '../platform/explorerPath';
 import { findFileLinks, parseFileLinkText, resolveFileLinkPath } from '../platform/terminalFileLinks';
 import { parseFileDropPath } from '../platform/fileDrop';
-import { focusFirstMenuItem, handleMenuKeyDown } from '../platform/menuKeyboard';
+import { useMenuKeyboard } from '../hooks/useMenuKeyboard';
 import '@xterm/xterm/css/xterm.css';
 
 // Search decorations mirror Monaco find colours, pre-blended opaque
@@ -187,10 +187,9 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
   // xterm has no contextmenu handler; Split targets this terminal's tabset.
   const [contextMenu, setContextMenu] = useState(null);
   const contextMenuRef = useRef(null);
-  // Focus to restore on a keyboard dismissal, and a one-shot flag so the
-  // async `canOpenInExplorer` update does not steal arrow-key navigation.
+  // Focus to restore on a keyboard dismissal; the closing flag below keeps a
+  // single menu session from restoring focus twice.
   const contextMenuReturnFocusRef = useRef(null);
-  const contextMenuShouldFocusRef = useRef(false);
   const contextMenuClosingRef = useRef(false);
 
   // This terminal's cwd (same source as the status bar), openable only
@@ -227,7 +226,6 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
       contextMenuReturnFocusRef.current =
         document.activeElement instanceof HTMLElement ? document.activeElement : null;
     }
-    contextMenuShouldFocusRef.current = true;
     contextMenuClosingRef.current = false;
     // Clamp near edges so the menu stays fully visible.
     const menuWidth = 210;
@@ -247,7 +245,8 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
   };
 
   const closeContextMenu = (restoreFocus = false) => {
-    // Both handlers can fire for one Escape; guard against double restore.
+    // A racing dismissal (outside click after the guard's Escape) must not
+    // move focus a second time.
     if (contextMenuClosingRef.current) return;
     contextMenuClosingRef.current = true;
     setContextMenu(null);
@@ -267,11 +266,11 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
     xtermRef.current?.focus?.();
   };
 
-  useEffect(() => {
-    if (!contextMenu || !contextMenuShouldFocusRef.current) return;
-    contextMenuShouldFocusRef.current = false;
-    focusFirstMenuItem(contextMenuRef.current);
-  }, [contextMenu]);
+  useMenuKeyboard({
+    open: Boolean(contextMenu),
+    containerRef: contextMenuRef,
+    onClose: () => closeContextMenu(true),
+  });
 
   // Capture-phase close: a right-click elsewhere closes this menu before
   // that terminal's handler reopens its own.
@@ -282,16 +281,11 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
       closeContextMenu();
     };
     const closeOnContextMenu = () => closeContextMenu();
-    const closeOnEscape = (event) => {
-      if (event.key === 'Escape') closeContextMenu(true);
-    };
     document.addEventListener('mousedown', closeOnOutside, true);
     document.addEventListener('contextmenu', closeOnContextMenu, true);
-    document.addEventListener('keydown', closeOnEscape, true);
     return () => {
       document.removeEventListener('mousedown', closeOnOutside, true);
       document.removeEventListener('contextmenu', closeOnContextMenu, true);
-      document.removeEventListener('keydown', closeOnEscape, true);
     };
   }, [contextMenu]);
 
@@ -1111,16 +1105,12 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
           className="terminal-context-menu"
           style={{ left: contextMenu.x, top: contextMenu.y }}
           role="menu"
-          onKeyDown={(event) => handleMenuKeyDown(event, {
-            container: contextMenuRef.current,
-            onClose: () => closeContextMenu(true),
-          })}
         >
           {/* Split is a no-op inside a maximized tabset. */}
           <button type="button" role="menuitem" className="terminal-context-menu-item"
             disabled={!!splitDisabled}
             title={splitDisabled ? 'Split is disabled while this tabset is maximized' : undefined}
-            onClick={() => { closeContextMenu(); onSplitTerminal?.(); }}>
+            onClick={() => { closeContextMenu(true); onSplitTerminal?.(); }}>
             <SplitSquareHorizontal size={13} strokeWidth={1.8} aria-hidden="true" />
             Split
           </button>
@@ -1128,43 +1118,43 @@ const TerminalComponent = ({ terminalId, shellId, initialCwd, initialSaveHistory
           <button type="button" role="menuitem" className="terminal-context-menu-item"
             disabled={!contextMenu.canOpenInExplorer}
             title={contextMenu.canOpenInExplorer ? undefined : 'Current path is not available in the file manager'}
-            onClick={() => { closeContextMenu(); openCurrentPathInExplorer(); }}>
+            onClick={() => { closeContextMenu(true); openCurrentPathInExplorer(); }}>
             <FolderOpen size={13} strokeWidth={1.8} aria-hidden="true" />
             {openCurrentPathLabel()}
           </button>
           <div className="terminal-context-menu-separator" />
           <button type="button" role="menuitem" className="terminal-context-menu-item"
             disabled={!contextMenu.hasSelection}
-            onClick={() => { closeContextMenu(); copySelection(); }}>
+            onClick={() => { closeContextMenu(true); copySelection(); }}>
             <Copy size={13} strokeWidth={1.8} aria-hidden="true" />
             Copy
           </button>
           <button type="button" role="menuitem" className="terminal-context-menu-item"
             disabled={!contextMenu.hasSelection}
-            onClick={() => { closeContextMenu(); openSelectionInEditor(); }}>
+            onClick={() => { closeContextMenu(true); openSelectionInEditor(); }}>
             <FolderOpen size={13} strokeWidth={1.8} aria-hidden="true" />
             Open selection in editor
           </button>
           <div className="terminal-context-menu-separator" />
           <button type="button" role="menuitem" className="terminal-context-menu-item"
-            onClick={() => { closeContextMenu(); openSearchRef.current?.(); }}>
+            onClick={() => { closeContextMenu(true); openSearchRef.current?.(); }}>
             <Search size={13} strokeWidth={1.8} aria-hidden="true" />
             Search in terminal
           </button>
           <button type="button" role="menuitem" className="terminal-context-menu-item"
-            onClick={() => { closeContextMenu(); xtermRef.current?.clear(); }}>
+            onClick={() => { closeContextMenu(true); xtermRef.current?.clear(); }}>
             <Eraser size={13} strokeWidth={1.8} aria-hidden="true" />
             Clear terminal
           </button>
           {/* History toggle; reactive prop keeps menu/HST/flushes in sync. */}
           <button type="button" role="menuitem" className="terminal-context-menu-item"
-            onClick={() => { closeContextMenu(); onToggleSaveHistory?.(terminalId); }}>
+            onClick={() => { closeContextMenu(true); onToggleSaveHistory?.(terminalId); }}>
             <History size={13} strokeWidth={1.8} aria-hidden="true" />
             {contextMenuHistoryLabel(saveHistory)}
           </button>
           <div className="terminal-context-menu-separator" />
           <button type="button" role="menuitem" className="terminal-context-menu-item"
-            onClick={() => { closeContextMenu(); onCloseTerminal?.(); }}>
+            onClick={() => { closeContextMenu(true); onCloseTerminal?.(); }}>
             <X size={13} strokeWidth={1.8} aria-hidden="true" />
             Close tab
           </button>
