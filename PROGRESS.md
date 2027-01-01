@@ -5,6 +5,14 @@ done, key decisions, and outcomes. Consult on demand when you need the why or
 the proof — do **not** read this at session start; read `HANDOFF.md` first.
 
 ---
+## 2027-01-01 — Accepted batch merged into main
+
+- User accepted the handover. Committed all batch changes, including the Monaco
+  paste fix, as `80050b6`; merged into `main` as `924e360`.
+- #82 remains Backlog/later. Final verification: 43 frontend files / 634 tests,
+  219 Rust tests, Rust fmt/check, and a successful full `npm run build`.
+
+---
 ## 2027-01-01 — Status-bar revision and Monaco paste fix verified
 
 - Finished the status-bar revision: an accessible upward-opening language

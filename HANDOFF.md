@@ -6,9 +6,8 @@ is the source of truth. Read `AGENTS.md` first for workflow and rules.
 
 ## Current state
 
-- **Batch #85/#88/#87 is implemented on `batch/85-88-87` and is In Review
-  awaiting user testing.** The branch came from clean `main` at `9a2bbab`;
-  #82 remains Backlog/later. No commit, push, or merge has been made.
+- **Batch #85/#88/#87 and the Monaco paste fix are merged into `main`.**
+  Batch commit `80050b6`; merge commit `924e360`. #82 remains Backlog/later.
 - **#85:** the PID copy icon is gone; right-click menus copy PID digits, raw
   terminal cwd, and raw editor path, with keyboard/outside dismissal.
 - **#87:** the focused editor's File actions and language selector now live in
@@ -46,14 +45,9 @@ above for local preview.
 
 ## Next steps
 
-1. User-test #85/#87/#88 and paste in the WebView: copy targets/raw values,
-   File actions, language/minimap changes, focus switching, menu clipping, and
-   native dialogs; editor Ctrl+V/context-menu Paste, Ctrl+Shift+V, and terminal
-   Ctrl+V. For #88 on Linux, verify repeated shrink/grow, quake heights 30%,
-   40%, and 50%, and saved-bounds restore. Windows behavior remains manual.
-2. After acceptance, commit the batch with the appropriate `fixes #85`,
-   `fixes #88`, and `fixes #87` references, merge, and close the board items
-   as Done. #82 stays for later.
+1. Remaining manual checks: Ctrl+Shift+V and terminal Ctrl+V; open
+   manual-test items and Windows live paths remain user-assigned.
+2. Keep #82 in Backlog for later. No active batch commit work remains.
 
 ## Parked / deferred
 
