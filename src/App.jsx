@@ -188,6 +188,24 @@ const App = () => {
   const editorStatesRef = useRef({}); // Mirror of `editorStates`, read at save flush.
   // Editor save handlers keyed by id; Ctrl+S calls the active one.
   const editorSaveHandlersRef = useRef({});
+  // EditorComponent owns the buffer/language. The registry exposes stable
+  // controllers; App only bumps a version to rerender the global StatusBar.
+  const editorStatusBarRef = useRef(new Map());
+  const [editorStatusBarVersion, setEditorStatusBarVersion] = useState(0);
+  const registerEditorStatusBar = useCallback((editorId, controller) => {
+    editorStatusBarRef.current.set(editorId, controller);
+    setEditorStatusBarVersion((version) => version + 1);
+    return () => {
+      // A layout remount can register the same id before the old cleanup.
+      if (editorStatusBarRef.current.get(editorId) !== controller) return;
+      editorStatusBarRef.current.delete(editorId);
+      setEditorStatusBarVersion((version) => version + 1);
+    };
+  }, []);
+  const notifyEditorStatusBar = useCallback((editorId) => {
+    if (!editorStatusBarRef.current.has(editorId)) return;
+    setEditorStatusBarVersion((version) => version + 1);
+  }, []);
   const registerSaveHandler = useCallback((editorId, handler) => {
     if (handler) editorSaveHandlersRef.current[editorId] = handler;
     else delete editorSaveHandlersRef.current[editorId];
@@ -1110,6 +1128,8 @@ const App = () => {
               onLanguageChange={handleEditorLanguageChange}
               filePath={config?.filePath}
               registerSaveHandler={registerSaveHandler}
+              registerEditorStatusBar={registerEditorStatusBar}
+              notifyEditorStatusBar={notifyEditorStatusBar}
               onOpenFile={openFileInEditor}
               onSaveAs={saveAsInEditor}
               onExternalChange={handleExternalChange}
@@ -2022,6 +2042,8 @@ const App = () => {
             layoutRevision={layoutRevision}
             focusRevision={focusRevision}
             onToggleSaveHistory={handleToggleTerminalHistory}
+            editorStatusBar={editorStatusBarRef.current}
+            editorStatusBarVersion={editorStatusBarVersion}
           />
         </Suspense>
       </div>

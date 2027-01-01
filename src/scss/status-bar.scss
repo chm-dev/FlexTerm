@@ -1,6 +1,6 @@
-// One quiet line under the workspace: focused path, history light, and a
-// small piece of context on the right. Monospaced because it is all machine
-// state; low contrast because it is reference, not action.
+// One quiet line under the workspace: focused path, history light, editor
+// actions, and context on the right. Machine state stays monospaced; controls
+// use the UI font where needed.
 .status-bar {
   flex: 0 0 auto;
   height: 29px;
@@ -102,6 +102,11 @@
     overflow: hidden;
     text-overflow: ellipsis;
     color: var(--text-secondary);
+    cursor: context-menu;
+  }
+
+  &__context-menu {
+    font-family: var(--font-ui);
   }
 
   &__spacer {
@@ -128,42 +133,15 @@
     opacity: 0.55;
   }
 
-  // Focused terminal's pid (copy icon + bare digits), after the path.
+  // Focused terminal's bare PID digits; right-click opens the copy menu.
   &__pid {
     flex: 0 0 auto;
     display: inline-flex;
     align-items: center;
-    gap: 5px;
     color: var(--text-secondary);
     font-size: 9px;
     letter-spacing: 0.035em;
-  }
-
-  &__pid-copy {
-    flex: 0 0 auto;
-    width: 18px;
-    height: 18px;
-    margin: 0;
-    padding: 0;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    background: transparent;
-    border: none;
-    border-radius: 4px;
-    color: var(--text-tertiary);
-    line-height: 1;
-    cursor: pointer;
-
-    &:hover {
-      background: var(--ink-3);
-      color: var(--text-secondary);
-    }
-
-    &:focus-visible {
-      outline: 1px solid var(--accent-2-border);
-      outline-offset: -1px;
-    }
+    cursor: context-menu;
   }
 
   // Active-subprocess state after the path; bold while busy. No
@@ -179,6 +157,125 @@
       color: var(--accent);
       font-family: monospace;
       font-size: 110%;
+    }
+  }
+
+  // Editor-only actions live here, never in the editor's floating layer.
+  &__editor-controls {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: 2px;
+  }
+
+  &__file-actions-toggle {
+    flex: 0 0 auto;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    color: var(--text-tertiary);
+    cursor: pointer;
+
+    &:hover,
+    &.is-open {
+      background: var(--ink-3);
+      color: var(--text-primary);
+    }
+
+    &:focus-visible {
+      outline: 1px solid var(--accent-2-border);
+      outline-offset: -1px;
+    }
+  }
+
+  &__language {
+    height: 22px;
+    padding: 0 3px 0 5px;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    color: var(--text-tertiary);
+  }
+
+  &__language-globe {
+    flex: 0 0 auto;
+    color: var(--accent);
+  }
+
+  &__language-selector {
+    height: 20px;
+    max-width: 140px;
+    padding: 0 4px 0 2px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 5px;
+    color: var(--text-secondary);
+    font-family: var(--font-mono);
+    font-size: 9px;
+    letter-spacing: 0.01em;
+    cursor: pointer;
+
+    &:hover,
+    &.is-open {
+      background: var(--ink-3);
+      color: var(--text-primary);
+    }
+
+    &:focus-visible {
+      outline: 1px solid var(--accent-2-border);
+      outline-offset: 1px;
+    }
+
+    svg {
+      flex: 0 0 auto;
+      opacity: 0.7;
+    }
+  }
+
+  &__language-value {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  &__editor-menu {
+    font-family: var(--font-ui);
+  }
+
+  &__language-menu {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  &__language-menu-item.is-current {
+    color: var(--text-primary);
+  }
+
+  &__language-current {
+    margin-left: auto;
+    color: var(--accent);
+    font-size: 11px;
+    line-height: 1;
+  }
+
+  &__file-menu-item.is-on {
+    color: var(--text-primary);
+
+    svg {
+      color: var(--accent);
+      opacity: 1;
     }
   }
 }

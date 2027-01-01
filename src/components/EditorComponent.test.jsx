@@ -15,6 +15,7 @@ vi.mock('@monaco-editor/react', () => {
       layout: vi.fn(),
       revealLineInCenter: vi.fn(),
       setPosition: vi.fn(),
+      trigger: vi.fn(),
       createContextKey: vi.fn(() => ({ set: vi.fn() })),
     };
     state.editor = editor;
@@ -34,7 +35,11 @@ vi.mock('@monaco-editor/react', () => {
 });
 
 vi.mock('monaco-editor', () => ({
-  editor: { defineTheme: vi.fn(), setTheme: vi.fn(), addEditorAction: vi.fn() },
+  editor: {
+    defineTheme: vi.fn(),
+    setTheme: vi.fn(),
+    addEditorAction: vi.fn(() => ({ dispose: vi.fn() })),
+  },
 }));
 
 // Native confirm dialog: tests resolve/reject it per case.
@@ -68,6 +73,7 @@ const installApi = (overrides = {}) => {
     unwatchFileMtime: vi.fn(async () => ({ success: true })),
     onFileMtimeChanged: vi.fn(() => vi.fn()),
     revealFileInExplorer: vi.fn(async () => ({ success: true })),
+    readClipboardText: vi.fn(async () => ({ success: true, text: 'native clipboard' })),
     ...overrides,
   };
   window.electronAPI = api;
@@ -87,17 +93,16 @@ const setup = (overrides = {}) => {
     onExternalChange: vi.fn(),
     onDirtyChange: vi.fn(),
     registerSaveHandler: vi.fn((id, fn) => handlers.set(id, fn)),
+    registerEditorStatusBar: vi.fn(() => vi.fn()),
+    notifyEditorStatusBar: vi.fn(),
     ...overrides,
   };
   return { props, handlers };
 };
 
-const openFabMenu = () => {
-  fireEvent.click(screen.getByLabelText('File actions'));
-};
-
-const menuItemByText = (text) =>
-  screen.getAllByRole('menuitem').find((el) => el.textContent.trim() === text);
+const statusBarController = (props) => props.registerEditorStatusBar.mock.calls[0][1];
+const invokeStatusBarAction = (props, action, ...args) =>
+  statusBarController(props)[action](...args);
 
 const invokeSave = async (handlers) => {
   await act(async () => {
@@ -168,8 +173,7 @@ describe('EditorComponent initial-read gating', () => {
     expect(handlers.get('ed1')).toBeNull();
 
     await invokeSave(handlers);
-    openFabMenu();
-    fireEvent.click(menuItemByText('Save'));
+    invokeStatusBarAction(props, 'save');
     expect(api.writeTextFile).not.toHaveBeenCalled();
   });
 });
@@ -189,8 +193,7 @@ describe('EditorComponent Save As after failed read', () => {
     expect(screen.getByTestId('monaco-editor').getAttribute('data-readonly')).toBe('true');
     expect(handlers.get('ed1')).toBeNull();
 
-    openFabMenu();
-    fireEvent.click(menuItemByText('Save As'));
+    invokeStatusBarAction(props, 'saveAs');
     await waitFor(() => expect(props.onSaveAs).toHaveBeenCalledWith('ed1', 'disk content'));
     expect(api.readTextFile).toHaveBeenCalledTimes(2);
 
@@ -212,8 +215,7 @@ describe('EditorComponent Save As after failed read', () => {
 
     await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy());
 
-    openFabMenu();
-    fireEvent.click(menuItemByText('Save As'));
+    invokeStatusBarAction(props, 'saveAs');
     // Wait for the re-attempt to settle, then assert nothing was written.
     await waitFor(() => expect(api.readTextFile).toHaveBeenCalledTimes(2));
     expect(props.onSaveAs).not.toHaveBeenCalled();
@@ -229,8 +231,7 @@ describe('EditorComponent Save As', () => {
     const { rerender } = render(<EditorComponent {...props} initialContent="draft" />);
 
     fireEvent.change(screen.getByTestId('monaco-editor'), { target: { value: 'draft v2' } });
-    openFabMenu();
-    fireEvent.click(menuItemByText('Save As'));
+    invokeStatusBarAction(props, 'saveAs');
     expect(props.onSaveAs).toHaveBeenCalledWith('ed1', 'draft v2');
 
     // Edits landing while the dialog/write is in flight must stay dirty
@@ -362,68 +363,119 @@ describe('EditorComponent save-handler result', () => {
   });
 });
 
-describe('EditorComponent file-actions menu keyboard navigation', () => {
-  const renderFileBacked = (overrides = {}) => {
-    const { props } = setup(overrides);
-    render(<EditorComponent {...props} filePath="/tmp/menu.txt" initialContent="x" />);
-    return props;
-  };
+describe('EditorComponent status-bar controller', () => {
+  it('removes floating controls and exposes the current file/language state', () => {
+    const { props } = setup();
+    render(<EditorComponent {...props} filePath="/tmp/status.txt" initialContent="x" initialLanguage="javascript" />);
 
-  it('focuses the first item on open and keeps aria-expanded in sync', () => {
-    renderFileBacked();
-    const toggle = screen.getByLabelText('File actions');
-    expect(toggle.getAttribute('aria-expanded')).toBe('false');
-    openFabMenu();
-    expect(toggle.getAttribute('aria-expanded')).toBe('true');
-    expect(document.activeElement).toBe(menuItemByText('Open'));
+    expect(screen.queryByLabelText('File actions')).toBeNull();
+    expect(screen.queryByLabelText('Language')).toBeNull();
+    expect(document.querySelector('.editor-floating-controls')).toBeNull();
+    expect(document.querySelector('.editor-lang-controls')).toBeNull();
+
+    const controller = statusBarController(props);
+    expect(controller.filePath).toBe('/tmp/status.txt');
+    expect(controller.language).toBe('javascript');
   });
 
-  it('moves with ArrowDown/ArrowUp (wrapping) and Home/End, skipping nothing enabled', () => {
-    renderFileBacked();
-    openFabMenu();
-    const key = (el, k) => fireEvent.keyDown(el, { key: k });
-    key(document.activeElement, 'ArrowDown');
-    expect(document.activeElement).toBe(menuItemByText('Save'));
-    key(document.activeElement, 'ArrowDown');
-    expect(document.activeElement).toBe(menuItemByText('Save As'));
-    key(document.activeElement, 'ArrowUp');
-    expect(document.activeElement).toBe(menuItemByText('Save'));
-    key(document.activeElement, 'End');
-    expect(document.activeElement).toBe(menuItemByText('Minimap'));
-    key(document.activeElement, 'ArrowDown');
-    expect(document.activeElement).toBe(menuItemByText('Open'));
-    key(document.activeElement, 'ArrowUp');
-    expect(document.activeElement).toBe(menuItemByText('Minimap'));
-    key(document.activeElement, 'Home');
-    expect(document.activeElement).toBe(menuItemByText('Open'));
+  it('changes language through the controller without remounting Monaco', async () => {
+    const { props } = setup();
+    render(<EditorComponent {...props} initialContent="x" initialLanguage="javascript" />);
+    const editor = screen.getByTestId('monaco-editor');
+    const controller = statusBarController(props);
+
+    await act(async () => {
+      controller.changeLanguage('rust');
+    });
+
+    expect(props.onLanguageChange).toHaveBeenCalledWith('ed1', 'rust');
+    expect(props.notifyEditorStatusBar).toHaveBeenLastCalledWith('ed1');
+    expect(controller.language).toBe('rust');
+    expect(screen.getByTestId('monaco-editor')).toBe(editor);
+    expect(editor.getAttribute('data-language')).toBe('rust');
   });
 
-  it('Escape closes and returns focus to the FAB toggle', () => {
-    renderFileBacked();
-    openFabMenu();
-    fireEvent.keyDown(document.activeElement, { key: 'Escape' });
-    expect(screen.queryByRole('menu')).toBeNull();
-    expect(screen.getByLabelText('File actions').getAttribute('aria-expanded')).toBe('false');
-    expect(document.activeElement).toBe(screen.getByLabelText('File actions'));
-  });
+  it('dispatches file actions through the registered controller', () => {
+    const { props } = setup();
+    render(<EditorComponent {...props} filePath="/tmp/status.txt" initialContent="x" />);
+    const controller = statusBarController(props);
 
-  it('Tab closes and returns focus to the FAB toggle instead of trapping', () => {
-    renderFileBacked();
-    openFabMenu();
-    fireEvent.keyDown(document.activeElement, { key: 'Tab' });
-    expect(screen.queryByRole('menu')).toBeNull();
-    expect(document.activeElement).toBe(screen.getByLabelText('File actions'));
-  });
+    controller.open();
+    controller.saveAs();
+    controller.reveal();
 
-  it('activates the keyboard-focused item like a click', () => {
-    const props = renderFileBacked();
-    openFabMenu();
-    fireEvent.keyDown(document.activeElement, { key: 'ArrowDown' });
-    fireEvent.keyDown(document.activeElement, { key: 'ArrowDown' });
-    expect(document.activeElement).toBe(menuItemByText('Save As'));
-    fireEvent.click(document.activeElement);
+    expect(props.onOpenFile).toHaveBeenCalledTimes(1);
     expect(props.onSaveAs).toHaveBeenCalledWith('ed1', 'x');
-    expect(screen.queryByRole('menu')).toBeNull();
+    expect(window.electronAPI.revealFileInExplorer).toHaveBeenCalledWith('/tmp/status.txt');
+  });
+});
+
+describe('EditorComponent native clipboard paste', () => {
+  it('routes the existing Monaco Paste command through native IPC', async () => {
+    const api = installApi({
+      readClipboardText: vi.fn(async () => ({ success: true, text: 'from context menu' })),
+    });
+    const { props } = setup();
+    render(<EditorComponent {...props} initialContent="x" />);
+    const monaco = await import('monaco-editor');
+    await waitFor(() => expect(monaco.editor.addEditorAction).toHaveBeenCalled());
+
+    const descriptor = monaco.editor.addEditorAction.mock.calls[0][0];
+    expect(descriptor.id).toBe('editor.action.clipboardPasteAction');
+    expect(descriptor.contextMenuGroupId).toBeUndefined();
+    expect(descriptor.keybindings).toBeUndefined();
+
+    const editor = { trigger: vi.fn() };
+    await act(async () => {
+      await descriptor.run(editor);
+    });
+    expect(api.readClipboardText).toHaveBeenCalledTimes(1);
+    expect(editor.trigger).toHaveBeenCalledWith('keyboard', 'paste', {
+      text: 'from context menu',
+    });
+  });
+
+  it('handles Ctrl+V before terminal document capture listeners', async () => {
+    const api = installApi({
+      readClipboardText: vi.fn(async () => ({ success: true, text: 'from keyboard' })),
+    });
+    const { props } = setup();
+    const { __state } = await import('@monaco-editor/react');
+    __state.editors.length = 0;
+    render(<EditorComponent {...props} initialContent="x" />);
+    const textarea = screen.getByTestId('monaco-editor');
+    const mountedEditor = __state.editors[0];
+    const documentKeyDown = vi.fn();
+    document.addEventListener('keydown', documentKeyDown, true);
+    try {
+      expect(fireEvent.keyDown(textarea, { key: 'v', ctrlKey: true })).toBe(false);
+      await waitFor(() => expect(api.readClipboardText).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(mountedEditor.trigger).toHaveBeenCalledWith(
+        'keyboard',
+        'paste',
+        { text: 'from keyboard' },
+      ));
+      expect(documentKeyDown).not.toHaveBeenCalled();
+    } finally {
+      document.removeEventListener('keydown', documentKeyDown, true);
+    }
+  });
+
+  it('leaves other paste gestures and targets to their native handlers', () => {
+    const api = installApi();
+    const { props } = setup();
+    render(<EditorComponent {...props} initialContent="x" />);
+    const textarea = screen.getByTestId('monaco-editor');
+    const outside = document.createElement('textarea');
+    document.body.appendChild(outside);
+    try {
+      fireEvent.keyDown(textarea, { key: 'v', ctrlKey: true, shiftKey: true });
+      outside.focus();
+      fireEvent.keyDown(outside, { key: 'v', ctrlKey: true });
+      expect(api.readClipboardText).not.toHaveBeenCalled();
+    } finally {
+      outside.remove();
+    }
   });
 });
 

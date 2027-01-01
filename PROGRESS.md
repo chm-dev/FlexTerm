@@ -5,6 +5,87 @@ done, key decisions, and outcomes. Consult on demand when you need the why or
 the proof — do **not** read this at session start; read `HANDOFF.md` first.
 
 ---
+## 2027-01-01 — Status-bar revision and Monaco paste fix verified
+
+- Finished the status-bar revision: an accessible upward-opening language
+  menu with current-language indication, dismissal/focus handling, the green
+  globe icon, and dot dividers; File actions and #85 copy menus remain intact.
+- Added native Monaco paste routing in `src/platform/editorPaste.js`: read via
+  the existing `readClipboardText` IPC and trigger Monaco's built-in paste
+  handler. The existing Paste command is reused for context-menu use; browser
+  clipboard behavior remains unchanged when native IPC is unavailable.
+- `EditorComponent` handles the configured paste shortcut in window capture
+  before terminal document listeners; other paste gestures and outside targets
+  are untouched.
+- Live separate dev-instance verification used isolated XDG config/cache
+  directories. The WebView reported `navigator.clipboard` available,
+  `EditContext` undefined, and `document.queryCommandSupported('paste')`
+  returned true; both Ctrl+V and the actual context-menu Paste item inserted
+  test text.
+  Test instances were stopped and live config was not modified.
+- Verification: focused 49 tests (including StatusBar 23/23), full frontend 43
+  files / 634 tests, Rust fmt/check, and 219 Rust tests passed. Full
+  `npm run build` completed with exit 0 and produced both `.deb` and AppImage
+  bundles.
+- Remaining: user acceptance of #85/#87/#88, manual Ctrl+Shift+V and terminal
+  Ctrl+V checks, and Windows live paths.
+
+---
+## 2027-01-01 — #85/#88/#87 batch implemented and handed over
+
+- Work is on `batch/85-88-87`; #82 remains Backlog/later. All three board
+  items are **In Review**, not Done. At that point, no commit, push, merge,
+  app launch, or live-config mutation had been made.
+- #85: PID copy icon removed; right-click copy menus now copy PID digits, raw
+  terminal cwd, and raw editor path with keyboard/outside dismissal.
+- #87: focused editor File actions and language selector moved into StatusBar
+  through a per-editor controller registry; floating controls were removed and
+  #85 copy menus preserved.
+- #88: Linux-only 1×1 initial sizing and WebKitGTK request suppress Tao's
+  800×600/GTK implicit floor before saved-bounds restoration; Windows, quake,
+  settings, and `.resizable(false)` behavior are unchanged.
+- Verification: frontend 42 files / 622 tests passed; Rust fmt/check and 219
+  tests passed. The first full build hit transient AppImage `ETXTBSY`; the
+  retry succeeded and produced both `.deb` and AppImage bundles. Live X11,
+  WebView, native-dialog, focus, and Windows checks remain for user acceptance.
+
+---
+## 2027-01-01 — #88 and #85 implemented on the batch branch
+
+- #88: Linux-only initial 1×1 window sizing plus a 1×1 WebKitGTK size request
+  suppress Tao's 800×600 fallback and the WebKit natural minimum before the
+  existing saved-bounds resize. `.resizable(false)`, quake/settings, and
+  Windows paths are unchanged. `cargo fmt --check`, `cargo check --all-targets`,
+  and all 219 Rust tests passed; live X11 verification remains.
+- #85: replaced the PID copy icon with right-click copy menus for PID, raw
+  terminal cwd, and raw editor path, including keyboard/outside dismissal and
+  focused tests. Frontend suite: 42 files / 617 tests passed; React production
+  build passed. Live WebView/Windows checks remain.
+- #87 is being handled next in a separate max-effort subagent task. No commit,
+  push, merge, app launch, or live-config mutation has been made.
+
+---
+## 2027-01-01 — #88 Linux 600 px floor investigated
+
+- Confirmed the existing observation at PROGRESS.md:2422–2425: quake heights
+  below ~42% floor at 600 px on a 1440 px monitor.
+- Source investigation traced the floor to Tao's 800×600 fallback when no
+  initial inner size is supplied, combined with GTK fixed-size hints for a
+  non-resizable Linux window; it is not a FlexTerm-defined minimum.
+- No source edits were made during investigation. A separate implementation
+  task is evaluating suppression of those implicit floors without changing
+  quake, saved-bounds, or Windows behavior.
+
+---
+## 2027-01-01 — Batch branch created for #85, #88, and #87
+
+- Created `batch/85-88-87` from clean `main` at `9a2bbab`; #82 is deferred.
+- The bundle is being orchestrated in separate subagent tasks. No commit, push,
+  or merge has been made.
+- Current GitHub check: CI run `53049098316` passed on both OSes; #71–#73 are
+  Done, while #74–#79 remain open manual-test items assigned to chm-dev.
+
+---
 ## 2026-12-31 — Landing page update committed, merged, and deployed
 
 - Committed the accepted landing-page update as `084ea4a` on

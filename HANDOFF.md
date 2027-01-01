@@ -1,47 +1,43 @@
 # Handoff
 
-Last updated: 2026-12-31. Current state + next steps only — history is in
+Last updated: 2027-01-01. Current state + next steps only — history is in
 `PROGRESS.md`; the board (https://github.com/users/chm-dev/projects/3)
 is the source of truth. Read `AGENTS.md` first for workflow and rules.
 
 ## Current state
 
-- **#83 is merged and Done.** Commit `329dcef` was merged into `main` as
-  `0d10a3c`; the fix branch was deleted. The lockfile now uses
-  `zbus`/`zbus_macros` 5.19.2, `zvariant` 5.15.2, and
-  `zvariant_utils` 4.2.1, fixing RUSTSEC-2026-0740 and RUSTSEC-2026-0741.
-  `cargo audit` passes; four existing non-failing warnings remain.
-- **CI now runs only for `main`.** `.github/workflows/ci.yml` has a
-  `push` trigger restricted to `main` (including pull-request merges);
-  the all-branch push, `pull_request`, and `workflow_dispatch` triggers
-  were removed. `docs/ci.md` is updated.
-- **Verification:** GitHub Actions run `53037243344` passed on both
-  `ubuntu-24.04` and `windows-latest`, including the Rust dependency
-  audit and bundle builds. Locally, 612 frontend tests and 219 Rust
-  tests passed, along with check/fmt/clippy and the full Tauri build.
-- **Landing page update:** commit `084ea4a` was merged into `main` as `8e6a5bc`
-  and pushed. It includes manual-only dropdown behavior, a five-second tada-style
-  Open Console animation, a centered glowing header/Launch button, and a second
-  functional demo before Shortcuts with alternating backgrounds. Pages run
-  `53048426398` and CI run `53048426413` succeeded on both OSes. The live site
-  was verified against the merged runtime assets.
-- **Landing page:** S14 is accepted and merged; the site remains live at
-  https://chm-dev.github.io/FlexTerm/. No active S14 work.
+- **Batch #85/#88/#87 is implemented on `batch/85-88-87` and is In Review
+  awaiting user testing.** The branch came from clean `main` at `9a2bbab`;
+  #82 remains Backlog/later. No commit, push, or merge has been made.
+- **#85:** the PID copy icon is gone; right-click menus copy PID digits, raw
+  terminal cwd, and raw editor path, with keyboard/outside dismissal.
+- **#87:** the focused editor's File actions and language selector now live in
+  the status bar through a per-editor controller registry; floating controls
+  were removed, the language menu is keyboard accessible, and #85 copy menus
+  remain intact.
+- **Monaco paste:** Ctrl+V and the context-menu Paste command use the existing
+  native clipboard IPC and Monaco's paste handler; the configured shortcut is
+  handled before terminal capture, with browser fallback unchanged.
+- **#88:** Linux-only 1×1 initial sizing plus a WebKitGTK 1×1 request suppress
+  Tao's 800×600/GTK implicit floor before saved-bounds restoration. Quake,
+  settings, `.resizable(false)`, and Windows paths are unchanged.
+- **Verification:** 43 frontend files / 634 tests and 219 Rust tests passed;
+  Rust fmt/check passed. `npm run build` completed with exit 0 and produced
+  both Linux `.deb` and AppImage bundles.
+- **Live check:** an isolated dev instance verified Ctrl+V and the actual
+  Monaco context-menu Paste item; the WebView had native clipboard support and
+  no `EditContext`. Live config was not modified.
 - **App facts:** Windows x64 + Linux X11 only; Wayland refused (exit 1);
   no macOS; Linux CI bundles require glibc ≥ 2.39; no GitHub
   releases/tags yet; quake is the default and only presentation; default
   toggle `Alt+\``; shortcuts configurable; config dir `com.flexterm.app`.
-- **Known notes:** the report-only npm audit emits exit-code-1 annotations
-  for the known no-fix DOMPurify/uuid findings; both CI jobs still succeed.
-  The user confirmed the desktop AppImage build works; no source change was
-  needed for the transient `ETXTBSY` error.
 
 ## Preview / check
 
 ```sh
 python3 -m http.server 4173 -d site --bind 127.0.0.1   # local page
 # live: https://chm-dev.github.io/FlexTerm/
-npm test -- --run   # 42 files / 612 tests
+npm test -- --run
 ```
 
 To redeploy after a site change on `main`, let the `Pages` workflow run
@@ -50,14 +46,20 @@ above for local preview.
 
 ## Next steps
 
-1. Pick the next item (#85/#82 or a roadmap session
-   S03–S05, S07–S13). S14 follow-ups remain the Tauri/OS icon set and
-   first GitHub release; a custom domain is optional later.
+1. User-test #85/#87/#88 and paste in the WebView: copy targets/raw values,
+   File actions, language/minimap changes, focus switching, menu clipping, and
+   native dialogs; editor Ctrl+V/context-menu Paste, Ctrl+Shift+V, and terminal
+   Ctrl+V. For #88 on Linux, verify repeated shrink/grow, quake heights 30%,
+   40%, and 50%, and saved-bounds restore. Windows behavior remains manual.
+2. After acceptance, commit the batch with the appropriate `fixes #85`,
+   `fixes #88`, and `fixes #87` references, merge, and close the board items
+   as Done. #82 stays for later.
 
 ## Parked / deferred
 
-- Parked, user-only (`manual-test`, assigned to chm-dev): #71, #74–#79
+- #82 (Windows foreground metadata) remains in Backlog for later.
+- Open user-only manual tests (`manual-test`, assigned to chm-dev): #74–#79
   (screen reader, multi-monitor DPI, Windows ConPTY/quake, `cmd` `flt`/
-  clipboard, NSIS, quake fatal path).
+  clipboard, NSIS, quake fatal path). #71–#73 are Done.
 - Pre-release gates: M3 B1/B2/B6, M4 perf battery, M5 packaging/updater.
 - Deferred: flexlayout-react 0.7.15 → 0.11.2, @xterm/xterm 5.5 → 6.0.
