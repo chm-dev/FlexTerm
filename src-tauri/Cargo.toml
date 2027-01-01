@@ -60,7 +60,7 @@ x11rb = "0.13"
 arboard = { version = "3.7", default-features = false }
 # Linux file-manager reveal/open (issue #29, commands/files.rs):
 # `org.freedesktop.FileManager1` over the session D-Bus via zbus's blocking
-# API. Already locked at 5.19.0 via tauri (default features = async-io +
+# API. Already locked at 5.19.3 via tauri (default features = async-io +
 # blocking-api, no extra runtime); declared here, Linux-only, so the
 # Windows dependency graph is unchanged.
 zbus = "5.19"
