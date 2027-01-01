@@ -183,8 +183,8 @@ claim about a third-party engine, library, or API.
   pinned `ubuntu-24.04` (glibc 2.39 baseline; not `ubuntu-latest`),
   Rust 1.95.0 (Cargo `rust-version = "1.95"` is the floor, no
   `rust-toolchain.toml`), Node 24, artifacts per OS. Both OS jobs run on
-  every push; see `docs/ci.md` for the current status (main is currently
-  red at the Rust dependency audit gate, #83).
+  every push; `docs/ci.md` carries the current status (green — #89 cleared
+  the Rust dependency audit gate).
 - Linux build prerequisites: `build-essential pkg-config
   libwebkit2gtk-4.1-dev libxkbcommon-dev libsoup-3.0-dev
   libayatana-appindicator3-dev libxdo-dev libssl-dev librsvg2-dev

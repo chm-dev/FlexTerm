@@ -10,7 +10,8 @@ is the source of truth. Read `AGENTS.md` first for workflow and rules.
   verification and landed: `3c22f24` (`chore(deps): patch zbus to 5.19.3…`,
   `fixes #89`) and `be41bb0` (`fix(menus): one reliable focus ring, guarded
   keys, type-to-filter`, `fixes #90`). Both cards are **Done**; both issues
-  close on push.
+  close on push. CI on that push is green on both OS jobs, including the Rust
+  dependency audit (the #83 gate is cleared).
 - **#90 outcome** (so the design is not accidentally undone later): one focus
   ring in every menu, styled on `:focus` — WebKitGTK never matches
   `:focus-visible` for the script focus a mouse-opened menu sets, and a scroll
@@ -29,12 +30,10 @@ is the source of truth. Read `AGENTS.md` first for workflow and rules.
 
 ## Next steps
 
-1. Check the CI run for this push: both OS jobs, including the Rust
-   dependency-audit gate (#83) that the zbus bump was meant to clear.
-2. Open frontend work: none. Pick the next board item — #82 (Windows
+1. Open frontend work: none. Pick the next board item — #82 (Windows
    foreground metadata) is in Backlog.
-3. User-only `manual-test` items still open: #74–#79 (assigned to chm-dev).
-4. Machine note: a stray `vite` may still be holding `:5173` (started from a
+2. User-only `manual-test` items still open: #74–#79 (assigned to chm-dev).
+3. Machine note: a stray `vite` may still be holding `:5173` (started from a
    sandboxed job whose PID namespace is unreachable) — kill it by PID before
    the next `npm run dev`, or the dev URL will mismatch.
 

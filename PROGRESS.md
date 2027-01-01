@@ -13,6 +13,10 @@ the proof — do **not** read this at session start; read `HANDOFF.md` first.
   audit gate` (`fixes #89`) and `be41bb0 fix(menus): one reliable focus ring,
   guarded keys, type-to-filter` (`fixes #90`); the docs update follows in this
   commit. Both cards moved to Done, both issues close on push.
+- CI after the push is green: run `53199063933` passed `windows-latest` and
+  `ubuntu-24.04` including the Rust dependency audit, so the #83 red gate is
+  gone; `docs/ci.md` and the AGENTS CI note updated to match. Both bundles
+  uploaded as artifacts.
 - Live-debug scratch (`.live-tmp/`, `.live-backup/`, `live-evidence/`) deleted
   after `config.json` was confirmed byte-identical to its pre-live backup. The
   WebKitGTK/X11 driving recipe that made this verifiable (pilot Unix socket +

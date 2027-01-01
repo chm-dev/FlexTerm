@@ -5,11 +5,15 @@ commands on Windows and Linux and uploads the resulting installers as
 workflow artifacts. Packaging details for the Linux bundles live in
 [docs/linux.md](linux.md).
 
-> **Status (2026-12-31):** #83 is merged in `0d10a3c`. GitHub Actions run
-> `53037243344` passed on both `ubuntu-24.04` and `windows-latest`, including
-> the Rust dependency audit and bundle builds. The lockfile uses
-> `zbus`/`zbus_macros` 5.19.2, `zvariant` 5.15.2, and `zvariant_utils` 4.2.1;
-> four existing non-failing audit warnings remain.
+> **Status (2027-01-01):** main is green. Run `53199063933` (push `aa206bc`)
+> passed both `windows-latest` and `ubuntu-24.04`, including the Rust
+> dependency audit and the bundle builds. The previous run `53086623112` had
+> failed at exactly that audit step; #89 cleared it by patching
+> `zbus`/`zbus_macros` 5.19.2 → 5.19.3 (`3c22f24`). Four non-failing audit
+> warnings remain (`zbus_names`, `zvariant`, `zvariant_derive` unmaintained;
+> `field-offset` yanked). The green run still shows one "Process completed
+> with exit code 1" annotation per job — that is the report-only
+> `npm audit --omit=dev` step, which exits 1 by design.
 
 ## Triggers and permissions
 
