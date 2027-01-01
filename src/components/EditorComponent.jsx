@@ -4,7 +4,7 @@ import * as monaco from 'monaco-editor';
 // Trims the navigation group from the context menu; patches MenuRegistry
 // before any editor/menu is built.
 import '../platform/monacoContextMenuTrimPatch.js';
-// Registers fab-menu items as Monaco context-menu actions (wired below).
+// Registers editor context-menu actions (wired below).
 import '../platform/editorContextMenuActions.js';
 import {
   FILE_BACKED_CONTEXT_KEY,
@@ -13,14 +13,6 @@ import {
 } from '../platform/editorContextMenu.js';
 import { editor_bg, editor_fg, editor_line_highlight } from '../scss/colors.module.scss';
 import { useSettings } from '../hooks/useSettings.jsx';
-import {
-  Copy,
-  FolderOpen,
-  Globe,
-  Map,
-  MoreHorizontal,
-  Save,
-} from 'lucide-react';
 // External-change detection: mtime comparison + push-event helpers.
 import {
   isExternallyModified,
@@ -31,31 +23,12 @@ import {
 import { isBufferDirty, initialDirtyBaseline } from '../platform/dirtyBuffer.js';
 import { shouldSyncInitialContent } from '../platform/initialContentSync.js';
 import { needsInitialFileRead, shouldMountEditor, shouldRegisterSaveHandler } from '../platform/editorLoading.js';
-// Reveal tooltip wording is platform-dependent (Explorer / File Manager).
-import { revealFileLabel } from '../platform/explorerPath.js';
 import { fileBaseName } from '../platform/fileDrop.js';
-import { editorLanguageOptions, languageForFileName } from '../platform/editorLanguage.js';
+import { languageForFileName } from '../platform/editorLanguage.js';
 import { GENERIC_EDITOR_INITIAL_CONTENT } from '../platform/editorDefaults';
-import { focusFirstMenuItem, handleMenuKeyDown } from '../platform/menuKeyboard.js';
+import { matchesBinding } from '../platform/shortcuts';
+import { pasteEditorFromClipboard, registerEditorPasteAction } from '../platform/editorPaste.js';
 import { confirm as confirmNativeDialog } from '@tauri-apps/plugin-dialog';
-
-// Display names for the language dropdown; the stored ids stay lowercase.
-const LANGUAGE_LABELS = {
-  javascript: 'JavaScript',
-  typescript: 'TypeScript',
-  json: 'JSON',
-  html: 'HTML',
-  css: 'CSS',
-  scss: 'SCSS',
-  xml: 'XML',
-  sql: 'SQL',
-  php: 'PHP',
-  yaml: 'YAML',
-  markdown: 'Markdown',
-  plaintext: 'Plain text',
-};
-const languageLabel = (id) =>
-  LANGUAGE_LABELS[id] ?? id.charAt(0).toUpperCase() + id.slice(1);
 
 // No-op blob worker: real worker bundles serve as HTML (404) in Vite dev.
 const _noopWorkerUrl = URL.createObjectURL(new Blob([''], { type: 'application/javascript' }));
@@ -65,9 +38,6 @@ self.MonacoEnvironment = {
 
 // Local bundle, not CDN: numeral.js detects `window.define.amd` and clashes.
 loader.config({ monaco });
-
-// Every id the extension map can produce, so restored languages stay selectable.
-const EDITOR_LANGUAGES = editorLanguageOptions();
 
 const EditorComponent = ({
   editorId,
@@ -82,6 +52,8 @@ const EditorComponent = ({
   // File-backed tab: content lives in the file, not the layout JSON.
   filePath,
   registerSaveHandler,
+  registerEditorStatusBar,
+  notifyEditorStatusBar,
   onOpenFile,
   onSaveAs,
   // Reports mtime-divergence flag; App owns star + close confirmation.
@@ -109,6 +81,7 @@ const EditorComponent = ({
   const { settings, applyPatch } = useSettings();
   const minimapEnabled = settings.editorMinimap !== false;
   const editorRef = useRef(null);
+  const pasteBindingRef = useRef(settings.shortcuts.paste);
   // Context key hiding "Open File location" for in-memory tabs; ref so
   // rebinds update it without re-creating.
   const fileBackedKeyRef = useRef(null);
@@ -117,42 +90,11 @@ const EditorComponent = ({
   const containerRef = useRef(null);
   const codeRef = useRef(code);
   const initialLanguageRef = useRef(initialLanguage);
-  const [fileMenuOpen, setFileMenuOpen] = useState(false);
-  const fileMenuRef = useRef(null);
-  const fileMenuListRef = useRef(null);
-  const fabToggleRef = useRef(null);
-  // One-shot: only a fresh open focuses the first item.
-  const fileMenuShouldFocusRef = useRef(false);
-
-  // Keyboard dismissal restores focus to the toggle; mouse closes do not.
-  const closeFileMenu = (restoreFocus = false) => {
-    setFileMenuOpen(false);
-    if (restoreFocus) fabToggleRef.current?.focus();
-  };
-  const toggleFileMenu = () => {
-    if (fileMenuOpen) {
-      closeFileMenu(true);
-      return;
-    }
-    fileMenuShouldFocusRef.current = true;
-    setFileMenuOpen(true);
-  };
-
-  useEffect(() => {
-    if (!fileMenuOpen || !fileMenuShouldFocusRef.current) return;
-    fileMenuShouldFocusRef.current = false;
-    focusFirstMenuItem(fileMenuListRef.current);
-  }, [fileMenuOpen]);
-
-  useEffect(() => {
-    if (!fileMenuOpen) return undefined;
-    const onKeyDown = (event) => {
-      if (event.key === 'Escape') closeFileMenu(true);
-    };
-    document.addEventListener('keydown', onKeyDown, true);
-    return () => document.removeEventListener('keydown', onKeyDown, true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fileMenuOpen]);
+  // StatusBar controllers read these refs, so their public values and
+  // callbacks never become stale after a rebind or focus change.
+  const statusBarControllerRef = useRef(null);
+  const statusBarValuesRef = useRef({ language, filePath, minimapEnabled });
+  const statusBarActionsRef = useRef({});
   // Mirror of the last reported flag: saveFile must consult it locally,
   // since App's copy is not reachable from the save path.
   const externalChangeRef = useRef(false);
@@ -183,17 +125,6 @@ const EditorComponent = ({
     externalChangeRef.current = flagged;
     onExternalChange?.(editorId, flagged);
   };
-
-  useEffect(() => {
-    if (!fileMenuOpen) return undefined;
-    const onDocMouseDown = (e) => {
-      if (fileMenuRef.current && !fileMenuRef.current.contains(e.target)) {
-        closeFileMenu();
-      }
-    };
-    document.addEventListener('mousedown', onDocMouseDown, true);
-    return () => document.removeEventListener('mousedown', onDocMouseDown, true);
-  }, [fileMenuOpen]);
 
   useEffect(() => {
     codeRef.current = code;
@@ -603,6 +534,37 @@ const EditorComponent = ({
     // Resize handling is a useEffect below; onMount's return is ignored.
   };
 
+  useEffect(() => {
+    pasteBindingRef.current = settings.shortcuts.paste;
+  }, [settings.shortcuts.paste]);
+
+  useEffect(() => {
+    const handleKeyDown = (event) => {
+      const container = containerRef.current;
+      const editor = editorRef.current;
+      if (!container || !editor || document.querySelector('.settings-overlay')) return;
+      if (!matchesBinding(event, pasteBindingRef.current)) return;
+      const target = event.target;
+      const active = document.activeElement;
+      const inEditor =
+        (target?.nodeType && container.contains(target)) ||
+        (active && container.contains(active));
+      if (!inEditor || typeof window.electronAPI?.readClipboardText !== 'function') return;
+      event.preventDefault();
+      // Window capture runs before TerminalComponent's document capture hook.
+      event.stopPropagation();
+      void pasteEditorFromClipboard(editor);
+    };
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => window.removeEventListener('keydown', handleKeyDown, true);
+  }, []);
+
+  useEffect(() => {
+    if (!isEditorReady) return undefined;
+    const disposable = registerEditorPasteAction(monaco);
+    return () => disposable?.dispose?.();
+  }, [isEditorReady]);
+
   const handleEditorChange = (value) => {
     const newCode = value || '';
     setCode(newCode);
@@ -638,6 +600,38 @@ const EditorComponent = ({
       requestSaveAs();
     }
   };
+
+  statusBarValuesRef.current = { language, filePath, minimapEnabled };
+  statusBarActionsRef.current = {
+    open: onOpenFile,
+    save: handleSave,
+    saveAs: requestSaveAs,
+    reveal: handleRevealFile,
+    toggleMinimap: handleMinimapToggle,
+    changeLanguage: handleLanguageChange,
+  };
+  if (!statusBarControllerRef.current) {
+    statusBarControllerRef.current = {
+      get language() { return statusBarValuesRef.current.language; },
+      get filePath() { return statusBarValuesRef.current.filePath; },
+      get minimapEnabled() { return statusBarValuesRef.current.minimapEnabled; },
+      open: () => statusBarActionsRef.current.open?.(),
+      save: () => statusBarActionsRef.current.save?.(),
+      saveAs: () => statusBarActionsRef.current.saveAs?.(),
+      reveal: () => statusBarActionsRef.current.reveal?.(),
+      toggleMinimap: () => statusBarActionsRef.current.toggleMinimap?.(),
+      changeLanguage: (nextLanguage) => statusBarActionsRef.current.changeLanguage?.(nextLanguage),
+    };
+  }
+
+  useEffect(() => {
+    if (!registerEditorStatusBar) return undefined;
+    return registerEditorStatusBar(editorId, statusBarControllerRef.current);
+  }, [editorId, registerEditorStatusBar]);
+
+  useEffect(() => {
+    notifyEditorStatusBar?.(editorId);
+  }, [editorId, language, filePath, minimapEnabled, notifyEditorStatusBar]);
 
   // Debounced resize layout; timer cleared on unmount.
   useEffect(() => {
@@ -749,121 +743,6 @@ const EditorComponent = ({
             Loading {fileBaseName(filePath)}…
           </div>
         )}
-      </div>
-      {/* File-actions FAB bottom-left; collapses on outside click/toggle. */}
-      <div className="editor-floating-controls">
-        <div className="editor-fab" ref={fileMenuRef}>
-          {fileMenuOpen && (
-            <div
-              className="editor-fab-menu"
-              role="menu"
-              ref={fileMenuListRef}
-              onKeyDown={(event) => handleMenuKeyDown(event, {
-                container: fileMenuListRef.current,
-                onClose: () => closeFileMenu(true),
-              })}
-            >
-              <button
-                type="button"
-                className="editor-action-btn"
-                role="menuitem"
-                onClick={() => {
-                  closeFileMenu();
-                  onOpenFile?.();
-                }}
-                title="Open file in a new editor tab (Ctrl+O)"
-              >
-                <FolderOpen size={13} strokeWidth={1.8} aria-hidden="true" />
-                Open
-              </button>
-              <button
-                type="button"
-                className="editor-action-btn"
-                role="menuitem"
-                onClick={() => {
-                  closeFileMenu();
-                  handleSave();
-                }}
-                title={filePath ? `Save ${filePath} (Ctrl+S)` : 'Save file… (Ctrl+S)'}
-              >
-                <Save size={13} strokeWidth={1.8} aria-hidden="true" />
-                Save
-              </button>
-              <button
-                type="button"
-                className="editor-action-btn"
-                role="menuitem"
-                onClick={() => {
-                  closeFileMenu();
-                  requestSaveAs();
-                }}
-                title="Save a copy to a file…"
-              >
-                <Copy size={13} strokeWidth={1.8} aria-hidden="true" />
-                Save As
-              </button>
-              {/* File-backed only: no file to reveal otherwise. */}
-              {filePath && (
-                <button
-                  type="button"
-                  className="editor-action-btn"
-                  role="menuitem"
-                  onClick={() => {
-                    closeFileMenu();
-                    handleRevealFile();
-                  }}
-                  title={revealFileLabel(filePath)}
-                >
-                  <FolderOpen size={13} strokeWidth={1.8} aria-hidden="true" />
-                  Open File location
-                </button>
-              )}
-              <button
-                type="button"
-                className={`editor-action-btn${minimapEnabled ? ' is-on' : ''}`}
-                role="menuitem"
-                aria-pressed={minimapEnabled}
-                onClick={() => {
-                  closeFileMenu();
-                  handleMinimapToggle();
-                }}
-                title={minimapEnabled ? 'Hide minimap' : 'Show minimap'}
-              >
-                <Map size={13} strokeWidth={1.8} aria-hidden="true" />
-                Minimap
-              </button>
-            </div>
-          )}
-          <button
-            type="button"
-            ref={fabToggleRef}
-            className={`editor-fab-toggle${fileMenuOpen ? ' is-open' : ''}`}
-            onClick={toggleFileMenu}
-            aria-haspopup="menu"
-            aria-expanded={fileMenuOpen}
-            aria-label="File actions"
-            title="File actions"
-          >
-            <MoreHorizontal size={15} strokeWidth={2} aria-hidden="true" />
-          </button>
-        </div>
-      </div>
-      {/* Bottom-right, clear of the file-actions corner. */}
-      <div className="editor-lang-controls">
-        <Globe size={12} strokeWidth={1.8} aria-hidden="true" />
-        <select
-          value={language}
-          onChange={(e) => handleLanguageChange(e.target.value)}
-          className="language-selector"
-          aria-label="Language"
-          title="Language"
-        >
-          {EDITOR_LANGUAGES.map(lang => (
-            <option key={lang} value={lang}>
-              {languageLabel(lang)}
-            </option>
-          ))}
-        </select>
       </div>
     </div>
   );

@@ -38,6 +38,35 @@ const renderBar = (node, props = {}) => render(
   />,
 );
 
+const editorController = (overrides = {}) => ({
+  language: 'javascript',
+  filePath: '/tmp/menu.txt',
+  minimapEnabled: true,
+  open: vi.fn(),
+  save: vi.fn(),
+  saveAs: vi.fn(),
+  reveal: vi.fn(),
+  toggleMinimap: vi.fn(),
+  changeLanguage: vi.fn(),
+  ...overrides,
+});
+
+const renderEditorBar = (node, controller, props = {}) => renderBar(node, {
+  editorStatusBar: new Map([[node.getId(), controller]]),
+  ...props,
+});
+
+const openEditorMenu = () => {
+  fireEvent.click(screen.getByRole('button', { name: 'File actions' }));
+};
+
+const languageToggle = () => screen.getByRole('button', { name: 'Language' });
+const openLanguageMenu = () => {
+  fireEvent.click(languageToggle());
+};
+
+const editorMenuItem = (name) => screen.getByRole('menuitem', { name });
+
 describe('StatusBar terminal metadata', () => {
   beforeEach(() => { installApi(); });
   afterEach(() => { cleanup(); vi.restoreAllMocks(); delete window.electronAPI; });
@@ -54,14 +83,43 @@ describe('StatusBar terminal metadata', () => {
     // Three dot dividers on the left: history→path, path→PID, PID→state.
     expect(document.querySelectorAll('.status-bar__meta-dot').length).toBe(4); // + right-side meta dot
     expect(screen.getByText('cargo').className).toContain('status-bar__subprocess--busy');
-    expect(screen.getByLabelText('Copy PID 1234')).toBeTruthy();
+    expect(screen.getByTitle('PID 1234')).toBeTruthy();
+    expect(screen.queryByLabelText('Copy PID 1234')).toBeNull();
+    expect(document.querySelector('.status-bar__pid-copy')).toBeNull();
+    expect(document.querySelector('.lucide-copy')).toBeNull();
   });
 
-  it('copies the PID digits on copy-button click', async () => {
+  it('copies PID digits from the right-click menu without copy feedback', async () => {
     renderBar(fakeNode('terminal', 'terminal-1'));
     await waitFor(() => expect(screen.getByTitle('PID 1234')).toBeTruthy());
-    fireEvent.click(screen.getByLabelText('Copy PID 1234'));
+    expect(fireEvent.contextMenu(screen.getByTitle('PID 1234'), { clientX: 20, clientY: 20 })).toBe(false);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Copy to clipboard' }));
     await waitFor(() => expect(window.electronAPI.writeClipboardText).toHaveBeenCalledWith('1234'));
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(document.querySelector('.lucide-check')).toBeNull();
+    expect(screen.getByTitle('PID 1234')).toBeTruthy();
+  });
+
+  it('copies the raw terminal cwd rather than its display form', async () => {
+    const rawPath = 'C:/Users/chm/project';
+    installApi({
+      getTerminalCwd: vi.fn(async () => ({ success: true, cwd: rawPath })),
+    });
+    renderBar(fakeNode('terminal', 'terminal-1'));
+    await waitFor(() => expect(document.querySelector('.status-bar__pwd').textContent).toBe('C:\\Users\\chm\\project'));
+    fireEvent.contextMenu(document.querySelector('.status-bar__pwd'), { clientX: 20, clientY: 20 });
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Copy to clipboard' }));
+    await waitFor(() => expect(window.electronAPI.writeClipboardText).toHaveBeenCalledWith(rawPath));
+  });
+
+  it('copies the raw active editor file path', async () => {
+    const rawPath = 'C:/Users/chm/notes.txt';
+    renderBar(fakeNode('editor', 'editor-1', { filePath: rawPath }));
+    await waitFor(() => expect(document.querySelector('.status-bar__pwd').textContent).toBe('C:\\Users\\chm\\notes.txt'));
+    fireEvent.contextMenu(document.querySelector('.status-bar__pwd'), { clientX: 20, clientY: 20 });
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Copy to clipboard' }));
+    await waitFor(() => expect(window.electronAPI.writeClipboardText).toHaveBeenCalledWith(rawPath));
+    expect(window.electronAPI.getTerminalMetadata).not.toHaveBeenCalled();
   });
 
   it('shows idle without the busy class', async () => {
@@ -112,7 +170,7 @@ describe('StatusBar terminal metadata', () => {
     expect(document.querySelectorAll('.status-bar__meta-dot').length).toBe(1);
   });
 
-  it('resets the copy feedback when the focused PID changes', async () => {
+  it('updates PID metadata when the focused terminal changes', async () => {
     const { rerender } = render(
       <StatusBar
         model={fakeModel(fakeNode('terminal', 'terminal-1'))}
@@ -121,8 +179,6 @@ describe('StatusBar terminal metadata', () => {
       />,
     );
     await waitFor(() => expect(screen.getByTitle('PID 1234')).toBeTruthy());
-    fireEvent.click(screen.getByLabelText('Copy PID 1234'));
-    await waitFor(() => expect(document.querySelector('.lucide-check')).toBeTruthy());
 
     installApi({
       getTerminalMetadata: vi.fn(async () => ({
@@ -137,8 +193,8 @@ describe('StatusBar terminal metadata', () => {
       />,
     );
     await waitFor(() => expect(screen.getByTitle('PID 9999')).toBeTruthy());
-    expect(document.querySelector('.lucide-check')).toBeNull();
-    expect(document.querySelector('.lucide-copy')).toBeTruthy();
+    expect(document.querySelector('.status-bar__pid-copy')).toBeNull();
+    expect(document.querySelector('.lucide-copy')).toBeNull();
   });
 
   it('shows no metadata for editor focus', async () => {
@@ -147,5 +203,283 @@ describe('StatusBar terminal metadata', () => {
     expect(document.querySelector('.status-bar__pid')).toBeNull();
     expect(document.querySelector('.status-bar__subprocess')).toBeNull();
     expect(window.electronAPI.getTerminalMetadata).not.toHaveBeenCalled();
+  });
+
+  it('focuses the menu item and Escape closes it with focus restored', async () => {
+    const sentinel = document.createElement('button');
+    sentinel.textContent = 'sentinel';
+    document.body.appendChild(sentinel);
+    sentinel.focus();
+    try {
+      renderBar(fakeNode('terminal', 'terminal-1'));
+      await waitFor(() => expect(screen.getByTitle('PID 1234')).toBeTruthy());
+      fireEvent.contextMenu(screen.getByTitle('PID 1234'), { clientX: 20, clientY: 20 });
+      const item = screen.getByRole('menuitem', { name: 'Copy to clipboard' });
+      expect(document.activeElement).toBe(item);
+      fireEvent.keyDown(item, { key: 'ArrowDown' });
+      expect(document.activeElement).toBe(item);
+      fireEvent.keyDown(item, { key: 'Escape' });
+      expect(screen.queryByRole('menu')).toBeNull();
+      expect(document.activeElement).toBe(sentinel);
+    } finally {
+      sentinel.remove();
+    }
+  });
+
+  it('closes on Tab and on an outside click', async () => {
+    renderBar(fakeNode('terminal', 'terminal-1'));
+    await waitFor(() => expect(screen.getByTitle('PID 1234')).toBeTruthy());
+    fireEvent.contextMenu(screen.getByTitle('PID 1234'), { clientX: 20, clientY: 20 });
+    fireEvent.keyDown(screen.getByRole('menuitem', { name: 'Copy to clipboard' }), { key: 'Tab' });
+    expect(screen.queryByRole('menu')).toBeNull();
+
+    fireEvent.contextMenu(screen.getByTitle('PID 1234'), { clientX: 20, clientY: 20 });
+    expect(screen.getByRole('menu')).toBeTruthy();
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
+
+  it('does not open the copy menu for unrelated status-bar targets', async () => {
+    renderBar(fakeNode('terminal', 'terminal-1'));
+    await waitFor(() => expect(screen.getByLabelText(/Scrollback history/)).toBeTruthy());
+    fireEvent.contextMenu(screen.getByLabelText(/Scrollback history/), { clientX: 20, clientY: 20 });
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
+});
+
+describe('StatusBar editor controls', () => {
+  beforeEach(() => { installApi(); });
+  afterEach(() => { cleanup(); vi.restoreAllMocks(); delete window.electronAPI; });
+
+  it('hosts the language selector and file-actions toggle for editor focus', async () => {
+    const controller = editorController({ language: 'rust', filePath: '/tmp/menu.rs' });
+    renderEditorBar(fakeNode('editor', 'editor-1', { filePath: '/tmp/menu.rs' }), controller);
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'File actions' })).toBeTruthy());
+    expect(languageToggle().textContent).toContain('Rust');
+    expect(languageToggle().getAttribute('aria-haspopup')).toBe('menu');
+    expect(document.querySelector('select')).toBeNull();
+    expect(document.querySelector('.status-bar__language-globe')).toBeTruthy();
+    expect(document.querySelector('.status-bar__editor-controls')).toBeTruthy();
+  });
+
+  it('opens an upward, bounded context menu with language styling hooks', () => {
+    const controller = editorController({ language: 'rust' });
+    renderEditorBar(fakeNode('editor', 'editor-1'), controller);
+    const toggle = languageToggle();
+    vi.spyOn(toggle, 'getBoundingClientRect').mockReturnValue({
+      left: 120, top: 700, right: 220, bottom: 722, width: 100, height: 22,
+    });
+
+    openLanguageMenu();
+    const menu = screen.getByRole('menu', { name: 'Language' });
+    expect(menu.dataset.placement).toBe('top');
+    expect(menu.classList.contains('terminal-context-menu')).toBe(true);
+    expect(menu.classList.contains('status-bar__language-menu')).toBe(true);
+    expect(menu.style.top).toBe('333px');
+    expect(menu.style.maxHeight).toBe('360px');
+    expect(parseFloat(menu.style.top)).toBeLessThan(700);
+    const items = [...menu.querySelectorAll('[role="menuitem"]')];
+    expect(items.length).toBeGreaterThan(10);
+    expect(items.every((item) => item.classList.contains('terminal-context-menu-item'))).toBe(true);
+    expect(menu.querySelector('[data-language="rust"]').getAttribute('aria-current')).toBe('true');
+  });
+
+  it('adds item dividers without a trailing dot and exposes the accent icon hook', () => {
+    const controller = editorController();
+    renderEditorBar(fakeNode('editor', 'editor-1'), controller);
+    const bar = document.querySelector('.status-bar');
+
+    expect(document.querySelectorAll('.status-bar__item-dot')).toHaveLength(2);
+    expect(document.querySelector('.status-bar__language-globe')).toBeTruthy();
+    expect(bar.lastElementChild.classList.contains('status-bar__meta')).toBe(true);
+  });
+
+  it('hides editor controls for terminal and spreadsheet focus', () => {
+    const controller = editorController();
+    const registry = new Map([['editor-1', controller]]);
+
+    for (const component of ['terminal', 'spreadsheet']) {
+      const { unmount } = renderBar(fakeNode(component, `${component}-1`), {
+        editorStatusBar: registry,
+      });
+      expect(screen.queryByRole('button', { name: 'File actions' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Language' })).toBeNull();
+      unmount();
+    }
+  });
+
+  it('runs file actions, reveals only file-backed tabs, and dismisses after activation', () => {
+    const controller = editorController();
+    renderEditorBar(fakeNode('editor', 'editor-1'), controller);
+
+    const activate = (name) => {
+      openEditorMenu();
+      fireEvent.click(editorMenuItem(name));
+      expect(screen.queryByRole('menu', { name: 'File actions' })).toBeNull();
+    };
+    activate('Open');
+    activate('Save');
+    activate('Save As');
+    activate('Open File location');
+    activate('Minimap');
+
+    expect(controller.open).toHaveBeenCalledTimes(1);
+    expect(controller.save).toHaveBeenCalledTimes(1);
+    expect(controller.saveAs).toHaveBeenCalledTimes(1);
+    expect(controller.reveal).toHaveBeenCalledTimes(1);
+    expect(controller.toggleMinimap).toHaveBeenCalledTimes(1);
+  });
+
+  it('omits Open File location for an in-memory editor', () => {
+    const controller = editorController({ filePath: '' });
+    renderEditorBar(fakeNode('editor', 'editor-1'), controller);
+
+    openEditorMenu();
+    expect(screen.queryByRole('menuitem', { name: 'Open File location' })).toBeNull();
+    expect(editorMenuItem('Open')).toBeTruthy();
+    expect(editorMenuItem('Save')).toBeTruthy();
+    expect(editorMenuItem('Save As')).toBeTruthy();
+    expect(editorMenuItem('Minimap')).toBeTruthy();
+  });
+
+  it('changes language through the active controller, closes, and renders updated state', async () => {
+    const controller = editorController();
+    const registry = new Map([['editor-1', controller]]);
+    const node = fakeNode('editor', 'editor-1');
+    const bar = (version) => (
+      <StatusBar
+        model={fakeModel(node)}
+        isEditorDirty={() => false}
+        onToggleSaveHistory={vi.fn()}
+        editorStatusBar={registry}
+        editorStatusBarVersion={version}
+      />
+    );
+    const { rerender } = render(bar(0));
+
+    const toggle = languageToggle();
+    openLanguageMenu();
+    fireEvent.click(editorMenuItem('Rust'));
+    expect(controller.changeLanguage).toHaveBeenCalledWith('rust');
+    expect(screen.queryByRole('menu', { name: 'Language' })).toBeNull();
+    expect(document.activeElement).toBe(toggle);
+
+    controller.language = 'typescript';
+    rerender(bar(1));
+    await waitFor(() => expect(languageToggle().textContent).toContain('TypeScript'));
+  });
+
+  it('supports language-menu keyboard, outside, and context-menu dismissal', () => {
+    const controller = editorController();
+    renderEditorBar(fakeNode('editor', 'editor-1'), controller);
+    const toggle = languageToggle();
+
+    fireEvent.click(toggle);
+    const first = editorMenuItem('JavaScript');
+    expect(document.activeElement).toBe(first);
+    fireEvent.keyDown(first, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(editorMenuItem('TypeScript'));
+    fireEvent.keyDown(document.activeElement, { key: 'Escape' });
+    expect(screen.queryByRole('menu', { name: 'Language' })).toBeNull();
+    expect(document.activeElement).toBe(toggle);
+
+    fireEvent.click(toggle);
+    fireEvent.keyDown(document.activeElement, { key: 'Tab' });
+    expect(screen.queryByRole('menu', { name: 'Language' })).toBeNull();
+    expect(document.activeElement).toBe(toggle);
+
+    fireEvent.click(toggle);
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByRole('menu', { name: 'Language' })).toBeNull();
+
+    fireEvent.click(toggle);
+    fireEvent.contextMenu(document.body);
+    expect(screen.queryByRole('menu', { name: 'Language' })).toBeNull();
+  });
+
+  it('supports arrow navigation, Escape, Tab, and outside-click dismissal with focus restored', () => {
+    const controller = editorController();
+    renderEditorBar(fakeNode('editor', 'editor-1'), controller);
+    const toggle = screen.getByRole('button', { name: 'File actions' });
+
+    openEditorMenu();
+    expect(document.activeElement).toBe(editorMenuItem('Open'));
+    fireEvent.keyDown(document.activeElement, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(editorMenuItem('Save'));
+    fireEvent.keyDown(document.activeElement, { key: 'End' });
+    expect(document.activeElement).toBe(editorMenuItem('Minimap'));
+    fireEvent.keyDown(document.activeElement, { key: 'Home' });
+    expect(document.activeElement).toBe(editorMenuItem('Open'));
+    fireEvent.keyDown(document.activeElement, { key: 'Escape' });
+    expect(screen.queryByRole('menu', { name: 'File actions' })).toBeNull();
+    expect(document.activeElement).toBe(toggle);
+
+    openEditorMenu();
+    fireEvent.keyDown(document.activeElement, { key: 'Tab' });
+    expect(screen.queryByRole('menu', { name: 'File actions' })).toBeNull();
+    expect(document.activeElement).toBe(toggle);
+
+    openEditorMenu();
+    fireEvent.mouseDown(toggle);
+    fireEvent.click(toggle);
+    expect(screen.queryByRole('menu', { name: 'File actions' })).toBeNull();
+    expect(document.activeElement).toBe(toggle);
+
+    openEditorMenu();
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByRole('menu', { name: 'File actions' })).toBeNull();
+  });
+
+  it('switches controllers on focus changes and rejects stale menu actions', async () => {
+    const first = editorController({ language: 'javascript' });
+    const second = editorController({ language: 'rust', filePath: '/tmp/second.rs' });
+    const registry = new Map([['editor-1', first], ['editor-2', second]]);
+    const bar = (node, version = 0) => (
+      <StatusBar
+        model={fakeModel(node)}
+        isEditorDirty={() => false}
+        onToggleSaveHistory={vi.fn()}
+        editorStatusBar={registry}
+        editorStatusBarVersion={version}
+      />
+    );
+    const { rerender } = render(bar(fakeNode('editor', 'editor-1')));
+    await waitFor(() => expect(languageToggle().textContent).toContain('JavaScript'));
+
+    openEditorMenu();
+    const staleSave = editorMenuItem('Save');
+    fireEvent.click(languageToggle());
+    const staleLanguage = editorMenuItem('Rust');
+    rerender(bar(fakeNode('editor', 'editor-2'), 1));
+    await waitFor(() => expect(languageToggle().textContent).toContain('Rust'));
+    expect(screen.queryByRole('menu', { name: 'File actions' })).toBeNull();
+    expect(screen.queryByRole('menu', { name: 'Language' })).toBeNull();
+    fireEvent.click(staleSave);
+    fireEvent.click(staleLanguage);
+    expect(first.save).not.toHaveBeenCalled();
+    expect(second.save).not.toHaveBeenCalled();
+    expect(first.changeLanguage).not.toHaveBeenCalled();
+    expect(second.changeLanguage).not.toHaveBeenCalled();
+
+    openEditorMenu();
+    fireEvent.click(editorMenuItem('Save'));
+    expect(second.save).toHaveBeenCalledTimes(1);
+    expect(first.save).not.toHaveBeenCalled();
+
+    openEditorMenu();
+    const staleReplacementSave = editorMenuItem('Save');
+    const replacement = editorController({ language: 'python' });
+    registry.set('editor-2', replacement);
+    rerender(bar(fakeNode('editor', 'editor-2'), 2));
+    await waitFor(() => expect(languageToggle().textContent).toContain('Python'));
+    expect(screen.queryByRole('menu', { name: 'File actions' })).toBeNull();
+    fireEvent.click(staleReplacementSave);
+    expect(replacement.save).not.toHaveBeenCalled();
+    expect(second.save).toHaveBeenCalledTimes(1);
+
+    rerender(bar(fakeNode('terminal', 'terminal-1'), 3));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'File actions' })).toBeNull());
+    expect(screen.queryByRole('button', { name: 'Language' })).toBeNull();
   });
 });

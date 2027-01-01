@@ -428,7 +428,21 @@ pub fn run() {
                 window_builder =
                     window_builder.initialization_script("window.__FLEXTERM_WEBGL__ = true;");
             }
+            #[cfg(target_os = "linux")]
+            {
+                // Tao's 800×600 fallback becomes a fixed-size GTK floor.
+                window_builder = window_builder.inner_size(1.0, 1.0);
+            }
             let window = window_builder.build()?;
+
+            #[cfg(target_os = "linux")]
+            {
+                use gtk::prelude::WidgetExt;
+                // Clear WebKitGTK's natural minimum before restoring bounds.
+                window.with_webview(|webview| {
+                    webview.inner().set_size_request(1, 1);
+                })?;
+            }
 
             // Block Win+Up maximize (Win+Down still minimizes); see
             // `window::no_maximize`. The top-bar button uses
