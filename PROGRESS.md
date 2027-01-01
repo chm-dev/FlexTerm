@@ -5,6 +5,213 @@ done, key decisions, and outcomes. Consult on demand when you need the why or
 the proof — do **not** read this at session start; read `HANDOFF.md` first.
 
 ---
+## 2027-01-01 — #89 and #90 accepted, committed, pushed
+
+- User accepted the live-verified #90 handover together with both follow-ups
+  (type-to-filter from anywhere; no focus loss on menu activation) and #89.
+- Landed on `main`: `3c22f24 chore(deps): patch zbus to 5.19.3 to clear the
+  audit gate` (`fixes #89`) and `be41bb0 fix(menus): one reliable focus ring,
+  guarded keys, type-to-filter` (`fixes #90`); the docs update follows in this
+  commit. Both cards moved to Done, both issues close on push.
+- Live-debug scratch (`.live-tmp/`, `.live-backup/`, `live-evidence/`) deleted
+  after `config.json` was confirmed byte-identical to its pre-live backup. The
+  WebKitGTK/X11 driving recipe that made this verifiable (pilot Unix socket +
+  private `XDG_RUNTIME_DIR`, PID-namespace caveat, `import -window` instead of
+  pilot's blank screenshots, DOM coordinates = screen coordinates) is now in
+  `DEBUGGING.md`, so the next session does not rediscover it.
+
+---
+## 2027-01-01 — #90 follow-up: activating a menu option must not drop focus
+
+- User: after choosing any option (language, terminal context menu items)
+  focus is lost. Reproduced live: activating an item unmounts the focused
+  button, and WebKit leaves `document.activeElement` = `body`; the status-bar
+  copy menu lost it twice over — the opening right-click on a non-focusable
+  span blurs the working surface to `body` first, so its "restore the previous
+  element" guard (`previous !== document.body`) had nothing to restore to.
+- Fixes: terminal context menu items now close with `closeContextMenu(true)`
+  (prefer the live xterm textarea, else the pre-menu element); the editor
+  status-bar controller gained `focus()`, and the language and File actions
+  menus hand focus to the editor they act on instead of to the status-bar
+  toggle (or, for file actions, to nothing); the guard keeps a real restore
+  target — `useMenuKeyboard` captures `document.activeElement` **before** it
+  focuses the first item (the old order captured the menu's own item, i.e. the
+  node it was about to unmount — found only by instrumenting the teardown and
+  reading it through pilot logs), and a refcounted `focusout` tracker remembers
+  the last focused element outside any `[role="menu"]` so a blur caused by the
+  opening click is recovered. Teardown restores only when focus is genuinely
+  lost (`body` or a detached node), so actions that place focus themselves
+  (Search in terminal) are left alone.
+- Live (WebKitGTK 2.52.6): click "Clear terminal" → xterm textarea focused;
+  Enter on "Search in terminal" → focus lands in the search box, not restored
+  over; Escape from the terminal and copy menus → terminal textarea; Enter in
+  the copy menu → terminal textarea (was `body`); mouse click on a language
+  option and Enter on Minimap → Monaco `inputarea` focused; Escape from File
+  actions / the language menu → the opener toggle with its ring. Type-to-filter
+  still works after the change (filter `py`, caret 2, list → Python).
+- Tests: guard cases for teardown restore, blur-recovered surface, and
+  not overriding an action's own focus; TerminalComponent activation-restore;
+  StatusBar asserts activation calls the controller's `focus` and returns focus
+  to the editor. Frontend 46 files / 660 tests; Rust fmt/clippy/check + 219
+  tests; full `npm run build` exit 0. `Cargo.lock` unchanged since the green
+  `cargo audit` earlier the same day (four allowed warnings).
+
+---
+## 2027-01-01 — #90 follow-up: typing anywhere feeds the language filter
+
+- User asked that, with the language dropdown open, typing should reach the
+  search box wherever focus is. The guard routes printable keys and Backspace
+  to `onType`/`onBackspace` **only for menus that supply them**: letters typed
+  on an option, on the opener, or in a terminal focus the filter and edit the
+  query (caret placed after the new text once it renders); the menu's own field
+  keeps native typing so characters never double up; Space stays native so it
+  still activates the focused option; Ctrl/Meta/Alt chords are untouched;
+  filter-less menus behave exactly as before (`defaultPrevented: false`).
+- Live (same harness as above): focus on the JavaScript option, typed `p`, `y`
+  → filter "py", caret [2,2], list narrowed to Python; focus moved into an xterm
+  textarea, typed `j`, `s` → "js" → JSON only; Backspace typed on the opener →
+  "j"; Enter → JavaScript applied; Space on the current option → activated and
+  the menu closed. Letters typed in the terminal context menu changed nothing.
+- Tests: routing/own-field/Space/chord cases in `menuKeyboardGuard.test.js`,
+  plus a Dropdown case for a letter and a Backspace taken from outside the
+  input. Frontend 46 files / 656 tests.
+
+---
+## 2027-01-01 — #90 menu focus fixed, driven and verified LIVE on WebKitGTK
+
+- Live probes (tauri-pilot real key events + X11 `import` window captures,
+  WebKitGTK 2.52.6) produced the real root causes the jsdom rounds missed:
+  1. `:focus-visible` stays unmatched for the script focus a menu sets right
+     after a mouse open — File actions at open: `activeElement` = first item,
+     `:focus` true, `:focus-visible` false, computed `outline-style: none` →
+     nothing painted. The first keypress flips WebKit's modality, so the ring
+     showed only half the time — the reported "chaos". The language dropdown
+     had a second fault: `.dropdown__options` scrolls, and a scroll box clips
+     outlines, so the 2px-offset ring was cut (first option = bottom sliver).
+  2. There is no native ArrowLeft/ArrowRight focus traversal in this WebView:
+     on a bare page in the same view arrows move no focus at all, and the old
+     container handler already covered menu items. The escape hatch was the
+     filter input, where Left/Right were deliberately allowed — after focus
+     left the menu, the container handler no longer ran for the key.
+- Fix: menu items and both status-bar menu openers are styled on `:focus`
+  (the original ring: 1px `--accent-2-border`, 2px offset); the option list
+  got a 4px ring gutter inside its scroll box; each menu installs one
+  document-capture guard (`installMenuKeyGuard` + `useMenuKeyboard`) owning
+  Escape/Tab/Enter/Up/Down/Home/End and swallowing Left/Right anywhere while
+  open — filter input included, caret movement sacrificed. Navigation
+  self-heals after focus drift; a guard whose menu unmounted is inert. This
+  replaced `handleMenuKeyDown`, the per-menu Escape listeners, and the
+  should-focus flags.
+- Live re-verification (real mouse + real keys + `import` crops): ring paints
+  at open in the language, File actions, terminal context, and status-bar copy
+  menus, all four sides on the first option; Up/Down skip disabled items and
+  wrap; Home/End jump; Left/Right do nothing from an item, from the filter, and
+  from a target outside the menu; ArrowDown after a drift pulls focus back in;
+  Enter activates (language switch; "Open" raised the real native file dialog,
+  cancelled again); Escape/Tab close with the ring back on the opener; filter
+  type-ahead still selects.
+- Tests: new `menuKeyboardGuard.test.js` (7) and `useMenuKeyboard.test.jsx`
+  (4); Dropdown/StatusBar/TerminalComponent now assert dead horizontal arrows.
+  Frontend 46 files / 654 tests; Rust fmt/clippy/check + 219 tests; `cargo
+  audit --file src-tauri/Cargo.lock` exit 0 (four allowed warnings).
+- Live-run hygiene: tool calls each run in their own bwrap PID namespace, so the
+  debug app was launched inside a long-running job with a workspace
+  `XDG_RUNTIME_DIR` (reachable pilot socket) and a flag-file stopper.
+  `config.json` restored byte-identical after the session (the app's own
+  `config.json.bak` holds the same pre-live state); only
+  `terminal-history/terminal-…497.json` scrollback was rewritten.
+
+---
+## 2027-01-01 — #90 standardization REJECTED in live acceptance
+
+- User live test on WebKitGTK: dropdown option focus invisible (Up/Down), and
+  Left/Right native focus traversal still chaotic across menus as before.
+- Diagnosis (unverified live): WebKitGTK likely does not match
+  `:focus-visible` for programmatic `.focus()` (ring never paints on
+  Up/Down); our container-level keydown suppression did not stop the native
+  traversal (possibly it is not a keydown default, or Left/Right allowed in
+  the filter input lets focus escape the menu and wander the page).
+- All prior #90 rounds were jsdom-verified only — insufficient for focus
+  behavior. Next round must be driven live (tauri-pilot/CDP per
+  DEBUGGING.md) before any handover. #90 back to In progress; #89 unchanged;
+  working tree still uncommitted.
+
+---
+## 2027-01-01 — #90 focus indication standardized across menus
+
+- User found two coexisting focus indicators (global `:focus-visible` ring +
+  the new `is-active` highlight) and left/right arrows walking focus across
+  menus via WebKitGTK's native traversal.
+- Standardized on the single global focus ring: removed the `is-active` and
+  dropdown `:focus-visible` styles (the marker class/data attribute stays as
+  an unstyled hook); the DOM-focused option is the only indicator.
+- `handleMenuKeyDown` (all context menus) and `Dropdown` now swallow
+  ArrowLeft/ArrowRight so native traversal cannot move focus out of a menu;
+  editable fields keep caret movement.
+- Tests assert one focused option, Enter selection, horizontal-arrow
+  suppression, and caret freedom in the filter. Frontend 44 files / 642 tests
+  and the full `npm run build` (both Linux bundles) pass; Rust source is
+  unchanged since the previous green run.
+- #89 stays In Review; #90 is In Review again after this standardization. No
+  commit, push, merge, app launch, or live-config mutation.
+
+---
+## 2027-01-01 — #90 active-item indicator follow-up handed over
+
+- Added an explicit `is-active` class and `data-active` marker to the reusable
+  dropdown. Arrow navigation and option focus now update exactly one visible
+  active item; the high-specificity active style cannot be overridden by the
+  existing terminal-context-menu button rules.
+- Added generic and StatusBar regression coverage for the active indicator and
+  Enter selection. Generated CSS was checked for the active rule.
+- Verification: full frontend 44 files / 642 tests and 219 Rust tests passed;
+  full `npm run build` exited 0 and produced both Linux bundles. The audit
+  remains clean with four pre-existing allowed warnings.
+- #89 remains In Review; the active-indicator #90 handover is In Review. No
+  commit, push, merge, app launch, or live-config mutation has been made.
+
+---
+## 2027-01-01 — #90 reusable dropdown revision handed over
+
+- Extracted a generic controlled `Dropdown` component supporting string or
+  `{ value, label, disabled? }` options, optional case-insensitive filtering,
+  selected-value indication, custom classes/data attributes, arrow/Home/End
+  navigation, Enter selection, and Escape/Tab close with focus restoration.
+- StatusBar now reuses that component while retaining popup positioning,
+  outside/context-menu dismissal, stale-controller guards, the current
+  language marker, `changeLanguage`, and bounded scrolling.
+- Added direct generic-component coverage and a StatusBar integration test for
+  arrow navigation followed by Enter selection.
+- Verification: full frontend 44 files / 641 tests and 219 Rust tests passed;
+  Rust check, fmt, and clippy passed. The audit exited 0 with no vulnerabilities
+  and four pre-existing allowed warnings. Full `npm run build` exited 0 and
+  produced both Linux `.deb` and AppImage bundles.
+- #89 remains In Review; the revised #90 handover is In Review. No commit,
+  push, merge, app launch, or live-config mutation has been made. Live WebView
+  verification and both CI jobs after acceptance remain.
+
+---
+## 2027-01-01 — #89/#90 implemented and handed over on main
+
+- Work is directly on `main` at the user's instruction. #89 updates only
+  `zbus` and `zbus_macros` from 5.19.2 to the minimal compatible patched
+  5.19.3 in `src-tauri/Cargo.lock`; the manifest constraint remains
+  `zbus = "5.19"`, and no advisory is suppressed.
+- #90 adds a labelled, autofocused filter to the existing upward language
+  menu. Matching is case-insensitive against display names and language ids;
+  clearing restores the full list, no matches have an explicit state, and
+  current-language, controller, keyboard, focus, stale-menu, and scrolling
+  behavior are preserved.
+- Verification: full frontend 43 files / 636 tests and 219 Rust tests passed;
+  Rust check, fmt, and clippy passed. `cargo audit --file
+  src-tauri/Cargo.lock` exited 0 with no vulnerabilities and four
+  pre-existing allowed warnings. Full `npm run build` exited 0 and produced
+  both Linux `.deb` and AppImage bundles.
+- No commit, push, merge, app launch, or live-config mutation has been made.
+  Both board items are **In Review** awaiting user acceptance; live WebView
+  verification and both CI jobs after the accepted push remain.
+
+---
 ## 2027-01-01 — Accepted batch merged into main
 
 - User accepted the handover. Committed all batch changes, including the Monaco

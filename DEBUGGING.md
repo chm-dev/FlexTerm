@@ -51,6 +51,29 @@ to a no-op.
 - Full command reference: `tauri-pilot --help` or the
   [README](https://github.com/mpiton/tauri-pilot).
 
+## Debugging on Linux/X11 (WebKitGTK)
+
+Pilot reaches the debug build over a Unix socket instead of a named pipe:
+`$XDG_RUNTIME_DIR/tauri-pilot-com.flexterm.app.sock` (falls back to `/tmp`), so
+pass `--socket <path>` when the app was started with a private
+`XDG_RUNTIME_DIR`. Agent/tool shells here run in their own PID namespaces:
+launch the app from one long-running job and stop it through a flag file in the
+workspace, because its PID (and therefore `xdotool search --pid`, `_NET_WM_PID`)
+is meaningless from any other shell.
+
+- Focus questions are settled with `eval`, not jsdom: read
+  `document.activeElement`, `getComputedStyle(el).outline*` and
+  `el.matches(':focus-visible')` after each key. WebKit's `:focus-visible`
+  modality only flips on a real keypress, so a script-focused menu item can be
+  `:focus`-true with `outline-style: none`.
+- `press` injects real X11 keys (it focuses the window first). For genuine
+  pointer events use `xdotool mousemove X Y click N` — while the window sits at
+  0,0 the DOM coordinates are screen coordinates, which is how a real
+  `contextmenu` (button 3) is produced.
+- pilot's `screenshot` uses the WebKit snapshot backend here and returns
+  blank/partial images. Capture real pixels with `import -window <winid>` and
+  get the id from `xwininfo -root -tree`, matched by WM_CLASS — never by title.
+
 ## Debugging release builds
 
 Release builds compile `tauri-plugin-pilot` to a no-op and have no devtools,
